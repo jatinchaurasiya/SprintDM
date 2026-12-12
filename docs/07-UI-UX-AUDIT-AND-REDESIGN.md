@@ -131,3 +131,20 @@ Severity: P0 blocks build or use, P1 harm task completion, P2 polish/consistency
   feature, not introduced here.
 - Rule editing (only create/toggle/delete exists) and link drag-reorder in the
   bio editor remain backend/product work; no fake controls were added.
+
+## Addendum: login redesign v2 (unslop pass, 2026-12-12)
+
+The first login pass was correct but quiet to a fault: the supplied logo sat at
+52px with no wordmark, so the deployed old build (lightning emoji tile) read as
+"no logo". The login was rebuilt with the unslop skill (heydamir/unslop):
+direction "fast, exact, blunt", world "the DM thread at night". One bright
+element: the ribbon mark at 112px on the brand side, flat with no glow. Chrome
+went quiet: neutral surfaces, hairlines, one solid violet primary (Continue
+with Instagram), Google and email secondary. Copy lost its trailing periods and
+the "How a rule runs" card became a real DM preview built from the rule fields.
+Segmented labels shortened ("Sign up") so nothing truncates at 390px.
+
+Deployment note: Cloudflare Pages project `sprintdm-web` has no Git provider,
+so pushes do not deploy. Ship with
+`pnpm --filter @sprintdm/web build` then
+`pnpm --filter @sprintdm/api exec wrangler pages deploy ../web/dist --project-name sprintdm-web`.

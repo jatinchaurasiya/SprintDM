@@ -8,8 +8,6 @@ import {
   Moon,
   Check,
   MessageSquare,
-  UserCheck,
-  Calendar,
 } from 'lucide-react';
 import { Card } from '@astryxdesign/core/Card';
 import { Heading } from '@astryxdesign/core/Heading';
@@ -56,24 +54,9 @@ function GoogleGlyph() {
 }
 
 const FREE_FACTS = [
-  '2,500 automated DMs free every month',
-  '15 scheduled posts free every month',
-  'Creator and Business Instagram accounts supported',
-];
-
-const RULE_STEPS = [
-  {
-    icon: MessageSquare,
-    text: 'A comment matches your keyword. SprintDm posts the public reply.',
-  },
-  {
-    icon: UserCheck,
-    text: 'The DM goes out with your link button.',
-  },
-  {
-    icon: Calendar,
-    text: 'Reels and posts publish on the schedule you set.',
-  },
+  '2,500 DMs free a month',
+  '15 scheduled posts free a month',
+  'No Facebook Page needed',
 ];
 
 export function LoginPage({ onLoggedIn }: { onLoggedIn: () => void }) {
@@ -135,13 +118,13 @@ export function LoginPage({ onLoggedIn }: { onLoggedIn: () => void }) {
   return (
     <Section
       variant="transparent"
-      maxWidth={1200}
+      maxWidth={1240}
       padding={6}
       className="mx-auto flex min-h-screen w-full flex-col justify-center"
     >
       <VStack gap={8}>
         <HStack as="header" justify="between" align="center">
-          <BrandLogo variant="horizontal" size={28} />
+          <BrandLogo variant="horizontal" size={30} />
           <IconButton
             variant="ghost"
             size="md"
@@ -160,21 +143,27 @@ export function LoginPage({ onLoggedIn }: { onLoggedIn: () => void }) {
         </HStack>
 
         <VStack as="main" gap={8}>
-          <Grid columns={{ minWidth: 320, max: 2 }} gap={8}>
+          <Grid columns={{ minWidth: 340, max: 2 }} gap={8}>
             <VStack gap={6} justify="center" className="order-2 lg:order-1">
+              <BrandLogo variant="mark" size={112} />
+
               <VStack gap={3}>
                 <Heading level={1} type="display-1">
                   Turn comments into DMs
                 </Heading>
                 <Text type="large" color="secondary">
-                  Matching comments and story replies get your DM and link automatically.
+                  Keyword rules reply on posts, Reels and stories with your link
                 </Text>
               </VStack>
 
               <VStack gap={2}>
                 {FREE_FACTS.map((fact) => (
                   <HStack key={fact} gap={2} align="center">
-                    <Check size={16} strokeWidth={1.5} className="text-brand-600 shrink-0" />
+                    <Check
+                      size={16}
+                      strokeWidth={1.5}
+                      className="shrink-0 text-secondary opacity-75"
+                    />
                     <Text type="body" color="secondary">
                       {fact}
                     </Text>
@@ -182,46 +171,81 @@ export function LoginPage({ onLoggedIn }: { onLoggedIn: () => void }) {
                 ))}
               </VStack>
 
-              <Card padding={5}>
-                <VStack gap={3}>
-                  <HStack gap={2} align="center">
-                    <BrandLogo variant="mark" size={18} />
-                    <Text type="label" weight="medium">
-                      How a rule runs
-                    </Text>
-                  </HStack>
-                  <Divider />
-                  {RULE_STEPS.map((step) => {
-                    const StepIcon = step.icon;
-                    return (
-                      <HStack key={step.text} gap={2} align="start">
-                        <StepIcon size={15} strokeWidth={1.5} className="shrink-0 opacity-75" />
-                        <Text type="supporting" color="secondary">
-                          {step.text}
+              <VStack className="hidden w-full lg:flex">
+                <Card padding={5}>
+                  <VStack gap={3}>
+                    <HStack justify="between" align="center">
+                      <HStack gap={2} align="center">
+                        <BrandLogo variant="mark" size={20} />
+                        <Text type="label" weight="medium">
+                          Example rule
                         </Text>
                       </HStack>
-                    );
-                  })}
-                </VStack>
-              </Card>
+                      <Text type="supporting" color="secondary">
+                        Keyword: guide
+                      </Text>
+                    </HStack>
+
+                    <Divider />
+
+                    <HStack gap={2} align="center">
+                      <MessageSquare
+                        size={16}
+                        strokeWidth={1.5}
+                        className="shrink-0 text-secondary opacity-75"
+                      />
+                      <Text type="supporting" color="secondary">
+                        @priya.creates commented GUIDE
+                      </Text>
+                    </HStack>
+
+                    <VStack gap={1}>
+                      <Text type="supporting" color="secondary">
+                        Public reply
+                      </Text>
+                      <Text type="body">Sent. Check your DM</Text>
+                    </VStack>
+
+                    <Divider />
+
+                    <VStack gap={2}>
+                      <Text type="supporting" color="secondary">
+                        Direct message
+                      </Text>
+                      <Text type="body">
+                        Here is the guide you asked for. Open the link below and tell
+                        me what you build first.
+                      </Text>
+                      <Button
+                        variant="secondary"
+                        size="md"
+                        width="100%"
+                        isDisabled
+                        label="Open guide"
+                      />
+                      <Text type="supporting" color="secondary">
+                        Sent via SprintDM
+                      </Text>
+                    </VStack>
+                  </VStack>
+                </Card>
+              </VStack>
             </VStack>
 
             <HStack justify="end" align="center" className="order-1 lg:order-2">
-              <Card width="100%" maxWidth={440} padding={6}>
+              <Card width="100%" maxWidth={440} padding={8}>
                 <VStack gap={5}>
-                  <VStack gap={3} align="center">
-                    <BrandLogo variant="app-icon" size={52} />
+                  <VStack gap={4} align="center">
+                    <BrandLogo variant="app-icon" size={64} showWordmark />
                     <VStack gap={1} align="center">
                       <Heading level={2} justify="center">
-                        {authMode === 'login'
-                          ? 'Sign in to your workspace'
-                          : 'Create your free account'}
+                        {authMode === 'login' ? 'Sign in' : 'Create account'}
                       </Heading>
-                      <Text type="supporting" color="secondary" justify="center">
-                        {authMode === 'login'
-                          ? 'Continue to your workspace.'
-                          : 'Free plan, no card required.'}
-                      </Text>
+                      {authMode === 'register' && (
+                        <Text type="supporting" color="secondary" justify="center">
+                          Free plan, no card required
+                        </Text>
+                      )}
                     </VStack>
                   </VStack>
 
@@ -235,7 +259,7 @@ export function LoginPage({ onLoggedIn }: { onLoggedIn: () => void }) {
                     }}
                   >
                     <SegmentedControlItem value="login" label="Sign in" />
-                    <SegmentedControlItem value="register" label="Create account" />
+                    <SegmentedControlItem value="register" label="Sign up" />
                   </SegmentedControl>
 
                   {error && (
@@ -250,14 +274,6 @@ export function LoginPage({ onLoggedIn }: { onLoggedIn: () => void }) {
 
                   <VStack gap={2}>
                     <Button
-                      variant="secondary"
-                      size="lg"
-                      width="100%"
-                      icon={<GoogleGlyph />}
-                      label="Continue with Google"
-                      href={`${API_BASE}/api/auth/google`}
-                    />
-                    <Button
                       variant="primary"
                       size="lg"
                       width="100%"
@@ -265,9 +281,17 @@ export function LoginPage({ onLoggedIn }: { onLoggedIn: () => void }) {
                       label="Continue with Instagram"
                       href={`${API_BASE}/api/ig/connect`}
                     />
+                    <Button
+                      variant="secondary"
+                      size="lg"
+                      width="100%"
+                      icon={<GoogleGlyph />}
+                      label="Continue with Google"
+                      href={`${API_BASE}/api/auth/google`}
+                    />
                   </VStack>
 
-                  <Divider label="or continue with email" />
+                  <Divider label="or with email" />
 
                   <form onSubmit={(e) => void handleEmailSubmit(e)}>
                     <VStack gap={3}>
@@ -315,11 +339,11 @@ export function LoginPage({ onLoggedIn }: { onLoggedIn: () => void }) {
 
                       <Button
                         type="submit"
-                        variant="primary"
+                        variant="secondary"
                         size="lg"
                         width="100%"
                         isLoading={loading}
-                        label={authMode === 'login' ? 'Sign in' : 'Create free account'}
+                        label={authMode === 'login' ? 'Sign in with email' : 'Create free account'}
                       />
                     </VStack>
                   </form>
