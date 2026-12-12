@@ -148,3 +148,28 @@ Deployment note: Cloudflare Pages project `sprintdm-web` has no Git provider,
 so pushes do not deploy. Ship with
 `pnpm --filter @sprintdm/web build` then
 `pnpm --filter @sprintdm/api exec wrangler pages deploy ../web/dist --project-name sprintdm-web`.
+
+## Addendum: dark system rebuild (unslop + Hallmark, 2026-12-12)
+
+Owner feedback: dark mode read as muddy — surfaces one step apart, translucent
+status washes, two competing violet primaries, tiny stat labels, a floating
+rounded shell panel. Fixed at the system level, not per page:
+
+- Theme tokens rebuilt as a neutral graphite ramp (body `#0A0A0C`, surface
+  `#121215`, card `#17171B`, popover `#1C1C21`, muted `#202027`) with hairline
+  borders at 8%/15% and stronger field edges. Violet survives only as accent.
+  Semantic muted surfaces are solid deep tones. Radii tightened (8/12/16) and
+  heading weights capped at 600. Non-colour tokens are single values, never
+  `light-dark()` tuples (browsers drop those).
+- Shell flattened (`AppShell variant="surface"`), sidebar "New rule" demoted
+  to secondary so each screen has exactly one violet primary.
+- Persistent guidance moved from status `Banner`s to a shared quiet `Notice`
+  (hairline card, colour only on the icon) on Dashboard and Automations.
+- Dashboard stats: 14px labels, weight-500 figures, hairline column dividers,
+  comparison notes from real totals.
+- Focus: the global `:focus-visible` rule now excludes Astryx controls, which
+  draw their own ring — no more doubled rings.
+
+Verified by screenshots (dark, light, warning state, login) against the local
+API, Hallmark render sweep (0 FAIL in hand-written code as before), Astryx
+doctor 0 fail, API tests 18/18.

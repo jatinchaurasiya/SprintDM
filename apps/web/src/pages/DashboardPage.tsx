@@ -17,6 +17,7 @@ import { Skeleton } from '@astryxdesign/core/Skeleton';
 import { Link } from '@astryxdesign/core/Link';
 import { API_BASE, apiFetch, type AuthMeResponse } from '../lib/api';
 import { BrandLogo } from '../components/BrandLogo';
+import { Notice } from '../components/Notice';
 
 interface AnalyticsResponse {
   totals: {
@@ -113,7 +114,7 @@ export function DashboardPage({
     {
       label: 'DMs sent',
       value: data?.totals.dmsSent ?? 0,
-      note: 'sent in the last 7 days',
+      note: `${(data?.totals.commentsMatched ?? 0).toLocaleString()} comments matched`,
     },
     {
       label: 'Follow-Gate passes',
@@ -123,18 +124,17 @@ export function DashboardPage({
     {
       label: 'Link-in-Bio clicks',
       value: data?.totals.linkClicks ?? 0,
-      note: 'clicks in the last 7 days',
+      note: null,
     },
   ];
 
   return (
     <VStack gap={6}>
       {showDmAccessWarning && igDmDisabledError && (
-        <Banner
-          status="warning"
+        <Notice
+          tone="warning"
           title="Instagram blocked an automated DM"
           description="In the Instagram app, open Settings and activity, then Messages and story replies, then Message controls, then Connected tools. Turn on Allow access to messages."
-          isDismissable
           onDismiss={() => setShowDmAccessWarning(false)}
         />
       )}
@@ -224,21 +224,27 @@ export function DashboardPage({
       {me.igAccounts.length > 0 && (
         <Card padding={5}>
           <VStack gap={4}>
-            <Text type="supporting" color="secondary">
+            <Text type="label" color="secondary">
               Last 7 days
             </Text>
             <Grid columns={{ minWidth: 180, max: 3 }} gap={4}>
-              {stats.map((stat) => (
-                <VStack key={stat.label} gap={1}>
-                  <Text type="supporting" color="secondary">
+              {stats.map((stat, idx) => (
+                <VStack
+                  key={stat.label}
+                  gap={1}
+                  className={idx > 0 ? 'border-s border-border ps-4' : undefined}
+                >
+                  <Text type="label" color="secondary">
                     {stat.label}
                   </Text>
-                  <Text type="display-2" weight="semibold" hasTabularNumbers>
+                  <Text type="display-2" weight="medium" hasTabularNumbers>
                     {stat.value.toLocaleString()}
                   </Text>
-                  <Text type="supporting" color="secondary">
-                    {stat.note}
-                  </Text>
+                  {stat.note && (
+                    <Text type="supporting" color="secondary">
+                      {stat.note}
+                    </Text>
+                  )}
                 </VStack>
               ))}
             </Grid>

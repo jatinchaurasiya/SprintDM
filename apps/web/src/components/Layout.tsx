@@ -111,7 +111,7 @@ export function Layout({
       }
       topContent={
         <Button
-          variant="primary"
+          variant="secondary"
           size="md"
           width="100%"
           icon={<Plus size={16} strokeWidth={1.5} />}
@@ -248,7 +248,7 @@ export function Layout({
 
   return (
     <AppShell
-      variant="elevated"
+      variant="surface"
       height="fill"
       contentPadding={0}
       sideNav={sideNav}

@@ -25,6 +25,7 @@ import { HStack } from '@astryxdesign/core/HStack';
 import { Thumbnail } from '@astryxdesign/core/Thumbnail';
 import { apiFetch, type AuthMeResponse } from '../lib/api';
 import { BrandLogo } from '../components/BrandLogo';
+import { Notice } from '../components/Notice';
 
 interface RuleItem {
   id: string;
@@ -257,11 +258,10 @@ export function AutomationsPage({
       )}
 
       {showDmAccessBanner && (
-        <Banner
-          status="info"
+        <Notice
+          tone="info"
           title="Instagram message access"
           description="Automated DMs need one Instagram setting on. In the Instagram app, open Settings and activity, then Messages and story replies, then Message controls, then Connected tools, then Allow access to messages."
-          isDismissable
           onDismiss={dismissDmAccessBanner}
         />
       )}
