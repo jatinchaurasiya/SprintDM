@@ -1,0 +1,90 @@
+import { z } from 'zod';
+
+export const triggerTypeSchema = z.enum(['comment', 'story_reply', 'dm_keyword']);
+export const matchTypeSchema = z.enum(['exact', 'contains', 'any']);
+export const mediaTypeSchema = z.enum(['IMAGE', 'REELS', 'CAROUSEL']);
+
+export const dmButtonSchema = z.object({
+  title: z.string().trim().min(1).max(20),
+  url: z.string().trim().url().max(500),
+});
+
+export const createRuleSchema = z.object({
+  igAccountId: z.string().min(1),
+  name: z.string().trim().min(1).max(80),
+  triggerType: triggerTypeSchema,
+  mediaId: z.string().trim().min(1).nullable().default(null),
+  mediaThumbnailUrl: z.string().trim().url().nullable().optional(),
+  mediaCaptionPreview: z.string().trim().max(200).nullable().optional(),
+  matchType: matchTypeSchema.default('contains'),
+  keywords: z.array(z.string().trim().min(1).max(60)).max(25).default([]),
+  publicReplies: z.array(z.string().trim().min(1).max(200)).max(10).default([]),
+  dmText: z.string().trim().min(1).max(950),
+  dmButtons: z.array(dmButtonSchema).max(3).default([]),
+  requireFollowGate: z.boolean().default(false),
+  followGatePrompt: z.string().trim().max(400).optional(),
+  notFollowingMessage: z.string().trim().max(400).optional(),
+  isEnabled: z.boolean().default(true),
+});
+
+export const updateRuleSchema = createRuleSchema.partial().omit({ igAccountId: true });
+
+export const requestUploadUrlSchema = z.object({
+  igAccountId: z.string().min(1),
+  mediaType: mediaTypeSchema,
+  contentType: z.string().regex(/^(image\/(jpeg|png|webp)|video\/(mp4|quicktime))$/),
+  fileSizeBytes: z.number().int().positive().max(100 * 1024 * 1024),
+});
+
+export const createScheduledPostSchema = z.object({
+  igAccountId: z.string().min(1),
+  mediaType: mediaTypeSchema,
+  r2Keys: z.array(z.string().min(1)).min(1).max(10),
+  caption: z.string().max(2200).default(''),
+  scheduledAt: z.number().int().positive(),
+  autoAttachRuleId: z.string().min(1).nullable().optional(),
+});
+
+export const bioLinkItemSchema = z.object({
+  id: z.string().optional(),
+  title: z.string().trim().min(1).max(80),
+  url: z.string().trim().url().max(500),
+  isActive: z.boolean().default(true),
+});
+
+export const bioThemeSchema = z.object({
+  bgColor: z.string().regex(/^#[0-9a-fA-F]{6}$/).default('#09090b'),
+  cardColor: z.string().regex(/^#[0-9a-fA-F]{6}$/).default('#18181b'),
+  accentColor: z.string().regex(/^#[0-9a-fA-F]{6}$/).default('#7c3aed'),
+  textColor: z.string().regex(/^#[0-9a-fA-F]{6}$/).default('#fafafa'),
+});
+
+export const updateBioSchema = z.object({
+  igAccountId: z.string().min(1),
+  slug: z.string().trim().toLowerCase().regex(/^[a-z0-9._]{2,40}$/),
+  displayName: z.string().trim().min(1).max(60),
+  bioText: z.string().trim().max(240).default(''),
+  theme: bioThemeSchema.default({}),
+  links: z.array(bioLinkItemSchema).max(20),
+});
+
+export type CreateRuleInput = z.infer<typeof createRuleSchema>;
+export type UpdateRuleInput = z.infer<typeof updateRuleSchema>;
+export type CreateScheduledPostInput = z.infer<typeof createScheduledPostSchema>;
+export type UpdateBioInput = z.infer<typeof updateBioSchema>;
+export type DmButton = z.infer<typeof dmButtonSchema>;
+export type BioTheme = z.infer<typeof bioThemeSchema>;
+
+export const registerEmailSchema = z.object({
+  name: z.string().trim().min(1).max(60),
+  email: z.string().trim().toLowerCase().email().max(160),
+  password: z.string().min(8).max(128),
+});
+
+export const loginEmailSchema = z.object({
+  email: z.string().trim().toLowerCase().email().max(160),
+  password: z.string().min(1).max(128),
+});
+
+export type RegisterEmailInput = z.infer<typeof registerEmailSchema>;
+export type LoginEmailInput = z.infer<typeof loginEmailSchema>;

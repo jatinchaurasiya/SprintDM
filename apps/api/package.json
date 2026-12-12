@@ -1,0 +1,43 @@
+{
+  "name": "@sprintdm/api",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev src/entries/worker.ts --port 8787",
+    "dev:vps": "tsx watch src/entries/server.ts",
+    "build": "tsc -p tsconfig.json",
+    "deploy": "wrangler deploy src/entries/worker.ts",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run",
+    "db:generate": "drizzle-kit generate",
+    "db:migrate:local": "wrangler d1 migrations apply sprintdm-db --local",
+    "db:migrate:remote": "wrangler d1 migrations apply sprintdm-db --remote"
+  },
+  "dependencies": {
+    "@aws-sdk/client-s3": "^3.726.0",
+    "@aws-sdk/s3-request-presigner": "^3.726.0",
+    "@hono/node-server": "^1.13.7",
+    "@hono/zod-validator": "^0.4.3",
+    "@sprintdm/shared": "workspace:*",
+    "better-sqlite3": "^11.8.1",
+    "bullmq": "^5.35.0",
+    "drizzle-orm": "^0.38.4",
+    "hono": "^4.6.20",
+    "ioredis": "^5.4.2",
+    "node-cron": "^3.0.3",
+    "standardwebhooks": "^1.0.0",
+    "zod": "^3.24.2"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^4.20250129.0",
+    "@types/better-sqlite3": "^7.6.12",
+    "@types/node": "^22.10.7",
+    "@types/node-cron": "^3.0.11",
+    "drizzle-kit": "^0.30.4",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.3",
+    "vitest": "^3.0.4",
+    "wrangler": "^3.105.0"
+  }
+}

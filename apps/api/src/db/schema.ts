@@ -1,0 +1,220 @@
+import {
+  sqliteTable,
+  text,
+  integer,
+  index,
+  primaryKey,
+} from 'drizzle-orm/sqlite-core';
+
+export const users = sqliteTable('users', {
+  id: text('id').primaryKey(),
+  email: text('email').unique(),
+  name: text('name'),
+  passwordHash: text('password_hash'),
+  googleId: text('google_id').unique(),
+  authProvider: text('auth_provider', {
+    enum: ['instagram', 'email', 'google'],
+  })
+    .notNull()
+    .default('instagram'),
+  plan: text('plan', { enum: ['free', 'lifetime'] }).notNull().default('free'),
+  dodoCustomerId: text('dodo_customer_id'),
+  dodoPaymentId: text('dodo_payment_id'),
+  upgradedAt: integer('upgraded_at'),
+  createdAt: integer('created_at').notNull(),
+  updatedAt: integer('updated_at').notNull(),
+});
+
+export const igAccounts = sqliteTable(
+  'ig_accounts',
+  {
+    id: text('id').primaryKey(),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    igUserId: text('ig_user_id').notNull().unique(),
+    username: text('username').notNull(),
+    profilePicUrl: text('profile_pic_url'),
+    accountType: text('account_type', { enum: ['CREATOR', 'BUSINESS'] }).notNull(),
+    accessTokenEncrypted: text('access_token_encrypted').notNull(),
+    tokenExpiresAt: integer('token_expires_at').notNull(),
+    lastRefreshedAt: integer('last_refreshed_at').notNull(),
+    isActive: integer('is_active').notNull().default(1),
+    createdAt: integer('created_at').notNull(),
+  },
+  (table) => [index('idx_ig_accounts_user_id').on(table.userId)],
+);
+
+export const automationRules = sqliteTable(
+  'automation_rules',
+  {
+    id: text('id').primaryKey(),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    igAccountId: text('ig_account_id')
+      .notNull()
+      .references(() => igAccounts.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    triggerType: text('trigger_type', {
+      enum: ['comment', 'story_reply', 'dm_keyword'],
+    }).notNull(),
+    mediaId: text('media_id'),
+    mediaThumbnailUrl: text('media_thumbnail_url'),
+    mediaCaptionPreview: text('media_caption_preview'),
+    matchType: text('match_type', { enum: ['exact', 'contains', 'any'] })
+      .notNull()
+      .default('contains'),
+    keywordsJson: text('keywords_json').notNull().default('[]'),
+    publicRepliesJson: text('public_replies_json').notNull().default('[]'),
+    dmText: text('dm_text').notNull(),
+    dmButtonsJson: text('dm_buttons_json').notNull().default('[]'),
+    requireFollowGate: integer('require_follow_gate').notNull().default(0),
+    followGatePrompt: text('follow_gate_prompt'),
+    notFollowingMessage: text('not_following_message'),
+    isEnabled: integer('is_enabled').notNull().default(1),
+    createdAt: integer('created_at').notNull(),
+    updatedAt: integer('updated_at').notNull(),
+  },
+  (table) => [
+    index('idx_rules_account_enabled').on(
+      table.igAccountId,
+      table.triggerType,
+      table.isEnabled,
+    ),
+  ],
+);
+
+export const scheduledPosts = sqliteTable(
+  'scheduled_posts',
+  {
+    id: text('id').primaryKey(),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    igAccountId: text('ig_account_id')
+      .notNull()
+      .references(() => igAccounts.id, { onDelete: 'cascade' }),
+    mediaType: text('media_type', { enum: ['IMAGE', 'REELS', 'CAROUSEL'] }).notNull(),
+    r2KeysJson: text('r2_keys_json').notNull(),
+    caption: text('caption').notNull().default(''),
+    scheduledAt: integer('scheduled_at').notNull(),
+    status: text('status', {
+      enum: ['draft', 'scheduled', 'publishing', 'published', 'failed'],
+    })
+      .notNull()
+      .default('scheduled'),
+    igMediaId: text('ig_media_id'),
+    autoAttachRuleId: text('auto_attach_rule_id'),
+    errorMessage: text('error_message'),
+    retryCount: integer('retry_count').notNull().default(0),
+    createdAt: integer('created_at').notNull(),
+  },
+  (table) => [index('idx_sched_due').on(table.status, table.scheduledAt)],
+);
+
+export const linkInBioPages = sqliteTable('link_in_bio_pages', {
+  id: text('id').primaryKey(),
+  userId: text('user_id')
+    .notNull()
+    .references(() => users.id, { onDelete: 'cascade' }),
+  igAccountId: text('ig_account_id')
+    .notNull()
+    .unique()
+    .references(() => igAccounts.id, { onDelete: 'cascade' }),
+  slug: text('slug').notNull().unique(),
+  displayName: text('display_name').notNull(),
+  bioText: text('bio_text').notNull().default(''),
+  avatarUrl: text('avatar_url'),
+  themeJson: text('theme_json').notNull().default('{}'),
+  totalViews: integer('total_views').notNull().default(0),
+  updatedAt: integer('updated_at').notNull(),
+});
+
+export const linkInBioLinks = sqliteTable('link_in_bio_links', {
+  id: text('id').primaryKey(),
+  pageId: text('page_id')
+    .notNull()
+    .references(() => linkInBioPages.id, { onDelete: 'cascade' }),
+  title: text('title').notNull(),
+  url: text('url').notNull(),
+  sortOrder: integer('sort_order').notNull().default(0),
+  clicks: integer('clicks').notNull().default(0),
+  isActive: integer('is_active').notNull().default(1),
+});
+
+export const monthlyUsage = sqliteTable(
+  'monthly_usage',
+  {
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    monthKey: text('month_key').notNull(),
+    dmsSent: integer('dms_sent').notNull().default(0),
+    postsScheduled: integer('posts_scheduled').notNull().default(0),
+  },
+  (table) => [primaryKey({ columns: [table.userId, table.monthKey] })],
+);
+
+export const dailyAnalytics = sqliteTable(
+  'daily_analytics',
+  {
+    date: text('date').notNull(),
+    userId: text('user_id').notNull(),
+    igAccountId: text('ig_account_id').notNull(),
+    ruleId: text('rule_id').notNull(),
+    commentsMatched: integer('comments_matched').notNull().default(0),
+    dmsSent: integer('dms_sent').notNull().default(0),
+    followGatePrompts: integer('follow_gate_prompts').notNull().default(0),
+    followGatePassed: integer('follow_gate_passed').notNull().default(0),
+    linkClicks: integer('link_clicks').notNull().default(0),
+  },
+  (table) => [
+    primaryKey({ columns: [table.date, table.igAccountId, table.ruleId] }),
+    index('idx_analytics_user_date').on(table.userId, table.date),
+  ],
+);
+
+export const recentActivityLogs = sqliteTable(
+  'recent_activity_logs',
+  {
+    id: text('id').primaryKey(),
+    userId: text('user_id').notNull(),
+    igAccountId: text('ig_account_id').notNull(),
+    ruleId: text('rule_id'),
+    eventType: text('event_type', {
+      enum: ['comment_dm', 'story_dm', 'dm_keyword', 'follow_gate_pass', 'follow_gate_fail', 'error'],
+    }).notNull(),
+    commenterUsername: text('commenter_username'),
+    triggerText: text('trigger_text'),
+    status: text('status', {
+      enum: ['sent', 'waiting_follow', 'skipped_quota', 'failed'],
+    }).notNull(),
+    errorDetail: text('error_detail'),
+    createdAt: integer('created_at').notNull(),
+  },
+  (table) => [
+    index('idx_logs_account_time').on(table.igAccountId, table.createdAt),
+  ],
+);
+
+export const processedEvents = sqliteTable(
+  'processed_events',
+  {
+    eventKey: text('event_key').primaryKey(),
+    createdAt: integer('created_at').notNull(),
+  },
+  (table) => [index('idx_processed_created').on(table.createdAt)],
+);
+
+export const payments = sqliteTable('payments', {
+  id: text('id').primaryKey(),
+  userId: text('user_id')
+    .notNull()
+    .references(() => users.id, { onDelete: 'cascade' }),
+  dodoPaymentId: text('dodo_payment_id').notNull().unique(),
+  amountCents: integer('amount_cents').notNull(),
+  currency: text('currency').notNull(),
+  status: text('status', { enum: ['succeeded', 'refunded', 'disputed'] }).notNull(),
+  createdAt: integer('created_at').notNull(),
+});

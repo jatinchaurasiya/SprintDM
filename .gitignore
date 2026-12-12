@@ -1,0 +1,26 @@
+# Dependencies
+node_modules/
+.pnpm-store/
+
+# Build outputs
+dist/
+build/
+.wrangler/
+.vite/
+
+# Environment & Secrets
+.env
+.env.*
+!.env.example
+.dev.vars
+
+# Local Databases & Logs
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.log
+
+# OS / Editor
+.DS_Store
+Thumbs.db

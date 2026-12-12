@@ -1,0 +1,80 @@
+import type { QueueJob, RuntimeAdapters } from './types.js';
+
+const CACHE_ORIGIN = 'https://cache.sprintdm.internal/';
+
+// Per-isolate fallback counter for Stage 1 free tier (avoids KV/D1 write cost).
+const memoryCounters = new Map<string, { count: number; expiresAt: number }>();
+
+export type JobRunner = (job: QueueJob) => Promise<void>;
+
+export function createWorkerAdapters(
+  ctx: ExecutionContext,
+  getJobRunner: () => JobRunner,
+): RuntimeAdapters {
+  return {
+    async enqueue(job: QueueJob): Promise<void> {
+      const task = (async () => {
+        if (job.delayMs && job.delayMs > 0) {
+          await new Promise((resolve) =>
+            setTimeout(resolve, Math.min(job.delayMs!, 25_000)),
+          );
+        }
+        await getJobRunner()(job);
+      })();
+      ctx.waitUntil(task);
+    },
+
+    async cacheGet<T>(key: string): Promise<T | null> {
+      try {
+        const cache = (caches as unknown as { default?: Cache }).default;
+        if (!cache) return null;
+        const res = await cache.match(new Request(CACHE_ORIGIN + encodeURIComponent(key)));
+        if (!res) return null;
+        return (await res.json()) as T;
+      } catch {
+        return null;
+      }
+    },
+
+    async cacheSet<T>(key: string, value: T, ttlSeconds: number): Promise<void> {
+      try {
+        const cache = (caches as unknown as { default?: Cache }).default;
+        if (!cache) return;
+        const req = new Request(CACHE_ORIGIN + encodeURIComponent(key));
+        const res = new Response(JSON.stringify(value), {
+          headers: {
+            'Content-Type': 'application/json',
+            'Cache-Control': `public, max-age=${ttlSeconds}`,
+          },
+        });
+        await cache.put(req, res);
+      } catch {
+        // Ignore cache write errors
+      }
+    },
+
+    async cacheDelete(key: string): Promise<void> {
+      try {
+        const cache = (caches as unknown as { default?: Cache }).default;
+        if (!cache) return;
+        await cache.delete(new Request(CACHE_ORIGIN + encodeURIComponent(key)));
+      } catch {
+        // Ignore
+      }
+    },
+
+    async incrementCounter(key: string, windowSeconds: number): Promise<number> {
+      const now = Date.now();
+      const current = memoryCounters.get(key);
+      if (!current || current.expiresAt <= now) {
+        memoryCounters.set(key, {
+          count: 1,
+          expiresAt: now + windowSeconds * 1000,
+        });
+        return 1;
+      }
+      current.count += 1;
+      return current.count;
+    },
+  };
+}

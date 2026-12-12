@@ -1,0 +1,17 @@
+{
+  "name": "sprintdm",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@11.9.0",
+  "scripts": {
+    "dev:api": "pnpm --filter @sprintdm/api dev",
+    "dev:web": "pnpm --filter @sprintdm/web dev",
+    "build": "pnpm --filter @sprintdm/shared build && pnpm --filter @sprintdm/api build && pnpm --filter @sprintdm/web build",
+    "typecheck": "pnpm --filter @sprintdm/shared build && pnpm -r typecheck",
+    "test": "pnpm -r test"
+  },
+  "devDependencies": {
+    "typescript": "^5.7.3"
+  }
+}

@@ -1,0 +1,27 @@
+name = "sprintdm-api"
+main = "src/entries/worker.ts"
+compatibility_date = "2025-01-15"
+compatibility_flags = ["nodejs_compat"]
+
+[vars]
+RUNTIME_TARGET = "cloudflare"
+APP_URL = "https://app.sprintdm.site"
+API_URL = "https://api.sprintdm.site"
+PUBLIC_BIO_BASE_URL = "https://sprintdm.site/@"
+META_OAUTH_REDIRECT_URI = "https://api.sprintdm.site/api/ig/callback"
+META_GRAPH_VERSION = "v21.0"
+R2_BUCKET_NAME = "sprintdm-media"
+R2_PUBLIC_BASE_URL = "https://media.sprintdm.site"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "sprintdm-db"
+database_id = "fdd39195-7047-42a7-be6f-d11708d306a0"
+migrations_dir = "src/db/migrations"
+
+[[r2_buckets]]
+binding = "MEDIA_BUCKET"
+bucket_name = "sprintdm-media"
+
+[triggers]
+crons = ["* * * * *", "0 2 * * *"]

@@ -1,0 +1,30 @@
+services:
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: redis-server --appendonly yes
+    volumes:
+      - redis_data:/data
+
+  api:
+    build:
+      context: ../..
+      dockerfile: apps/api/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      - redis
+    env_file:
+      - ../../.env
+    environment:
+      RUNTIME_TARGET: vps
+      PORT: 3000
+      DATABASE_PATH: /data/sprintdm.db
+      REDIS_URL: redis://redis:6379
+    ports:
+      - "127.0.0.1:3000:3000"
+    volumes:
+      - api_data:/data
+
+volumes:
+  redis_data:
+  api_data:

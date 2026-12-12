@@ -1,0 +1,194 @@
+import { describe, it, expect } from 'vitest';
+import {
+  decryptSecret,
+  encryptSecret,
+  hashPassword,
+  verifyAndParseMetaSignedRequest,
+  verifyMetaSignature,
+  verifyPassword,
+} from '../lib/crypto.js';
+import { signJwt, signOAuthState, verifyJwt, verifyOAuthState } from '../lib/jwt.js';
+import { buildInstagramAuthUrl } from '../services/meta-oauth.js';
+import { resolveGraphBaseUrl } from '../services/meta-graph.js';
+
+const TEST_AES_KEY = 'MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=';
+
+describe('crypto & jwt helpers', () => {
+  it('encrypts and decrypts OAuth tokens via AES-256-GCM', async () => {
+    const token = 'IGQVJ_test_long_lived_token_12345';
+    const encrypted = await encryptSecret(token, TEST_AES_KEY);
+    expect(encrypted).not.toContain(token);
+    expect(encrypted.split(':').length).toBe(2);
+
+    const decrypted = await decryptSecret(encrypted, TEST_AES_KEY);
+    expect(decrypted).toBe(token);
+  });
+
+  it('verifies Meta X-Hub-Signature-256 accurately', async () => {
+    const secret = 'meta_app_secret_test';
+    const body = '{"object":"instagram","entry":[]}';
+    const key = await crypto.subtle.importKey(
+      'raw',
+      new TextEncoder().encode(secret),
+      { name: 'HMAC', hash: 'SHA-256' },
+      false,
+      ['sign'],
+    );
+    const sigBuf = await crypto.subtle.sign(
+      'HMAC',
+      key,
+      new TextEncoder().encode(body),
+    );
+    const hex = Array.from(new Uint8Array(sigBuf))
+      .map((b) => b.toString(16).padStart(2, '0'))
+      .join('');
+
+    expect(await verifyMetaSignature(body, `sha256=${hex}`, secret)).toBe(true);
+    expect(await verifyMetaSignature(body, `sha256=deadbeef`, secret)).toBe(false);
+    expect(await verifyMetaSignature(body, undefined, secret)).toBe(false);
+  });
+
+  it('verifies and parses Meta signed_request for data deletion', async () => {
+    const secret = 'meta_app_secret_test';
+    const payloadObj = { user_id: '17841400001234', algorithm: 'HMAC-SHA256' };
+    const toB64Url = (bytes: Uint8Array) =>
+      btoa(String.fromCharCode(...bytes))
+        .replace(/\+/g, '-')
+        .replace(/\//g, '_')
+        .replace(/=+$/, '');
+
+    const payloadB64 = toB64Url(
+      new TextEncoder().encode(JSON.stringify(payloadObj)),
+    );
+    const key = await crypto.subtle.importKey(
+      'raw',
+      new TextEncoder().encode(secret),
+      { name: 'HMAC', hash: 'SHA-256' },
+      false,
+      ['sign'],
+    );
+    const sig = new Uint8Array(
+      await crypto.subtle.sign(
+        'HMAC',
+        key,
+        new TextEncoder().encode(payloadB64),
+      ),
+    );
+    const signedRequest = `${toB64Url(sig)}.${payloadB64}`;
+
+    const parsed = await verifyAndParseMetaSignedRequest(signedRequest, secret);
+    expect(parsed?.user_id).toBe('17841400001234');
+    expect(
+      await verifyAndParseMetaSignedRequest(signedRequest, 'wrong_secret'),
+    ).toBeNull();
+  });
+
+  it('signs and verifies HS256 session JWTs', async () => {
+    const jwt = await signJwt('user_123', 'super_secret_jwt_key', 3600);
+    const payload = await verifyJwt(jwt, 'super_secret_jwt_key');
+    expect(payload?.sub).toBe('user_123');
+    expect(await verifyJwt(jwt, 'wrong_secret')).toBeNull();
+  });
+
+  it('signs and verifies stateless OAuth state tokens and builds www.instagram.com authorize URL', async () => {
+    const state = await signOAuthState('nonce_abc', 'user_123', 'jwt_sec', 600);
+    const verified = await verifyOAuthState(state, 'jwt_sec');
+    expect(verified?.nonce).toBe('nonce_abc');
+    expect(verified?.userId).toBe('user_123');
+    expect(await verifyOAuthState(state, 'wrong_sec')).toBeNull();
+
+    const url = buildInstagramAuthUrl(
+      {
+        runtimeTarget: 'cloudflare',
+        appUrl: 'https://app.sprintdm.site',
+        apiUrl: 'https://api.sprintdm.site',
+        publicBioBaseUrl: 'https://sprintdm.site/@',
+        jwtSecret: 'jwt_sec',
+        tokenEncryptionKey: TEST_AES_KEY,
+        instagramAppId: 'ig_client_id_999',
+        instagramAppSecret: 'ig_secret_999',
+        metaAppId: 'meta_id_111',
+        metaAppSecret: 'meta_sec_111',
+        metaLoginConfigId: '',
+        metaWebhookVerifyToken: 'vt',
+        metaOauthRedirectUri: 'https://api.sprintdm.site/api/ig/callback',
+        metaGraphVersion: 'v21.0',
+        r2AccountId: '',
+        r2AccessKeyId: '',
+        r2SecretAccessKey: '',
+        r2BucketName: '',
+        r2PublicBaseUrl: '',
+        dodoApiKey: '',
+        dodoWebhookSecret: '',
+        dodoProductIdLifetime: '',
+        dodoCheckoutUrl: '',
+        googleClientId: '',
+        googleClientSecret: '',
+        googleRedirectUri: '',
+      },
+      state,
+    );
+    const parsed = new URL(url);
+    expect(parsed.origin).toBe('https://www.instagram.com');
+    expect(parsed.pathname).toBe('/oauth/authorize');
+    expect(parsed.searchParams.get('client_id')).toBe('ig_client_id_999');
+    expect(parsed.searchParams.get('force_reauth')).toBe('true');
+    expect(parsed.searchParams.get('redirect_uri')).toBe(
+      'https://api.sprintdm.site/api/ig/callback',
+    );
+    expect(resolveGraphBaseUrl({ metaLoginConfigId: '' })).toBe(
+      'https://graph.instagram.com',
+    );
+  });
+
+  it('builds Facebook Unified Login OAuth URL when metaLoginConfigId is configured', () => {
+    const url = buildInstagramAuthUrl(
+      {
+        runtimeTarget: 'cloudflare',
+        appUrl: 'https://app.sprintdm.site',
+        apiUrl: 'https://api.sprintdm.site',
+        publicBioBaseUrl: 'https://sprintdm.site/@',
+        jwtSecret: 'jwt_sec',
+        tokenEncryptionKey: TEST_AES_KEY,
+        instagramAppId: '',
+        instagramAppSecret: '',
+        metaAppId: '1182390494303744',
+        metaAppSecret: 'meta_sec_111',
+        metaLoginConfigId: '987654321098',
+        metaWebhookVerifyToken: 'vt',
+        metaOauthRedirectUri: 'https://api.sprintdm.site/api/ig/callback',
+        metaGraphVersion: 'v21.0',
+        r2AccountId: '',
+        r2AccessKeyId: '',
+        r2SecretAccessKey: '',
+        r2BucketName: '',
+        r2PublicBaseUrl: '',
+        dodoApiKey: '',
+        dodoWebhookSecret: '',
+        dodoProductIdLifetime: '',
+        dodoCheckoutUrl: '',
+        googleClientId: '',
+        googleClientSecret: '',
+        googleRedirectUri: '',
+      },
+      'signed_state_xyz',
+    );
+    const parsed = new URL(url);
+    expect(parsed.origin).toBe('https://www.facebook.com');
+    expect(parsed.pathname).toBe('/v21.0/dialog/oauth');
+    expect(parsed.searchParams.get('client_id')).toBe('1182390494303744');
+    expect(parsed.searchParams.get('config_id')).toBe('987654321098');
+    expect(parsed.searchParams.get('response_type')).toBe('code');
+    expect(parsed.searchParams.get('override_default_response_type')).toBe('true');
+    expect(resolveGraphBaseUrl({ metaLoginConfigId: '987654321098' })).toBe(
+      'https://graph.facebook.com',
+    );
+  });
+
+  it('hashes and verifies passwords with PBKDF2-SHA256', async () => {
+    const hash = await hashPassword('CreatorPass123!');
+    expect(hash.startsWith('pbkdf2_sha256$')).toBe(true);
+    expect(await verifyPassword('CreatorPass123!', hash)).toBe(true);
+    expect(await verifyPassword('WrongPass', hash)).toBe(false);
+  });
+});
