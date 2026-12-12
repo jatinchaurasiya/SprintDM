@@ -12,13 +12,17 @@ import { Banner } from '@astryxdesign/core/Banner';
 import { Divider } from '@astryxdesign/core/Divider';
 import { EmptyState } from '@astryxdesign/core/EmptyState';
 import { Skeleton } from '@astryxdesign/core/Skeleton';
-import { Avatar } from '@astryxdesign/core/Avatar';
 import { Field } from '@astryxdesign/core/Field';
+import { Selector } from '@astryxdesign/core/Selector';
 import { Grid, GridSpan } from '@astryxdesign/core/Grid';
 import { VStack } from '@astryxdesign/core/VStack';
 import { HStack } from '@astryxdesign/core/HStack';
 import { API_BASE, apiFetch, type AuthMeResponse } from '../lib/api';
-import { BrandLogo } from '../components/BrandLogo';
+import {
+  BIO_THEME_PRESETS,
+  BIO_THEME_PRESET_IDS,
+  type BioThemePresetId,
+} from '@sprintdm/shared';
 
 interface BioResponse {
   page: {
@@ -27,6 +31,7 @@ interface BioResponse {
     bioText: string;
     totalViews: number;
     theme: {
+      preset?: BioThemePresetId;
       bgColor: string;
       cardColor: string;
       accentColor: string;
@@ -36,11 +41,10 @@ interface BioResponse {
   links: Array<{ id?: string; title: string; url: string; isActive: boolean }>;
 }
 
-const DEFAULT_ACCENT = '#612DF5';
-const PUBLIC_THEME = {
-  bgColor: '#0B0C14',
-  cardColor: '#171824',
-  textColor: '#F5F5F7',
+const PREVIEW_FONT_STACKS = {
+  sans: 'system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif',
+  serif: 'Georgia,"Times New Roman",Times,serif',
+  mono: 'ui-monospace,"SF Mono",Monaco,Consolas,"Liberation Mono",monospace',
 } as const;
 
 export function BioPage({
@@ -57,7 +61,11 @@ export function BioPage({
   const [links, setLinks] = useState<
     Array<{ title: string; url: string; isActive: boolean }>
   >([]);
-  const [accentColor, setAccentColor] = useState(DEFAULT_ACCENT);
+  const [presetId, setPresetId] = useState<BioThemePresetId>('ink');
+  const [accentColor, setAccentColor] = useState<string>(
+    BIO_THEME_PRESETS.ink.accentColor,
+  );
+  const preset = BIO_THEME_PRESETS[presetId];
   const [copied, setCopied] = useState(false);
   const [savedBanner, setSavedBanner] = useState<{
     kind: 'success' | 'error';
@@ -78,7 +86,16 @@ export function BioPage({
       setSlug(data.page.slug);
       setDisplayName(data.page.displayName);
       setBioText(data.page.bioText);
-      setAccentColor(data.page.theme.accentColor || DEFAULT_ACCENT);
+      const loadedPreset: BioThemePresetId =
+        data.page.theme.preset &&
+        data.page.theme.preset in BIO_THEME_PRESETS
+          ? data.page.theme.preset
+          : 'ink';
+      setPresetId(loadedPreset);
+      setAccentColor(
+        data.page.theme.accentColor ||
+          BIO_THEME_PRESETS[loadedPreset].accentColor,
+      );
       setLinks(
         data.links.map((l) => ({
           title: l.title,
@@ -99,8 +116,13 @@ export function BioPage({
           displayName,
           bioText,
           theme: {
-            ...PUBLIC_THEME,
-            accentColor,
+            preset: presetId,
+            bgColor: preset.bgColor,
+            cardColor: preset.cardColor,
+            accentColor: me.limits.allowCustomBioTheme
+              ? accentColor
+              : preset.accentColor,
+            textColor: preset.textColor,
           },
           links,
         }),
@@ -132,6 +154,21 @@ export function BioPage({
   const previewName =
     displayName || (activeAccount ? `@${activeAccount.username}` : 'Creator Name');
   const activeLinks = links.filter((l) => l.isActive);
+  const resolvedTheme = {
+    bg: preset.bgColor,
+    card: preset.cardColor,
+    accent: me.limits.allowCustomBioTheme
+      ? accentColor
+      : preset.accentColor,
+    text: preset.textColor,
+  };
+  const previewButtonText =
+    presetId === 'mono' ? resolvedTheme.bg : resolvedTheme.text;
+  const previewHeadingFont = PREVIEW_FONT_STACKS[preset.headingFont];
+  const previewInitials = previewName
+    .replace('@', '')
+    .slice(0, 2)
+    .toUpperCase();
 
   async function copyPublicLink() {
     try {
@@ -204,23 +241,48 @@ export function BioPage({
                   width="100%"
                 />
 
-                {me.limits.allowCustomBioTheme && (
-                  <Field
-                    label="Accent color"
-                    description={`Used for the avatar ring and link hovers. Current: ${accentColor}`}
-                    inputID="bio-accent-color"
+                <VStack gap={3}>
+                  <Selector
+                    label="Page theme"
+                    description={
+                      me.limits.allowCustomBioTheme
+                        ? 'Starting point only — the accent colour stays yours to tune'
+                        : 'Applies to your live page'
+                    }
+                    value={presetId}
+                    onChange={(val) => {
+                      if (val) {
+                        const next = val as BioThemePresetId;
+                        setPresetId(next);
+                        setAccentColor(BIO_THEME_PRESETS[next].accentColor);
+                      }
+                    }}
+                    options={BIO_THEME_PRESET_IDS.map((id) => ({
+                      value: id,
+                      label: BIO_THEME_PRESETS[id].label,
+                      description: BIO_THEME_PRESETS[id].description,
+                    }))}
                     width="100%"
-                  >
-                    <input
-                      id="bio-accent-color"
-                      aria-label="Accent color"
-                      type="color"
-                      value={accentColor}
-                      onChange={(e) => setAccentColor(e.target.value)}
-                      className="h-9 w-16 rounded-lg border border-border bg-surface cursor-pointer"
-                    />
-                  </Field>
-                )}
+                  />
+
+                  {me.limits.allowCustomBioTheme && (
+                    <Field
+                      label="Accent color"
+                      description={`Used for the avatar ring and link hovers. Current: ${accentColor}`}
+                      inputID="bio-accent-color"
+                      width="100%"
+                    >
+                      <input
+                        id="bio-accent-color"
+                        aria-label="Accent color"
+                        type="color"
+                        value={accentColor}
+                        onChange={(e) => setAccentColor(e.target.value)}
+                        className="h-9 w-16 rounded-lg border border-border bg-surface cursor-pointer"
+                      />
+                    </Field>
+                  )}
+                </VStack>
 
                 <Divider />
 
@@ -356,56 +418,173 @@ export function BioPage({
                 <Text type="label" weight="medium">
                   Public page preview
                 </Text>
-                {me.limits.allowCustomBioTheme && (
-                  <Text type="code" color="secondary">
-                    {accentColor}
-                  </Text>
-                )}
+                <Text type="supporting" color="secondary">
+                  {preset.label}
+                </Text>
               </HStack>
 
-              <VStack gap={4} align="center">
-                <Avatar
-                  name={previewName}
-                  src={activeAccount?.profilePicUrl ?? undefined}
-                  size="xl"
-                />
-                <VStack gap={1} align="center">
-                  <Heading level={3}>{previewName}</Heading>
-                  {bioText && (
-                    <Text type="supporting" color="secondary" justify="center">
-                      {bioText}
-                    </Text>
-                  )}
-                </VStack>
+              {/* WYSIWYG mock of the live page: colours, radius and heading
+                  face come from the selected preset (data-driven styles),
+                  so what is previewed is what publishes. */}
+              <div
+                style={{
+                  backgroundColor: resolvedTheme.bg,
+                  borderRadius: 16,
+                  padding: '28px 20px 20px',
+                  width: '100%',
+                  textAlign: 'center',
+                  fontFamily:
+                    preset.headingFont === 'mono'
+                      ? PREVIEW_FONT_STACKS.mono
+                      : PREVIEW_FONT_STACKS.sans,
+                }}
+              >
+                {activeAccount?.profilePicUrl ? (
+                  <img
+                    src={activeAccount.profilePicUrl}
+                    alt=""
+                    style={{
+                      width: 80,
+                      height: 80,
+                      borderRadius: preset.radius <= 4 ? 10 : 9999,
+                      objectFit: 'cover',
+                      border: `3px solid ${resolvedTheme.accent}`,
+                      outline: `1px solid ${resolvedTheme.accent}66`,
+                      outlineOffset: 4,
+                      display: 'block',
+                      margin: '0 auto 14px',
+                      backgroundColor: resolvedTheme.card,
+                    }}
+                  />
+                ) : (
+                  <span
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      width: 80,
+                      height: 80,
+                      borderRadius: preset.radius <= 4 ? 10 : 9999,
+                      border: `3px solid ${resolvedTheme.accent}`,
+                      outline: `1px solid ${resolvedTheme.accent}66`,
+                      outlineOffset: 4,
+                      margin: '0 auto 14px',
+                      backgroundColor: resolvedTheme.card,
+                      color: previewButtonText,
+                      fontSize: 24,
+                      fontWeight: 600,
+                    }}
+                  >
+                    {previewInitials}
+                  </span>
+                )}
 
-                <VStack gap={2} width="100%">
+                <div
+                  style={{
+                    fontFamily: previewHeadingFont,
+                    color: resolvedTheme.text,
+                    fontSize: 22,
+                    fontWeight: 600,
+                    letterSpacing: '-0.01em',
+                    overflowWrap: 'break-word',
+                  }}
+                >
+                  {previewName}
+                </div>
+
+                {bioText && (
+                  <div
+                    style={{
+                      color: resolvedTheme.text,
+                      opacity: 0.78,
+                      fontSize: 15,
+                      lineHeight: 1.55,
+                      marginTop: 6,
+                      overflowWrap: 'break-word',
+                    }}
+                  >
+                    {bioText}
+                  </div>
+                )}
+
+                <div
+                  style={{
+                    marginTop: 22,
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 12,
+                  }}
+                >
                   {activeLinks.length ? (
                     activeLinks.map((link, idx) => (
-                      <Button
+                      <div
                         key={idx}
-                        variant="secondary"
-                        size="md"
-                        width="100%"
-                        isDisabled
-                        label={link.title || 'Untitled link'}
-                      />
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          gap: 12,
+                          minHeight: 56,
+                          padding: '16px 20px',
+                          borderRadius: preset.radius,
+                          backgroundColor: resolvedTheme.card,
+                          color: previewButtonText,
+                          fontWeight: 600,
+                          fontSize: 16,
+                          textAlign: 'left',
+                          border: `1px solid ${resolvedTheme.text}1F`,
+                        }}
+                      >
+                        <span>{link.title || 'Untitled link'}</span>
+                        <svg
+                          width="18"
+                          height="18"
+                          viewBox="0 0 24 24"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="1.8"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          aria-hidden="true"
+                          style={{ flex: '0 0 auto', opacity: 0.5 }}
+                        >
+                          <path d="M7 17L17 7M9 7h8v8" />
+                        </svg>
+                      </div>
                     ))
                   ) : (
-                    <Text type="supporting" color="secondary" justify="center">
+                    <div
+                      style={{
+                        color: resolvedTheme.text,
+                        opacity: 0.75,
+                        fontSize: 15,
+                        border: `1px dashed ${resolvedTheme.text}47`,
+                        borderRadius: preset.radius,
+                        padding: 20,
+                      }}
+                    >
                       No links are showing yet.
-                    </Text>
+                    </div>
                   )}
-                </VStack>
-              </VStack>
+                </div>
 
-              <VStack gap={2} align="center">
-                <Text type="supporting" color="secondary" justify="center">
-                  {slug ? `/u/${slug}` : 'Set a handle slug to publish'}
-                </Text>
                 {me.user.plan === 'free' && (
-                  <BrandLogo variant="speed" size={16} />
+                  <div
+                    style={{
+                      marginTop: 24,
+                      color: resolvedTheme.text,
+                      opacity: 0.75,
+                      fontSize: 13,
+                    }}
+                  >
+                    Powered by SprintDM
+                  </div>
                 )}
-              </VStack>
+              </div>
+
+              <Text type="supporting" color="secondary" justify="center">
+                {slug ? `/u/${slug}` : 'Set a handle slug to publish'}
+              </Text>
             </VStack>
           </Card>
         </Grid>

@@ -173,3 +173,28 @@ rounded shell panel. Fixed at the system level, not per page:
 Verified by screenshots (dark, light, warning state, login) against the local
 API, Hallmark render sweep (0 FAIL in hand-written code as before), Astryx
 doctor 0 fail, API tests 18/18.
+
+## Addendum: Link-in-Bio themes + public page rebuild (unslop + Hallmark, 2026-12-12)
+
+The public page was a bare centred column and, because the API worker had not
+been redeployed, still served the pre-redesign template (emoji badge included).
+Rebuilt end to end:
+
+- Six preset themes adapted from Hallmark's catalog characters — Ink
+  (graphite/violet), Paper (cool cobalt paper), Editorial (warm stock, serif
+  heads, green), Dusk (slate navy), Forest (deep green), Mono (black/white,
+  sharp, monospace) — defined once in `packages/shared` (`BIO_THEME_PRESETS`:
+  colours, radius, heading face, colour scheme) and resolved at render time.
+- Schema gains `theme.preset` (default `ink`, backward compatible with stored
+  themes). Presets are available on every plan; custom accent colours stay a
+  Creator Unlimited feature, enforced server-side (free saves store the
+  preset palette).
+- Public template rebuilt: 480px column, 96px avatar with accent ring +
+  offset hairline, 24px name in the preset face, quiet bio, 56px left-aligned
+  link rows with arrow affordance, preset radius, focus-visible rings,
+  reduced-motion guard, speed-mark badge. Colours sanitised against the
+  preset as fallback; Mono inverts button text automatically.
+- Editor: preset `Selector` for all plans plus a WYSIWYG preview painted in
+  the actual preset colours/radius/face, replacing the theme-blind preview.
+- Both deploys shipped: API worker (`wrangler deploy`) and Pages. Verified
+  live on an existing creator page and locally in all six presets.

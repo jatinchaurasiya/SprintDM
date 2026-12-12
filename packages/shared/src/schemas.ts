@@ -53,10 +53,13 @@ export const bioLinkItemSchema = z.object({
 });
 
 export const bioThemeSchema = z.object({
-  bgColor: z.string().regex(/^#[0-9a-fA-F]{6}$/).default('#0B0C14'),
-  cardColor: z.string().regex(/^#[0-9a-fA-F]{6}$/).default('#171824'),
+  preset: z
+    .enum(['ink', 'paper', 'editorial', 'dusk', 'forest', 'mono'])
+    .default('ink'),
+  bgColor: z.string().regex(/^#[0-9a-fA-F]{6}$/).default('#0A0A0C'),
+  cardColor: z.string().regex(/^#[0-9a-fA-F]{6}$/).default('#17171B'),
   accentColor: z.string().regex(/^#[0-9a-fA-F]{6}$/).default('#612DF5'),
-  textColor: z.string().regex(/^#[0-9a-fA-F]{6}$/).default('#F5F5F7'),
+  textColor: z.string().regex(/^#[0-9a-fA-F]{6}$/).default('#F4F4F6'),
 });
 
 export const updateBioSchema = z.object({

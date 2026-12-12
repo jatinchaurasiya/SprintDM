@@ -1,7 +1,13 @@
 import { Hono } from 'hono';
 import { eq, and, asc, sql } from 'drizzle-orm';
 import { zValidator } from '@hono/zod-validator';
-import { PLAN_POLICIES, updateBioSchema, type BioTheme } from '@sprintdm/shared';
+import {
+  BIO_THEME_PRESETS,
+  PLAN_POLICIES,
+  updateBioSchema,
+  type BioTheme,
+  type BioThemePresetId,
+} from '@sprintdm/shared';
 import type { HonoVariables } from '../adapters/types.js';
 import {
   users,
@@ -96,13 +102,19 @@ bioApiRoutes.put('/', zValidator('json', updateBioSchema), async (c) => {
   if (!acct) return c.json({ error: 'Instagram account not found' }, 404);
 
   const allowCustomTheme = PLAN_POLICIES[user.plan].allowCustomBioTheme;
+  const presetId: BioThemePresetId =
+    input.theme.preset in BIO_THEME_PRESETS ? input.theme.preset : 'ink';
+  const preset = BIO_THEME_PRESETS[presetId];
+  // Every plan may pick a preset theme. Custom colours (accent included)
+  // stay a Creator Unlimited feature: free pages store the preset palette.
   const effectiveTheme = allowCustomTheme
     ? input.theme
     : {
-        bgColor: '#0B0C14',
-        cardColor: '#171824',
-        accentColor: '#612DF5',
-        textColor: '#F5F5F7',
+        preset: presetId,
+        bgColor: preset.bgColor,
+        cardColor: preset.cardColor,
+        accentColor: preset.accentColor,
+        textColor: preset.textColor,
       };
 
   const now = Date.now();
@@ -159,12 +171,21 @@ bioApiRoutes.put('/', zValidator('json', updateBioSchema), async (c) => {
   return c.json({ ok: true, slug: input.slug });
 });
 
-const BIO_THEME_DEFAULTS = {
-  bgColor: '#0B0C14',
-  cardColor: '#171824',
-  accentColor: '#612DF5',
-  textColor: '#F5F5F7',
+const BIO_FONT_STACKS = {
+  sans: 'system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif',
+  serif: 'Georgia,"Times New Roman",Times,serif',
+  mono: 'ui-monospace,"SF Mono",Monaco,Consolas,"Liberation Mono",monospace',
 } as const;
+
+type BioPresetResolved = (typeof BIO_THEME_PRESETS)[BioThemePresetId] & {
+  id: BioThemePresetId;
+};
+
+function resolveBioPreset(theme: BioTheme): BioPresetResolved {
+  const id: BioThemePresetId =
+    theme.preset && theme.preset in BIO_THEME_PRESETS ? theme.preset : 'ink';
+  return { id, ...BIO_THEME_PRESETS[id] };
+}
 
 function sanitizeHexColor(value: string | undefined, fallback: string): string {
   return value && /^#[0-9a-fA-F]{6}$/.test(value) ? value : fallback;
@@ -177,6 +198,12 @@ function bioShell(opts: {
   card: string;
   accent: string;
   text: string;
+  buttonText: string;
+  radius: number;
+  headingFont: string;
+  bodyFont: string;
+  scheme: 'dark' | 'light';
+  avatarRadius: string;
   bodyHtml: string;
 }): string {
   const description = opts.description
@@ -188,20 +215,22 @@ function bioShell(opts: {
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
   <meta name="theme-color" content="${opts.bg}" />
+  <meta name="color-scheme" content="${opts.scheme}" />
   <title>${escapeHtml(opts.title)}</title>
   ${description}
   <style>
     *{box-sizing:border-box}
-    body{margin:0;min-height:100vh;background:${opts.bg};color:${opts.text};font-family:system-ui,-apple-system,"Segoe UI",sans-serif;display:flex;justify-content:center;padding:40px 16px}
-    .wrap{width:100%;max-width:440px;text-align:center}
-    .avatar{width:88px;height:88px;border-radius:9999px;object-fit:cover;border:3px solid ${opts.accent};margin:0 auto 14px;display:block;background:${opts.card}}
-    h1{font-size:1.35rem;margin:0 0 8px;overflow-wrap:break-word}
-    p{opacity:.8;margin:0 0 24px;font-size:.95rem;line-height:1.45;overflow-wrap:break-word}
-    .btn{display:flex;align-items:center;justify-content:center;min-height:52px;width:100%;padding:14px 18px;margin-bottom:12px;border-radius:14px;background:${opts.card};color:${opts.text};text-decoration:none;font-weight:600;border:1px solid rgba(255,255,255,.09);transition:transform .12s,border-color .12s}
+    body{margin:0;min-height:100vh;background:${opts.bg};color:${opts.text};font-family:${opts.bodyFont};display:flex;justify-content:center;padding:48px 16px 40px}
+    .wrap{width:100%;max-width:480px;text-align:center}
+    .avatar{width:96px;height:96px;border-radius:${opts.avatarRadius};object-fit:cover;border:3px solid ${opts.accent};outline:1px solid color-mix(in srgb, ${opts.accent} 40%, transparent);outline-offset:4px;margin:0 auto 18px;display:block;background:${opts.card}}
+    h1{font-family:${opts.headingFont};font-size:1.5rem;font-weight:600;letter-spacing:-0.01em;margin:0 0 8px;overflow-wrap:break-word}
+    .bio{opacity:.78;margin:0 0 28px;font-size:.98rem;line-height:1.55;overflow-wrap:break-word}
+    .btn{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:56px;width:100%;padding:16px 20px;margin-bottom:12px;border-radius:${opts.radius}px;background:${opts.card};color:${opts.buttonText};text-decoration:none;font-weight:600;font-size:1rem;text-align:left;border:1px solid color-mix(in srgb, ${opts.text} 12%, transparent);transition:transform .12s ease,border-color .12s ease}
+    .btn .arrow{flex:0 0 auto;opacity:.5}
     .btn:hover{transform:translateY(-1px);border-color:${opts.accent}}
     .btn:focus-visible{outline:3px solid ${opts.accent};outline-offset:3px}
-    .empty{opacity:.65;font-size:.95rem;margin:0 0 12px}
-    .badge{margin-top:32px}
+    .empty{border:1px dashed color-mix(in srgb, ${opts.text} 28%, transparent);border-radius:${opts.radius}px;padding:20px;opacity:.75;font-size:.95rem;margin:0 0 12px}
+    .badge{margin-top:28px}
     .badge a{display:inline-flex;align-items:center;gap:8px;color:${opts.text};text-decoration:none;font-size:.8rem;opacity:.75}
     .badge a:focus-visible{outline:3px solid ${opts.accent};outline-offset:3px;border-radius:6px}
     @media (prefers-reduced-motion: reduce){
@@ -220,6 +249,8 @@ function bioShell(opts: {
 
 const SPEED_BADGE_SVG = `<svg width="26" height="18" viewBox="0 0 54 36" fill="none" aria-hidden="true"><defs><linearGradient id="bio-speed-grad" x1="2" y1="30" x2="50" y2="6" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#2625FF" /><stop offset="55%" stop-color="#5C1FFF" /><stop offset="100%" stop-color="#8924FF" /></linearGradient></defs><path d="M18 6 H34 C43.4 6 50 11.2 50 18 C50 24.8 43.4 30 34 30 H12.5 C11.1 30 10 28.9 10 27.5 C10 26.1 11.1 25 12.5 25 H33.5 C39.8 25 44.2 22 44.2 18 C44.2 14 39.8 11 33.5 11 H18 C16.6 11 15.5 9.9 15.5 8.5 C15.5 7.1 16.6 6 18 6 Z" fill="url(#bio-speed-grad)" /><rect x="2" y="15.5" width="27" height="5" rx="2.5" fill="url(#bio-speed-grad)" /><rect x="8" y="25" width="12" height="5" rx="2.5" fill="url(#bio-speed-grad)" /></svg>`;
 
+const LINK_ARROW_SVG = `<svg class="arrow" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17L17 7M9 7h8v8" /></svg>`;
+
 bioPublicRoutes.get('/:slug', async (c) => {
   const rawSlug = c.req.param('slug').replace(/^@/, '').toLowerCase();
   const db = c.get('db');
@@ -232,14 +263,21 @@ bioPublicRoutes.get('/:slug', async (c) => {
     .limit(1);
 
   if (!page) {
+    const ink = BIO_THEME_PRESETS.ink;
     return c.html(
       bioShell({
         title: 'Creator page not found | SprintDm',
-        bg: BIO_THEME_DEFAULTS.bgColor,
-        card: BIO_THEME_DEFAULTS.cardColor,
-        accent: BIO_THEME_DEFAULTS.accentColor,
-        text: BIO_THEME_DEFAULTS.textColor,
-        bodyHtml: `<h1>Creator page not found</h1><p>Check the link and try again.</p><footer class="badge"><a href="${escapeHtml(config.appUrl)}">${SPEED_BADGE_SVG}<span>SprintDm</span></a></footer>`,
+        bg: ink.bgColor,
+        card: ink.cardColor,
+        accent: ink.accentColor,
+        text: ink.textColor,
+        buttonText: ink.textColor,
+        radius: ink.radius,
+        headingFont: BIO_FONT_STACKS[ink.headingFont],
+        bodyFont: BIO_FONT_STACKS.sans,
+        scheme: ink.colorScheme,
+        avatarRadius: '9999px',
+        bodyHtml: `<h1>Creator page not found</h1><p class="bio">Check the link and try again.</p><footer class="badge"><a href="${escapeHtml(config.appUrl)}">${SPEED_BADGE_SVG}<span>SprintDm</span></a></footer>`,
       }),
       404,
     );
@@ -265,17 +303,19 @@ bioPublicRoutes.get('/:slug', async (c) => {
     .orderBy(asc(linkInBioLinks.sortOrder));
 
   const theme = JSON.parse(page.themeJson) as BioTheme;
-  const bg = sanitizeHexColor(theme.bgColor, BIO_THEME_DEFAULTS.bgColor);
-  const card = sanitizeHexColor(theme.cardColor, BIO_THEME_DEFAULTS.cardColor);
-  const accent = sanitizeHexColor(theme.accentColor, BIO_THEME_DEFAULTS.accentColor);
-  const text = sanitizeHexColor(theme.textColor, BIO_THEME_DEFAULTS.textColor);
+  const preset = resolveBioPreset(theme);
+  const bg = sanitizeHexColor(theme.bgColor, preset.bgColor);
+  const card = sanitizeHexColor(theme.cardColor, preset.cardColor);
+  const accent = sanitizeHexColor(theme.accentColor, preset.accentColor);
+  const text = sanitizeHexColor(theme.textColor, preset.textColor);
+  const buttonText = preset.id === 'mono' ? bg : text;
   const apiBase = config.apiUrl.replace(/\/$/, '');
 
   const linkButtonsHtml = links.length
     ? links
         .map(
           (l) =>
-            `<a class="btn" href="${escapeHtml(`${apiBase}/u/${encodeURIComponent(rawSlug)}/click/${encodeURIComponent(l.id)}`)}">${escapeHtml(l.title)}</a>`,
+            `<a class="btn" href="${escapeHtml(`${apiBase}/u/${encodeURIComponent(rawSlug)}/click/${encodeURIComponent(l.id)}`)}"><span>${escapeHtml(l.title)}</span>${LINK_ARROW_SVG}</a>`,
         )
         .join('\n')
     : '<p class="empty">No links yet.</p>';
@@ -289,7 +329,7 @@ bioPublicRoutes.get('/:slug', async (c) => {
     ? `<img class="avatar" src="${escapeHtml(safeHref(page.avatarUrl))}" alt="${escapeHtml(page.displayName)}" />`
     : '';
   const bioHtml = page.bioText
-    ? `<p>${escapeHtml(page.bioText)}</p>`
+    ? `<p class="bio">${escapeHtml(page.bioText)}</p>`
     : '';
 
   return c.html(
@@ -300,6 +340,15 @@ bioPublicRoutes.get('/:slug', async (c) => {
       card,
       accent,
       text,
+      buttonText,
+      radius: preset.radius,
+      headingFont: BIO_FONT_STACKS[preset.headingFont],
+      bodyFont:
+        preset.headingFont === 'mono'
+          ? BIO_FONT_STACKS.mono
+          : BIO_FONT_STACKS.sans,
+      scheme: preset.colorScheme,
+      avatarRadius: preset.radius <= 4 ? '10px' : '9999px',
       bodyHtml: `${avatarHtml}<h1>${escapeHtml(page.displayName)}</h1>${bioHtml}<section>${linkButtonsHtml}</section>${badgeHtml}`,
     }),
   );
