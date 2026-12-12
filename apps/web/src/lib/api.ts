@@ -1,6 +1,32 @@
-export const API_BASE =
-  (import.meta.env.VITE_API_URL as string | undefined)?.replace(/\/$/, '') ||
-  'http://localhost:8787';
+const PRODUCTION_API_URL = 'https://api.sprintdm.site';
+const LOCAL_API_URL = 'http://localhost:8787';
+
+/**
+ * Resolve the API origin for this build.
+ *
+ * `VITE_API_URL` wins when set at build time. Without it, a deployed build
+ * must never fall back to localhost: any non-local hostname uses the
+ * production API, and only an actual local dev host uses the local API.
+ * (A production bundle once shipped with the localhost fallback because the
+ * Pages deploy was built without the env var, sending every API call —
+ * including Instagram connect — to the visitor's own machine.)
+ */
+function resolveApiBase(): string {
+  const fromEnv = (
+    import.meta.env.VITE_API_URL as string | undefined
+  )?.replace(/\/$/, '');
+  if (fromEnv) return fromEnv;
+
+  if (typeof window !== 'undefined') {
+    const hostname = window.location.hostname;
+    if (hostname !== 'localhost' && hostname !== '127.0.0.1') {
+      return PRODUCTION_API_URL;
+    }
+  }
+  return LOCAL_API_URL;
+}
+
+export const API_BASE = resolveApiBase();
 
 export interface AuthMeResponse {
   user: {
