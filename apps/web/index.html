@@ -1,15 +1,27 @@
 <!doctype html>
-<html lang="en" class="dark">
+<html lang="en" data-theme="dark">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="theme-color" content="#7c3aed" />
+    <meta name="theme-color" content="#612DF5" />
+    <meta
+      name="description"
+      content="SprintDm replies to Instagram comments and story replies with your DM and link, and schedules your posts."
+    />
+    <script>
+      try {
+        var stored = localStorage.getItem('sprintdm_theme_mode');
+        if (stored === 'light' || stored === 'dark') {
+          document.documentElement.setAttribute('data-theme', stored);
+        }
+      } catch (e) {}
+    </script>
     <link rel="preconnect" href="https://api.sprintdm.site" crossorigin />
     <link rel="dns-prefetch" href="https://api.sprintdm.site" />
     <link rel="icon" type="image/svg+xml" href="/icon.svg" />
-    <title>SprintDM — Instagram Creator Automation</title>
+    <title>SprintDm: Instagram creator automation</title>
   </head>
-  <body class="bg-zinc-950 text-zinc-50 antialiased">
+  <body>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

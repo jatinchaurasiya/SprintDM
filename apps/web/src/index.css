@@ -1,9 +1,39 @@
-@tailwind base;
+/* Hallmark · v2.0.0 · built: the project · redesign: full · scope: app · genre: modern-minimal · theme: brand · nav: sidebar + top bar */
+/* Hallmark · pre-emit critique: P4 H4 E4 S5 R4 V3 · weakest: V, app routes share one shell by necessity; variety carried inside each screen instead */
+
+@import "@astryxdesign/core/reset.css";
+@import "@astryxdesign/core/astryx.css";
+@import "@astryxdesign/theme-neutral/fonts.css";
+@import "./themes/sprintdm.css";
+
+@layer tw-preflight {
+  @tailwind base;
+}
 @tailwind components;
 @tailwind utilities;
 
-@layer base {
-  body {
-    @apply bg-zinc-950 text-zinc-50;
-  }
+html,
+body {
+  overflow-x: clip;
+  background-color: var(--color-background-body);
+  color: var(--color-text-primary);
+}
+
+::selection {
+  background-color: var(--color-accent-muted);
+}
+
+h1,
+h2 {
+  text-wrap: balance;
+}
+
+:focus-visible {
+  outline: 2px solid var(--focus-outline-color);
+  outline-offset: 3px;
+}
+
+input,
+textarea {
+  caret-color: var(--color-accent);
 }

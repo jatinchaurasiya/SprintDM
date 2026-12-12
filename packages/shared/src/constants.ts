@@ -36,7 +36,7 @@ export const PLAN_POLICIES: Record<PlanTier, PlanPolicy> = {
     allowGlobalRule: false,
     allowCustomBioTheme: false,
     analyticsMaxDays: 7,
-    dmBrandingFooter: '\n\n⚡ Sent via SprintDM',
+    dmBrandingFooter: '\n\nSent via SprintDM',
   },
   lifetime: {
     maxIgAccounts: 3,

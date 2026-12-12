@@ -99,10 +99,10 @@ bioApiRoutes.put('/', zValidator('json', updateBioSchema), async (c) => {
   const effectiveTheme = allowCustomTheme
     ? input.theme
     : {
-        bgColor: '#09090b',
-        cardColor: '#18181b',
-        accentColor: '#7c3aed',
-        textColor: '#fafafa',
+        bgColor: '#0B0C14',
+        cardColor: '#171824',
+        accentColor: '#612DF5',
+        textColor: '#F5F5F7',
       };
 
   const now = Date.now();
@@ -159,6 +159,67 @@ bioApiRoutes.put('/', zValidator('json', updateBioSchema), async (c) => {
   return c.json({ ok: true, slug: input.slug });
 });
 
+const BIO_THEME_DEFAULTS = {
+  bgColor: '#0B0C14',
+  cardColor: '#171824',
+  accentColor: '#612DF5',
+  textColor: '#F5F5F7',
+} as const;
+
+function sanitizeHexColor(value: string | undefined, fallback: string): string {
+  return value && /^#[0-9a-fA-F]{6}$/.test(value) ? value : fallback;
+}
+
+function bioShell(opts: {
+  title: string;
+  description?: string;
+  bg: string;
+  card: string;
+  accent: string;
+  text: string;
+  bodyHtml: string;
+}): string {
+  const description = opts.description
+    ? `<meta name="description" content="${escapeHtml(opts.description)}" />`
+    : '';
+  return `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <meta name="theme-color" content="${opts.bg}" />
+  <title>${escapeHtml(opts.title)}</title>
+  ${description}
+  <style>
+    *{box-sizing:border-box}
+    body{margin:0;min-height:100vh;background:${opts.bg};color:${opts.text};font-family:system-ui,-apple-system,"Segoe UI",sans-serif;display:flex;justify-content:center;padding:40px 16px}
+    .wrap{width:100%;max-width:440px;text-align:center}
+    .avatar{width:88px;height:88px;border-radius:9999px;object-fit:cover;border:3px solid ${opts.accent};margin:0 auto 14px;display:block;background:${opts.card}}
+    h1{font-size:1.35rem;margin:0 0 8px;overflow-wrap:break-word}
+    p{opacity:.8;margin:0 0 24px;font-size:.95rem;line-height:1.45;overflow-wrap:break-word}
+    .btn{display:flex;align-items:center;justify-content:center;min-height:52px;width:100%;padding:14px 18px;margin-bottom:12px;border-radius:14px;background:${opts.card};color:${opts.text};text-decoration:none;font-weight:600;border:1px solid rgba(255,255,255,.09);transition:transform .12s,border-color .12s}
+    .btn:hover{transform:translateY(-1px);border-color:${opts.accent}}
+    .btn:focus-visible{outline:3px solid ${opts.accent};outline-offset:3px}
+    .empty{opacity:.65;font-size:.95rem;margin:0 0 12px}
+    .badge{margin-top:32px}
+    .badge a{display:inline-flex;align-items:center;gap:8px;color:${opts.text};text-decoration:none;font-size:.8rem;opacity:.75}
+    .badge a:focus-visible{outline:3px solid ${opts.accent};outline-offset:3px;border-radius:6px}
+    @media (prefers-reduced-motion: reduce){
+      .btn{transition:none}
+      .btn:hover{transform:none}
+    }
+  </style>
+</head>
+<body>
+  <main class="wrap">
+    ${opts.bodyHtml}
+  </main>
+</body>
+</html>`;
+}
+
+const SPEED_BADGE_SVG = `<svg width="26" height="18" viewBox="0 0 54 36" fill="none" aria-hidden="true"><defs><linearGradient id="bio-speed-grad" x1="2" y1="30" x2="50" y2="6" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#2625FF" /><stop offset="55%" stop-color="#5C1FFF" /><stop offset="100%" stop-color="#8924FF" /></linearGradient></defs><path d="M18 6 H34 C43.4 6 50 11.2 50 18 C50 24.8 43.4 30 34 30 H12.5 C11.1 30 10 28.9 10 27.5 C10 26.1 11.1 25 12.5 25 H33.5 C39.8 25 44.2 22 44.2 18 C44.2 14 39.8 11 33.5 11 H18 C16.6 11 15.5 9.9 15.5 8.5 C15.5 7.1 16.6 6 18 6 Z" fill="url(#bio-speed-grad)" /><rect x="2" y="15.5" width="27" height="5" rx="2.5" fill="url(#bio-speed-grad)" /><rect x="8" y="25" width="12" height="5" rx="2.5" fill="url(#bio-speed-grad)" /></svg>`;
+
 bioPublicRoutes.get('/:slug', async (c) => {
   const rawSlug = c.req.param('slug').replace(/^@/, '').toLowerCase();
   const db = c.get('db');
@@ -171,7 +232,17 @@ bioPublicRoutes.get('/:slug', async (c) => {
     .limit(1);
 
   if (!page) {
-    return c.html('<h1>Creator page not found</h1>', 404);
+    return c.html(
+      bioShell({
+        title: 'Creator page not found | SprintDm',
+        bg: BIO_THEME_DEFAULTS.bgColor,
+        card: BIO_THEME_DEFAULTS.cardColor,
+        accent: BIO_THEME_DEFAULTS.accentColor,
+        text: BIO_THEME_DEFAULTS.textColor,
+        bodyHtml: `<h1>Creator page not found</h1><p>Check the link and try again.</p><footer class="badge"><a href="${escapeHtml(config.appUrl)}">${SPEED_BADGE_SVG}<span>SprintDm</span></a></footer>`,
+      }),
+      404,
+    );
   }
 
   const [owner] = await db
@@ -194,54 +265,44 @@ bioPublicRoutes.get('/:slug', async (c) => {
     .orderBy(asc(linkInBioLinks.sortOrder));
 
   const theme = JSON.parse(page.themeJson) as BioTheme;
-  const bg = escapeHtml(theme.bgColor || '#09090b');
-  const card = escapeHtml(theme.cardColor || '#18181b');
-  const accent = escapeHtml(theme.accentColor || '#7c3aed');
-  const text = escapeHtml(theme.textColor || '#fafafa');
+  const bg = sanitizeHexColor(theme.bgColor, BIO_THEME_DEFAULTS.bgColor);
+  const card = sanitizeHexColor(theme.cardColor, BIO_THEME_DEFAULTS.cardColor);
+  const accent = sanitizeHexColor(theme.accentColor, BIO_THEME_DEFAULTS.accentColor);
+  const text = sanitizeHexColor(theme.textColor, BIO_THEME_DEFAULTS.textColor);
   const apiBase = config.apiUrl.replace(/\/$/, '');
 
-  const linkButtonsHtml = links
-    .map(
-      (l) =>
-        `<a class="btn" href="${escapeHtml(`${apiBase}/u/${encodeURIComponent(rawSlug)}/click/${encodeURIComponent(l.id)}`)}">${escapeHtml(l.title)}</a>`,
-    )
-    .join('\n');
+  const linkButtonsHtml = links.length
+    ? links
+        .map(
+          (l) =>
+            `<a class="btn" href="${escapeHtml(`${apiBase}/u/${encodeURIComponent(rawSlug)}/click/${encodeURIComponent(l.id)}`)}">${escapeHtml(l.title)}</a>`,
+        )
+        .join('\n')
+    : '<p class="empty">No links yet.</p>';
 
   const badgeHtml =
     owner?.plan === 'free'
-      ? `<footer class="badge"><a href="${escapeHtml(config.appUrl)}">⚡ Powered by SprintDM</a></footer>`
+      ? `<footer class="badge"><a href="${escapeHtml(config.appUrl)}">${SPEED_BADGE_SVG}<span>Powered by SprintDM</span></a></footer>`
       : '';
 
-  return c.html(`<!doctype html>
-<html lang="en">
-<head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width,initial-scale=1" />
-  <title>${escapeHtml(page.displayName)} | SprintDM</title>
-  <meta name="description" content="${escapeHtml(page.bioText)}" />
-  <style>
-    *{box-sizing:border-box}
-    body{margin:0;min-height:100vh;background:${bg};color:${text};font-family:system-ui,-apple-system,sans-serif;display:flex;justify-content:center;padding:40px 16px}
-    .wrap{width:100%;max-width:440px;text-align:center}
-    .avatar{width:88px;height:88px;border-radius:9999px;object-fit:cover;border:3px solid ${accent};margin:0 auto 14px;display:block;background:${card}}
-    h1{font-size:1.35rem;margin:0 0 8px}
-    p{opacity:.8;margin:0 0 24px;font-size:.95rem;line-height:1.45}
-    .btn{display:block;width:100%;padding:15px 18px;margin-bottom:12px;border-radius:14px;background:${card};color:${text};text-decoration:none;font-weight:600;border:1px solid rgba(255,255,255,.09);transition:transform .12s,border-color .12s}
-    .btn:hover{transform:translateY(-1px);border-color:${accent}}
-    .badge{margin-top:32px;font-size:.8rem;opacity:.65}
-    .badge a{color:${text};text-decoration:none}
-  </style>
-</head>
-<body>
-  <main class="wrap">
-    ${page.avatarUrl ? `<img class="avatar" src="${escapeHtml(safeHref(page.avatarUrl))}" alt="${escapeHtml(page.displayName)}" />` : ''}
-    <h1>${escapeHtml(page.displayName)}</h1>
-    <p>${escapeHtml(page.bioText)}</p>
-    <section>${linkButtonsHtml}</section>
-    ${badgeHtml}
-  </main>
-</body>
-</html>`);
+  const avatarHtml = page.avatarUrl
+    ? `<img class="avatar" src="${escapeHtml(safeHref(page.avatarUrl))}" alt="${escapeHtml(page.displayName)}" />`
+    : '';
+  const bioHtml = page.bioText
+    ? `<p>${escapeHtml(page.bioText)}</p>`
+    : '';
+
+  return c.html(
+    bioShell({
+      title: `${page.displayName} | SprintDm`,
+      description: page.bioText || undefined,
+      bg,
+      card,
+      accent,
+      text,
+      bodyHtml: `${avatarHtml}<h1>${escapeHtml(page.displayName)}</h1>${bioHtml}<section>${linkButtonsHtml}</section>${badgeHtml}`,
+    }),
+  );
 });
 
 bioPublicRoutes.get('/:slug/click/:linkId', async (c) => {

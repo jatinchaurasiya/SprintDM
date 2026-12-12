@@ -6,7 +6,16 @@ import {
   useQuery,
   useQueryClient,
 } from '@tanstack/react-query';
+import { LayerProvider } from '@astryxdesign/core/Layer';
+import { LinkProvider } from '@astryxdesign/core/Link';
+import { Center } from '@astryxdesign/core/Center';
+import { Spinner } from '@astryxdesign/core/Spinner';
+import { VStack } from '@astryxdesign/core/VStack';
+import { Text } from '@astryxdesign/core/Text';
 import { apiFetch, type AuthMeResponse } from './lib/api';
+import { ThemeModeProvider } from './contexts/ThemeModeContext';
+import { AppRouterLink } from './components/AppRouterLink';
+import { BrandLogo } from './components/BrandLogo';
 import { Layout } from './components/Layout';
 import { LoginPage } from './pages/LoginPage';
 
@@ -49,7 +58,14 @@ function hasSessionHintCookie(): boolean {
 
 function PageFallback() {
   return (
-    <div className="py-12 text-center text-sm text-zinc-400">Loading...</div>
+    <Center minHeight={280}>
+      <VStack gap={2} align="center">
+        <Spinner size="md" />
+        <Text type="supporting" color="secondary">
+          Loading view
+        </Text>
+      </VStack>
+    </Center>
   );
 }
 
@@ -75,9 +91,15 @@ function AppRoutes() {
 
   if (shouldCheckAuth && isLoading) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-zinc-950 text-zinc-400 text-sm">
-        Loading SprintDM...
-      </div>
+      <Center minHeight="100vh">
+        <VStack gap={4} align="center">
+          <BrandLogo variant="app-icon" size={56} />
+          <Spinner size="lg" />
+          <Text type="supporting" color="secondary">
+            Loading SprintDm workspace
+          </Text>
+        </VStack>
+      </Center>
     );
   }
 
@@ -154,10 +176,16 @@ function AppRoutes() {
 
 export function App() {
   return (
-    <QueryClientProvider client={queryClient}>
-      <BrowserRouter>
-        <AppRoutes />
-      </BrowserRouter>
-    </QueryClientProvider>
+    <ThemeModeProvider>
+      <LayerProvider toast={{ position: 'bottomEnd', maxVisible: 3 }}>
+        <QueryClientProvider client={queryClient}>
+          <BrowserRouter>
+            <LinkProvider component={AppRouterLink}>
+              <AppRoutes />
+            </LinkProvider>
+          </BrowserRouter>
+        </QueryClientProvider>
+      </LayerProvider>
+    </ThemeModeProvider>
   );
 }

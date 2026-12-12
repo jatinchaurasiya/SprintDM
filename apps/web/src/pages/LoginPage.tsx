@@ -1,9 +1,84 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { Instagram, Mail, Lock, User } from 'lucide-react';
+import {
+  Instagram,
+  Mail,
+  Lock,
+  User,
+  Sun,
+  Moon,
+  Check,
+  MessageSquare,
+  UserCheck,
+  Calendar,
+} from 'lucide-react';
+import { Card } from '@astryxdesign/core/Card';
+import { Heading } from '@astryxdesign/core/Heading';
+import { Text } from '@astryxdesign/core/Text';
+import { Button } from '@astryxdesign/core/Button';
+import { IconButton } from '@astryxdesign/core/IconButton';
+import { TextInput } from '@astryxdesign/core/TextInput';
+import { Banner } from '@astryxdesign/core/Banner';
+import { Divider } from '@astryxdesign/core/Divider';
+import { Collapsible } from '@astryxdesign/core/Collapsible';
+import {
+  SegmentedControl,
+  SegmentedControlItem,
+} from '@astryxdesign/core/SegmentedControl';
+import { VStack } from '@astryxdesign/core/VStack';
+import { HStack } from '@astryxdesign/core/HStack';
+import { Grid } from '@astryxdesign/core/Grid';
+import { Section } from '@astryxdesign/core/Section';
 import { API_BASE, apiFetch } from '../lib/api';
+import { useThemeMode } from '../contexts/ThemeModeContext';
+import { BrandLogo } from '../components/BrandLogo';
+
+function GoogleGlyph() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true">
+      <path
+        fill="#4285F4"
+        d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17z"
+      />
+      <path
+        fill="#34A853"
+        d="M12 24c3.3 0 6.08-1.09 8.1-2.96l-3.88-3.05c-1.08.72-2.46 1.15-4.22 1.15-3.24 0-5.99-2.19-6.97-5.13H1.03v3.14C3.05 21.15 7.24 24 12 24z"
+      />
+      <path
+        fill="#FBBC05"
+        d="M5.03 14.01A7.18 7.18 0 0 1 4.65 12c0-.7.12-1.37.38-2.01V6.85H1.03A11.98 11.98 0 0 0 0 12c0 1.94.46 3.77 1.03 5.15l4-3.14z"
+      />
+      <path
+        fill="#EA4335"
+        d="M12 4.75c1.79 0 3.4.62 4.67 1.83l3.5-3.5C18.07 1.19 15.3 0 12 0 7.24 0 3.05 2.85 1.03 6.85l4 3.14C6.01 6.94 8.76 4.75 12 4.75z"
+      />
+    </svg>
+  );
+}
+
+const FREE_FACTS = [
+  '2,500 automated DMs free every month',
+  '15 scheduled posts free every month',
+  'Creator and Business Instagram accounts supported',
+];
+
+const RULE_STEPS = [
+  {
+    icon: MessageSquare,
+    text: 'A comment matches your keyword. SprintDm posts the public reply.',
+  },
+  {
+    icon: UserCheck,
+    text: 'The DM goes out with your link button.',
+  },
+  {
+    icon: Calendar,
+    text: 'Reels and posts publish on the schedule you set.',
+  },
+];
 
 export function LoginPage({ onLoggedIn }: { onLoggedIn: () => void }) {
-  const [mode, setMode] = useState<'login' | 'register'>('login');
+  const { mode: themeMode, toggleMode } = useThemeMode();
+  const [authMode, setAuthMode] = useState<'login' | 'register'>('login');
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -25,7 +100,7 @@ export function LoginPage({ onLoggedIn }: { onLoggedIn: () => void }) {
     setLoading(true);
     setError(null);
     try {
-      if (mode === 'register') {
+      if (authMode === 'register') {
         await apiFetch('/api/auth/register', {
           method: 'POST',
           body: JSON.stringify({ name, email, password }),
@@ -58,190 +133,228 @@ export function LoginPage({ onLoggedIn }: { onLoggedIn: () => void }) {
   }
 
   return (
-    <div className="min-h-screen flex items-center justify-center p-4 bg-zinc-950">
-      <div className="w-full max-w-md rounded-2xl bg-zinc-900/70 border border-zinc-800 p-6 md:p-8 shadow-2xl">
-        <div className="flex items-center gap-3 mb-5">
-          <div className="h-11 w-11 rounded-2xl bg-violet-600 flex items-center justify-center text-xl shadow-lg shadow-violet-600/30">
-            ⚡
-          </div>
-          <div>
-            <h1 className="text-xl font-bold">SprintDM</h1>
-            <p className="text-xs text-zinc-400">
-              Instagram Automation for Creators
-            </p>
-          </div>
-        </div>
+    <Section
+      variant="transparent"
+      maxWidth={1200}
+      padding={6}
+      className="mx-auto flex min-h-screen w-full flex-col justify-center"
+    >
+      <VStack gap={8}>
+        <HStack as="header" justify="between" align="center">
+          <BrandLogo variant="horizontal" size={28} />
+          <IconButton
+            variant="ghost"
+            size="md"
+            label={
+              themeMode === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'
+            }
+            icon={
+              themeMode === 'dark' ? (
+                <Sun size={16} strokeWidth={1.5} />
+              ) : (
+                <Moon size={16} strokeWidth={1.5} />
+              )
+            }
+            onClick={toggleMode}
+          />
+        </HStack>
 
-        <h2 className="text-xl font-bold tracking-tight mb-1">
-          {mode === 'login' ? 'Sign in to your workspace' : 'Create your free account'}
-        </h2>
-        <p className="text-xs text-zinc-400 mb-5">
-          Free 2,500 DMs/month & 15 scheduled posts. No monthly SaaS tax.
-        </p>
+        <VStack as="main" gap={8}>
+          <Grid columns={{ minWidth: 320, max: 2 }} gap={8}>
+            <VStack gap={6} justify="center" className="order-2 lg:order-1">
+              <VStack gap={3}>
+                <Heading level={1} type="display-1">
+                  Turn comments into DMs
+                </Heading>
+                <Text type="large" color="secondary">
+                  Matching comments and story replies get your DM and link automatically.
+                </Text>
+              </VStack>
 
-        {error && (
-          <div className="mb-4 p-3 rounded-xl bg-rose-950/50 border border-rose-500/30 text-xs text-rose-300">
-            {error}
-          </div>
-        )}
+              <VStack gap={2}>
+                {FREE_FACTS.map((fact) => (
+                  <HStack key={fact} gap={2} align="center">
+                    <Check size={16} strokeWidth={1.5} className="text-brand-600 shrink-0" />
+                    <Text type="body" color="secondary">
+                      {fact}
+                    </Text>
+                  </HStack>
+                ))}
+              </VStack>
 
-        {/* OAuth Quick Buttons */}
-        <div className="space-y-2.5 mb-5">
-          <a
-            href={`${API_BASE}/api/auth/google`}
-            className="w-full py-2.5 px-4 rounded-xl bg-white hover:bg-zinc-200 text-zinc-950 font-semibold text-sm flex items-center justify-center gap-2 transition"
-          >
-            <svg className="w-4 h-4" viewBox="0 0 24 24" aria-hidden="true">
-              <path
-                fill="#4285F4"
-                d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17z"
-              />
-              <path
-                fill="#34A853"
-                d="M12 24c3.3 0 6.08-1.09 8.1-2.96l-3.88-3.05c-1.08.72-2.46 1.15-4.22 1.15-3.24 0-5.99-2.19-6.97-5.13H1.03v3.14C3.05 21.15 7.24 24 12 24z"
-              />
-              <path
-                fill="#FBBC05"
-                d="M5.03 14.01A7.18 7.18 0 0 1 4.65 12c0-.7.12-1.37.38-2.01V6.85H1.03A11.98 11.98 0 0 0 0 12c0 1.94.46 3.77 1.03 5.15l4-3.14z"
-              />
-              <path
-                fill="#EA4335"
-                d="M12 4.75c1.79 0 3.4.62 4.67 1.83l3.5-3.5C18.07 1.19 15.3 0 12 0 7.24 0 3.05 2.85 1.03 6.85l4 3.14C6.01 6.94 8.76 4.75 12 4.75z"
-              />
-            </svg>
-            Continue with Google
-          </a>
+              <Card padding={5}>
+                <VStack gap={3}>
+                  <HStack gap={2} align="center">
+                    <BrandLogo variant="mark" size={18} />
+                    <Text type="label" weight="medium">
+                      How a rule runs
+                    </Text>
+                  </HStack>
+                  <Divider />
+                  {RULE_STEPS.map((step) => {
+                    const StepIcon = step.icon;
+                    return (
+                      <HStack key={step.text} gap={2} align="start">
+                        <StepIcon size={15} strokeWidth={1.5} className="shrink-0 opacity-75" />
+                        <Text type="supporting" color="secondary">
+                          {step.text}
+                        </Text>
+                      </HStack>
+                    );
+                  })}
+                </VStack>
+              </Card>
+            </VStack>
 
-          <a
-            href={`${API_BASE}/api/ig/connect`}
-            className="w-full py-2.5 px-4 rounded-xl bg-gradient-to-r from-violet-600 to-pink-600 hover:opacity-95 font-semibold text-sm flex items-center justify-center gap-2 text-white shadow-lg shadow-violet-600/20"
-          >
-            <Instagram className="w-4 h-4" />
-            Continue with Instagram
-          </a>
-        </div>
+            <HStack justify="end" align="center" className="order-1 lg:order-2">
+              <Card width="100%" maxWidth={440} padding={6}>
+                <VStack gap={5}>
+                  <VStack gap={3} align="center">
+                    <BrandLogo variant="app-icon" size={52} />
+                    <VStack gap={1} align="center">
+                      <Heading level={2} justify="center">
+                        {authMode === 'login'
+                          ? 'Sign in to your workspace'
+                          : 'Create your free account'}
+                      </Heading>
+                      <Text type="supporting" color="secondary" justify="center">
+                        {authMode === 'login'
+                          ? 'Continue to your workspace.'
+                          : 'Free plan, no card required.'}
+                      </Text>
+                    </VStack>
+                  </VStack>
 
-        <div className="relative my-5">
-          <div className="absolute inset-0 flex items-center">
-            <div className="w-full border-t border-zinc-800" />
-          </div>
-          <div className="relative flex justify-center text-[11px] uppercase tracking-wider">
-            <span className="bg-zinc-900 px-2.5 text-zinc-500">
-              Or with Email & Password
-            </span>
-          </div>
-        </div>
+                  <SegmentedControl
+                    label="Authentication mode"
+                    layout="fill"
+                    value={authMode}
+                    onChange={(val) => {
+                      setAuthMode(val as 'login' | 'register');
+                      setError(null);
+                    }}
+                  >
+                    <SegmentedControlItem value="login" label="Sign in" />
+                    <SegmentedControlItem value="register" label="Create account" />
+                  </SegmentedControl>
 
-        <form onSubmit={(e) => void handleEmailSubmit(e)} className="space-y-3">
-          {mode === 'register' && (
-            <div className="relative">
-              <User className="w-4 h-4 text-zinc-500 absolute left-3 top-3" />
-              <input
-                type="text"
-                required
-                placeholder="Your name"
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                className="w-full rounded-xl bg-zinc-950 border border-zinc-800 pl-9 pr-3 py-2.5 text-sm focus:outline-none focus:border-violet-500"
-              />
-            </div>
-          )}
+                  {error && (
+                    <Banner
+                      status="error"
+                      title={
+                        authMode === 'login' ? 'Sign in failed' : 'Could not create account'
+                      }
+                      description={error}
+                    />
+                  )}
 
-          <div className="relative">
-            <Mail className="w-4 h-4 text-zinc-500 absolute left-3 top-3" />
-            <input
-              type="email"
-              required
-              placeholder="you@example.com"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              className="w-full rounded-xl bg-zinc-950 border border-zinc-800 pl-9 pr-3 py-2.5 text-sm focus:outline-none focus:border-violet-500"
-            />
-          </div>
+                  <VStack gap={2}>
+                    <Button
+                      variant="secondary"
+                      size="lg"
+                      width="100%"
+                      icon={<GoogleGlyph />}
+                      label="Continue with Google"
+                      href={`${API_BASE}/api/auth/google`}
+                    />
+                    <Button
+                      variant="primary"
+                      size="lg"
+                      width="100%"
+                      icon={<Instagram size={16} strokeWidth={1.5} />}
+                      label="Continue with Instagram"
+                      href={`${API_BASE}/api/ig/connect`}
+                    />
+                  </VStack>
 
-          <div className="relative">
-            <Lock className="w-4 h-4 text-zinc-500 absolute left-3 top-3" />
-            <input
-              type="password"
-              required
-              minLength={mode === 'register' ? 8 : 1}
-              placeholder={
-                mode === 'register'
-                  ? 'Password (min 8 characters)'
-                  : 'Password'
-              }
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              className="w-full rounded-xl bg-zinc-950 border border-zinc-800 pl-9 pr-3 py-2.5 text-sm focus:outline-none focus:border-violet-500"
-            />
-          </div>
+                  <Divider label="or continue with email" />
 
-          <button
-            type="submit"
-            disabled={loading}
-            className="w-full py-2.5 px-4 rounded-xl bg-violet-600 hover:bg-violet-500 text-sm font-semibold text-white transition"
-          >
-            {loading
-              ? 'Please wait...'
-              : mode === 'login'
-                ? 'Sign In'
-                : 'Create Free Account'}
-          </button>
-        </form>
+                  <form onSubmit={(e) => void handleEmailSubmit(e)}>
+                    <VStack gap={3}>
+                      {authMode === 'register' && (
+                        <TextInput
+                          label="Full name"
+                          type="text"
+                          isRequired
+                          autoComplete="name"
+                          placeholder="Your name"
+                          value={name}
+                          onChange={(val) => setName(val)}
+                          startIcon={<User size={16} strokeWidth={1.5} />}
+                          width="100%"
+                        />
+                      )}
 
-        <div className="mt-4 text-center text-xs text-zinc-400">
-          {mode === 'login' ? (
-            <>
-              New to SprintDM?{' '}
-              <button
-                type="button"
-                onClick={() => {
-                  setMode('register');
-                  setError(null);
-                }}
-                className="text-violet-400 hover:underline font-medium"
-              >
-                Create free account
-              </button>
-            </>
-          ) : (
-            <>
-              Already have an account?{' '}
-              <button
-                type="button"
-                onClick={() => {
-                  setMode('login');
-                  setError(null);
-                }}
-                className="text-violet-400 hover:underline font-medium"
-              >
-                Sign in
-              </button>
-            </>
-          )}
-        </div>
+                      <TextInput
+                        label="Email address"
+                        type="email"
+                        isRequired
+                        autoComplete="email"
+                        placeholder="you@example.com"
+                        value={email}
+                        onChange={(val) => setEmail(val)}
+                        startIcon={<Mail size={16} strokeWidth={1.5} />}
+                        width="100%"
+                      />
 
-        {isLocal && (
-          <button
-            onClick={() => void handleDevLogin()}
-            disabled={loading}
-            className="mt-3 w-full py-2 px-4 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-xs font-medium text-zinc-200"
-          >
-            Local Dev Sign-In (Demo Creator)
-          </button>
-        )}
+                      <TextInput
+                        label="Password"
+                        type="password"
+                        isRequired
+                        autoComplete={
+                          authMode === 'register' ? 'new-password' : 'current-password'
+                        }
+                        placeholder={
+                          authMode === 'register' ? 'Minimum 8 characters' : 'Enter password'
+                        }
+                        value={password}
+                        onChange={(val) => setPassword(val)}
+                        startIcon={<Lock size={16} strokeWidth={1.5} />}
+                        width="100%"
+                      />
 
-        <details className="mt-5 text-xs text-zinc-400 bg-zinc-950/60 border border-zinc-800/80 rounded-xl p-3">
-          <summary className="cursor-pointer font-medium text-zinc-300">
-            Using a Personal Instagram account? (10-sec switch)
-          </summary>
-          <p className="mt-2 leading-relaxed">
-            Meta requires a free <strong>Creator</strong> or{' '}
-            <strong>Business</strong> account. In Instagram go to{' '}
-            <em>Settings → Account type and tools → Switch to professional account → Creator</em>.
-          </p>
-        </details>
-      </div>
-    </div>
+                      <Button
+                        type="submit"
+                        variant="primary"
+                        size="lg"
+                        width="100%"
+                        isLoading={loading}
+                        label={authMode === 'login' ? 'Sign in' : 'Create free account'}
+                      />
+                    </VStack>
+                  </form>
+
+                  {isLocal && (
+                    <Button
+                      variant="ghost"
+                      size="md"
+                      width="100%"
+                      isDisabled={loading}
+                      label="Local dev sign-in (demo account)"
+                      onClick={() => void handleDevLogin()}
+                    />
+                  )}
+
+                  <Collapsible
+                    defaultIsOpen={false}
+                    trigger={
+                      <Text type="label" weight="medium">
+                        Switching from a Personal Instagram account
+                      </Text>
+                    }
+                  >
+                    <Text type="supporting" color="secondary">
+                      Automated messaging needs a professional account. In the Instagram
+                      app, open Settings and activity, choose Account type and tools,
+                      and switch to a Creator account.
+                    </Text>
+                  </Collapsible>
+                </VStack>
+              </Card>
+            </HStack>
+          </Grid>
+        </VStack>
+      </VStack>
+    </Section>
   );
 }

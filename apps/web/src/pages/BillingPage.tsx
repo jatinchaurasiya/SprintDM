@@ -1,6 +1,34 @@
 import { useState } from 'react';
-import { Check, Crown } from 'lucide-react';
+import { Check } from 'lucide-react';
+import { Card } from '@astryxdesign/core/Card';
+import { Heading } from '@astryxdesign/core/Heading';
+import { Text } from '@astryxdesign/core/Text';
+import { Button } from '@astryxdesign/core/Button';
+import { Badge } from '@astryxdesign/core/Badge';
+import { Banner } from '@astryxdesign/core/Banner';
+import { Divider } from '@astryxdesign/core/Divider';
+import { Grid } from '@astryxdesign/core/Grid';
+import { VStack } from '@astryxdesign/core/VStack';
+import { HStack } from '@astryxdesign/core/HStack';
 import { apiFetch, type AuthMeResponse } from '../lib/api';
+
+const FREE_FEATURES = [
+  '1 Instagram account',
+  '2,500 automated DMs a month',
+  '15 scheduled posts a month',
+  'Comment, story and DM keyword rules',
+  'Basic Link-in-Bio page',
+];
+
+const UNLIMITED_FEATURES = [
+  'Up to 3 Instagram accounts',
+  'Unlimited DMs and scheduled posts',
+  'Follow-Gate check before a link is sent',
+  'Rules across all posts and Reels',
+  'Custom Link-in-Bio colours',
+  'No SprintDm footer on DMs or your bio page',
+  '30-day and 90-day analytics views',
+];
 
 export function BillingPage({ me }: { me: AuthMeResponse }) {
   const [loading, setLoading] = useState(false);
@@ -22,93 +50,113 @@ export function BillingPage({ me }: { me: AuthMeResponse }) {
   }
 
   return (
-    <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold tracking-tight">Plans & Billing</h1>
-        <p className="text-sm text-zinc-400">
-          Stop paying \$15–\$100/month. Own your Instagram automation.
-        </p>
-      </div>
+    <VStack gap={6}>
+      <VStack gap={1}>
+        <Heading level={1}>Plans & Billing</Heading>
+        <Text type="supporting" color="secondary">
+          Creator Unlimited is a one-time $29 payment. Free stays free.
+        </Text>
+      </VStack>
 
       {error && (
-        <div className="p-3 rounded-xl bg-rose-950/60 border border-rose-500/30 text-xs text-rose-300">
-          {error}
-        </div>
+        <Banner status="error" title="Checkout unavailable" description={error} />
       )}
 
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-        <div className="rounded-2xl bg-zinc-900/60 border border-zinc-800 p-6 flex flex-col justify-between">
-          <div>
-            <div className="text-sm font-semibold text-zinc-400">Free Starter</div>
-            <div className="text-4xl font-bold mt-2">\$0</div>
-            <ul className="mt-6 space-y-2.5 text-sm text-zinc-300">
-              <li className="flex items-center gap-2">
-                <Check className="w-4 h-4 text-emerald-400" /> 1 Instagram Account
-              </li>
-              <li className="flex items-center gap-2">
-                <Check className="w-4 h-4 text-emerald-400" /> 2,500 Automated DMs / month
-              </li>
-              <li className="flex items-center gap-2">
-                <Check className="w-4 h-4 text-emerald-400" /> 15 Scheduled Posts / month
-              </li>
-              <li className="flex items-center gap-2">
-                <Check className="w-4 h-4 text-emerald-400" /> Story Reactions & Basic Link-in-Bio
-              </li>
-            </ul>
-          </div>
-          <div className="mt-6 pt-4 border-t border-zinc-800 text-xs text-zinc-400">
-            {me.user.plan === 'free' ? 'Current active plan' : 'Included'}
-          </div>
-        </div>
+      <Grid columns={{ minWidth: 280, max: 2 }} gap={6}>
+        <Card padding={6}>
+          <VStack gap={5} height="100%" justify="between">
+            <VStack gap={4}>
+              <HStack justify="between" align="center">
+                <Text type="label" color="secondary" weight="medium">
+                  Free Starter
+                </Text>
+                {me.user.plan === 'free' && (
+                  <Badge variant="neutral" label="Current plan" />
+                )}
+              </HStack>
 
-        <div className="rounded-2xl bg-gradient-to-br from-violet-950/50 to-zinc-900 border border-violet-500/40 p-6 flex flex-col justify-between">
-          <div>
-            <div className="flex items-center justify-between">
-              <span className="text-sm font-semibold text-violet-300">
-                Creator Unlimited
-              </span>
-              <span className="px-2.5 py-0.5 rounded-full bg-violet-600/20 border border-violet-500/40 text-xs text-violet-200">
-                Most Popular
-              </span>
-            </div>
-            <div className="text-4xl font-bold mt-2">
-              \$29 <span className="text-sm font-normal text-zinc-400">one-time</span>
-            </div>
-            <ul className="mt-6 space-y-2.5 text-sm text-zinc-200">
-              <li className="flex items-center gap-2">
-                <Check className="w-4 h-4 text-violet-400" /> Up to 3 Instagram Accounts
-              </li>
-              <li className="flex items-center gap-2">
-                <Check className="w-4 h-4 text-violet-400" /> Unlimited Automated DMs & Scheduled Posts
-              </li>
-              <li className="flex items-center gap-2">
-                <Check className="w-4 h-4 text-violet-400" /> 2-Step Follow-Gate (Followers only)
-              </li>
-              <li className="flex items-center gap-2">
-                <Check className="w-4 h-4 text-violet-400" /> Any-Post Global Reel Triggers
-              </li>
-              <li className="flex items-center gap-2">
-                <Check className="w-4 h-4 text-violet-400" /> Custom Bio Theme + Full Analytics + No Branding
-              </li>
-            </ul>
-          </div>
+              <Text type="display-1" weight="semibold" hasTabularNumbers>
+                $0
+              </Text>
 
-          {me.user.plan === 'lifetime' ? (
-            <div className="mt-6 py-3 rounded-xl bg-emerald-950/50 border border-emerald-500/30 text-center text-sm font-semibold text-emerald-300">
-              <Crown className="w-4 h-4 inline mr-1.5" />
-              Active on Your Account
-            </div>
-          ) : (
-            <button
-              onClick={() => void handleCheckout()}
-              disabled={loading}
-              className="mt-6 w-full py-3 rounded-xl bg-violet-600 hover:bg-violet-500 font-semibold text-sm text-white shadow-lg shadow-violet-600/25"
-            >
-              {loading ? 'Redirecting to Dodo Checkout...' : 'Upgrade Now for $29'}
-            </button>
-          )}
-        </div>
-      </div>
-    </div>
+              <Divider />
+
+              <VStack gap={2}>
+                {FREE_FEATURES.map((item) => (
+                  <HStack key={item} gap={2} align="center">
+                    <Check size={16} strokeWidth={1.5} className="shrink-0 opacity-75" />
+                    <Text type="body" color="secondary">
+                      {item}
+                    </Text>
+                  </HStack>
+                ))}
+              </VStack>
+            </VStack>
+
+            <VStack gap={3}>
+              <Divider />
+              <Text type="supporting" color="secondary">
+                {me.user.plan === 'free'
+                  ? 'Active on this workspace'
+                  : 'Included with your account'}
+              </Text>
+            </VStack>
+          </VStack>
+        </Card>
+
+        <Card padding={6}>
+          <VStack gap={5} height="100%" justify="between">
+            <VStack gap={4}>
+              <HStack justify="between" align="center">
+                <Text type="label" color="accent" weight="semibold">
+                  Creator Unlimited
+                </Text>
+                <Badge variant="purple" label="One-time" />
+              </HStack>
+
+              <HStack gap={2} align="center">
+                <Text type="display-1" weight="semibold" hasTabularNumbers>
+                  $29
+                </Text>
+                <Text type="supporting" color="secondary">
+                  one-time payment
+                </Text>
+              </HStack>
+
+              <Divider />
+
+              <VStack gap={2}>
+                {UNLIMITED_FEATURES.map((item) => (
+                  <HStack key={item} gap={2} align="center">
+                    <Check size={16} strokeWidth={1.5} className="text-brand-600 shrink-0" />
+                    <Text type="body">{item}</Text>
+                  </HStack>
+                ))}
+              </VStack>
+            </VStack>
+
+            <VStack gap={3}>
+              <Divider />
+              {me.user.plan === 'lifetime' ? (
+                <Banner
+                  status="success"
+                  title="Creator Unlimited active"
+                  description="All limits are raised on this account: more accounts, Follow-Gate rules and longer analytics."
+                />
+              ) : (
+                <Button
+                  variant="primary"
+                  size="lg"
+                  width="100%"
+                  isLoading={loading}
+                  label="Upgrade for $29"
+                  onClick={() => void handleCheckout()}
+                />
+              )}
+            </VStack>
+          </VStack>
+        </Card>
+      </Grid>
+    </VStack>
   );
 }

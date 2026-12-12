@@ -9,12 +9,12 @@ export default defineConfig({
       registerType: 'autoUpdate',
       includeAssets: ['icon.svg'],
       manifest: {
-        name: 'SprintDM — Instagram Creator Automation',
-        short_name: 'SprintDM',
+        name: 'SprintDm: Instagram creator automation',
+        short_name: 'SprintDm',
         description:
-          'Automate Instagram Comment-to-DM, Follow-Gate, Story Replies, and Reel Scheduling.',
-        theme_color: '#7c3aed',
-        background_color: '#09090b',
+          'Reply to Instagram comments and story replies with a DM, check follows before sending links, and schedule posts.',
+        theme_color: '#612DF5',
+        background_color: '#0B0C14',
         display: 'standalone',
         start_url: '/dashboard',
         icons: [

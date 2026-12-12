@@ -1,6 +1,28 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Calendar, Upload, Trash2 } from 'lucide-react';
+import { Calendar, Trash2 } from 'lucide-react';
+import { Card } from '@astryxdesign/core/Card';
+import { Heading } from '@astryxdesign/core/Heading';
+import { Text } from '@astryxdesign/core/Text';
+import { Button } from '@astryxdesign/core/Button';
+import { IconButton } from '@astryxdesign/core/IconButton';
+import { TextArea } from '@astryxdesign/core/TextArea';
+import { FileInput } from '@astryxdesign/core/FileInput';
+import { DateTimeInput, type ISODateTimeString } from '@astryxdesign/core/DateTimeInput';
+import {
+  SegmentedControl,
+  SegmentedControlItem,
+} from '@astryxdesign/core/SegmentedControl';
+import { Banner } from '@astryxdesign/core/Banner';
+import { ProgressBar } from '@astryxdesign/core/ProgressBar';
+import { StatusDot } from '@astryxdesign/core/StatusDot';
+import { EmptyState } from '@astryxdesign/core/EmptyState';
+import { Skeleton } from '@astryxdesign/core/Skeleton';
+import { AlertDialog } from '@astryxdesign/core/AlertDialog';
+import { Grid } from '@astryxdesign/core/Grid';
+import { VStack } from '@astryxdesign/core/VStack';
+import { HStack } from '@astryxdesign/core/HStack';
+import { List, ListItem } from '@astryxdesign/core/List';
 import { apiFetch, type AuthMeResponse } from '../lib/api';
 
 interface ScheduledPost {
@@ -11,6 +33,23 @@ interface ScheduledPost {
   status: string;
   errorMessage: string | null;
 }
+
+function getStatusVariant(
+  status: string,
+): 'success' | 'warning' | 'error' | 'accent' | 'neutral' {
+  if (status === 'published') return 'success';
+  if (status === 'publishing') return 'accent';
+  if (status === 'scheduled') return 'warning';
+  if (status === 'failed') return 'error';
+  return 'neutral';
+}
+
+const STATUS_LABELS: Record<string, string> = {
+  scheduled: 'Scheduled',
+  publishing: 'Publishing',
+  published: 'Published',
+  failed: 'Failed',
+};
 
 export function SchedulerPage({
   me,
@@ -24,9 +63,13 @@ export function SchedulerPage({
   const [caption, setCaption] = useState('');
   const [dateTime, setDateTime] = useState('');
   const [file, setFile] = useState<File | null>(null);
-  const [statusMsg, setStatusMsg] = useState<string | null>(null);
+  const [statusState, setStatusState] = useState<{
+    kind: 'info' | 'success' | 'error';
+    text: string;
+  } | null>(null);
+  const [cancelTarget, setCancelTarget] = useState<ScheduledPost | null>(null);
 
-  const { data } = useQuery({
+  const { data, isLoading } = useQuery({
     queryKey: ['scheduler', selectedAccountId],
     queryFn: () =>
       apiFetch<{ posts: ScheduledPost[] }>(
@@ -44,9 +87,9 @@ export function SchedulerPage({
   const scheduleMutation = useMutation({
     mutationFn: async () => {
       if (!file) throw new Error('Select an image or MP4 Reel file first');
-      if (!dateTime) throw new Error('Pick a date & time');
+      if (!dateTime) throw new Error('Choose a publish date and time');
 
-      setStatusMsg('Requesting secure upload URL...');
+      setStatusState({ kind: 'info', text: 'Requesting upload URL' });
       const { uploadUrl, r2Key } = await apiFetch<{
         uploadUrl: string;
         r2Key: string;
@@ -60,7 +103,7 @@ export function SchedulerPage({
         }),
       });
 
-      setStatusMsg('Uploading media to Cloudflare R2...');
+      setStatusState({ kind: 'info', text: 'Uploading media to storage' });
       const putRes = await fetch(uploadUrl, {
         method: 'PUT',
         headers: { 'Content-Type': file.type },
@@ -68,7 +111,7 @@ export function SchedulerPage({
       });
       if (!putRes.ok) throw new Error('Media upload failed');
 
-      setStatusMsg('Scheduling post...');
+      setStatusState({ kind: 'info', text: 'Scheduling post' });
       await apiFetch('/api/scheduler', {
         method: 'POST',
         body: JSON.stringify({
@@ -81,145 +124,241 @@ export function SchedulerPage({
       });
     },
     onSuccess: () => {
-      setStatusMsg('Post scheduled! Media will auto-delete after publishing.');
+      setStatusState({
+        kind: 'success',
+        text: 'Post scheduled. Uploaded media is deleted after publishing.',
+      });
       setFile(null);
       setCaption('');
       void qc.invalidateQueries({ queryKey: ['scheduler', selectedAccountId] });
     },
     onError: (err) => {
-      setStatusMsg(err instanceof Error ? err.message : 'Failed to schedule');
+      setStatusState({
+        kind: 'error',
+        text: err instanceof Error ? err.message : 'Failed to schedule post',
+      });
     },
   });
 
   const deleteMutation = useMutation({
     mutationFn: (id: string) =>
       apiFetch(`/api/scheduler/${id}`, { method: 'DELETE' }),
-    onSuccess: () =>
-      qc.invalidateQueries({ queryKey: ['scheduler', selectedAccountId] }),
+    onSuccess: () => {
+      setCancelTarget(null);
+      void qc.invalidateQueries({ queryKey: ['scheduler', selectedAccountId] });
+    },
   });
 
   if (!selectedAccountId) {
     return (
-      <div className="rounded-2xl bg-zinc-900/60 border border-zinc-800 p-8 text-center text-sm text-zinc-400">
-        Connect an Instagram account first to schedule Posts & Reels.
-      </div>
+      <Card padding={8}>
+        <EmptyState
+          title="No Instagram account selected"
+          description="Connect an Instagram Creator or Business account to schedule Reels and feed posts."
+        />
+      </Card>
     );
   }
 
   return (
-    <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold tracking-tight">Content Scheduler</h1>
-        <p className="text-sm text-zinc-400">
-          Schedule Reels & Posts in advance ({me.user.plan === 'free' ? `${me.monthlyUsage.postsScheduled}/15 Free used this month` : 'Unlimited'}).
-        </p>
-      </div>
+    <VStack gap={6}>
+      <VStack gap={1}>
+        <Heading level={1}>Scheduler</Heading>
+        <Text type="supporting" color="secondary" hasTabularNumbers>
+          {me.user.plan === 'free'
+            ? `${me.monthlyUsage.postsScheduled} of 15 free scheduled posts used this month`
+            : 'Unlimited scheduled Reels and feed posts'}
+        </Text>
+      </VStack>
 
-      <div className="rounded-2xl bg-zinc-900/70 border border-zinc-800 p-6 space-y-4">
-        <h2 className="font-semibold flex items-center gap-2">
-          <Calendar className="w-4 h-4 text-violet-400" />
-          Schedule New Post / Reel
-        </h2>
+      <Card padding={6}>
+        <VStack gap={5}>
+          <HStack gap={2} align="center">
+            <Calendar size={18} strokeWidth={1.5} />
+            <Heading level={2}>New scheduled post</Heading>
+          </HStack>
 
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-          <div>
-            <label className="block text-xs text-zinc-400 mb-1">Format</label>
-            <select
-              value={mediaType}
-              onChange={(e) => setMediaType(e.target.value as 'REELS' | 'IMAGE')}
-              className="w-full rounded-xl bg-zinc-950 border border-zinc-800 px-3 py-2 text-sm"
-            >
-              <option value="REELS">Instagram Reel (MP4)</option>
-              <option value="IMAGE">Feed Image (JPG/PNG)</option>
-            </select>
-          </div>
-          <div>
-            <label className="block text-xs text-zinc-400 mb-1">
-              Publish Date & Time
-            </label>
-            <input
-              type="datetime-local"
-              value={dateTime}
-              onChange={(e) => setDateTime(e.target.value)}
-              className="w-full rounded-xl bg-zinc-950 border border-zinc-800 px-3 py-2 text-sm"
-            />
-          </div>
-          <div>
-            <label className="block text-xs text-zinc-400 mb-1">
-              Media File
-            </label>
-            <label className="flex items-center justify-center gap-2 w-full rounded-xl bg-zinc-950 border border-dashed border-zinc-700 px-3 py-2 text-xs cursor-pointer hover:border-violet-500">
-              <Upload className="w-3.5 h-3.5" />
-              {file ? file.name.slice(0, 22) : 'Choose video or image'}
-              <input
-                type="file"
-                accept={mediaType === 'REELS' ? 'video/mp4,video/quicktime' : 'image/jpeg,image/png,image/webp'}
-                className="hidden"
-                onChange={(e) => setFile(e.target.files?.[0] ?? null)}
-              />
-            </label>
-          </div>
-        </div>
-
-        <textarea
-          rows={3}
-          placeholder="Write your caption & hashtags... (e.g. Comment GUIDE below 👇)"
-          value={caption}
-          onChange={(e) => setCaption(e.target.value)}
-          className="w-full rounded-xl bg-zinc-950 border border-zinc-800 px-3 py-2 text-sm"
-        />
-
-        {statusMsg && (
-          <div className="text-xs text-violet-300 bg-violet-950/40 border border-violet-500/30 rounded-xl p-3">
-            {statusMsg}
-          </div>
-        )}
-
-        <button
-          onClick={() => scheduleMutation.mutate()}
-          disabled={scheduleMutation.isPending}
-          className="px-5 py-2.5 rounded-xl bg-violet-600 hover:bg-violet-500 text-sm font-semibold text-white"
-        >
-          {scheduleMutation.isPending ? 'Uploading...' : 'Schedule Now'}
-        </button>
-      </div>
-
-      <div className="space-y-3">
-        {(data?.posts ?? []).map((p) => (
-          <div
-            key={p.id}
-            className="rounded-2xl bg-zinc-900/60 border border-zinc-800 p-4 flex items-center justify-between gap-4"
-          >
-            <div className="min-w-0">
-              <div className="text-sm font-semibold flex items-center gap-2">
-                <span>{p.mediaType}</span>
-                <span className="text-xs px-2 py-0.5 rounded-full bg-zinc-800 text-zinc-300">
-                  {p.status}
-                </span>
-              </div>
-              <div className="text-xs text-zinc-400 mt-0.5">
-                {new Date(p.scheduledAt).toLocaleString()}
-              </div>
-              {p.caption && (
-                <div className="text-xs text-zinc-300 truncate mt-1">
-                  {p.caption}
-                </div>
-              )}
-              {p.errorMessage && (
-                <div className="text-xs text-rose-400 mt-1">{p.errorMessage}</div>
-              )}
-            </div>
-            {p.status === 'scheduled' && (
-              <button
-                onClick={() => deleteMutation.mutate(p.id)}
-                className="text-zinc-500 hover:text-rose-400 p-2"
+          <Grid columns={{ minWidth: 220, max: 2 }} gap={4}>
+            <VStack gap={2}>
+              <Text type="label" weight="medium">
+                Media format
+              </Text>
+              <SegmentedControl
+                label="Media format"
+                layout="fill"
+                value={mediaType}
+                onChange={(val) => {
+                  setMediaType(val as 'REELS' | 'IMAGE');
+                  setFile(null);
+                }}
               >
-                <Trash2 className="w-4 h-4" />
-              </button>
-            )}
-          </div>
-        ))}
-      </div>
-    </div>
+                <SegmentedControlItem value="REELS" label="Instagram Reel (MP4)" />
+                <SegmentedControlItem value="IMAGE" label="Feed image (JPG / PNG)" />
+              </SegmentedControl>
+            </VStack>
+
+            <DateTimeInput
+              label="Publish date and time"
+              isRequired
+              value={(dateTime || undefined) as ISODateTimeString | undefined}
+              onChange={(val) => setDateTime(val ?? '')}
+              width="100%"
+            />
+          </Grid>
+
+          <FileInput
+            label="Media file"
+            description={
+              mediaType === 'REELS'
+                ? 'MP4 or MOV video file for Instagram Reels'
+                : 'JPG, PNG, or WebP image for feed post'
+            }
+            mode="dropzone"
+            accept={
+              mediaType === 'REELS'
+                ? 'video/mp4,video/quicktime'
+                : 'image/jpeg,image/png,image/webp'
+            }
+            maxSize={100 * 1024 * 1024}
+            value={file}
+            onChange={(nextFile) => {
+              const selected = Array.isArray(nextFile) ? nextFile[0] ?? null : nextFile;
+              setFile(selected);
+            }}
+            width="100%"
+          />
+
+          <TextArea
+            label="Caption and hashtags"
+            placeholder="Write your caption and the trigger keyword for comments"
+            rows={3}
+            value={caption}
+            onChange={(val) => setCaption(val)}
+            width="100%"
+          />
+
+          {statusState && (
+            <Banner
+              status={statusState.kind}
+              title={
+                statusState.kind === 'error'
+                  ? 'Scheduling failed'
+                  : statusState.kind === 'success'
+                    ? 'Post scheduled'
+                    : 'Uploading media'
+              }
+              description={statusState.text}
+            />
+          )}
+
+          {scheduleMutation.isPending && (
+            <ProgressBar
+              label="Uploading media"
+              isLabelHidden
+              isIndeterminate
+              variant="accent"
+            />
+          )}
+
+          <HStack>
+            <Button
+              variant="primary"
+              size="md"
+              isLoading={scheduleMutation.isPending}
+              label="Schedule post"
+              onClick={() => scheduleMutation.mutate()}
+            />
+          </HStack>
+        </VStack>
+      </Card>
+
+      <Card padding={5}>
+        <VStack gap={4}>
+          <Heading level={2}>Publishing queue</Heading>
+
+          {isLoading ? (
+            <VStack gap={3}>
+              <Skeleton height={56} />
+              <Skeleton height={56} index={1} />
+            </VStack>
+          ) : !(data?.posts ?? []).length ? (
+            <EmptyState
+              isCompact
+              title="No scheduled posts"
+              description="Upload a Reel or feed image above to queue it for publishing."
+            />
+          ) : (
+            <List hasDividers density="balanced">
+              {(data?.posts ?? []).map((post) => (
+                <ListItem
+                  key={post.id}
+                  startContent={
+                    <StatusDot
+                      variant={getStatusVariant(post.status)}
+                      label={STATUS_LABELS[post.status] ?? post.status}
+                    />
+                  }
+                  label={
+                    <HStack gap={2} align="center">
+                      <Text weight="medium">
+                        {post.mediaType === 'REELS' ? 'Instagram Reel' : 'Feed Image'}
+                      </Text>
+                      <Text type="supporting" color="secondary">
+                        {STATUS_LABELS[post.status] ?? post.status}
+                      </Text>
+                    </HStack>
+                  }
+                  description={
+                    <VStack gap={0.5}>
+                      <Text type="supporting" color="secondary" hasTabularNumbers>
+                        {new Date(post.scheduledAt).toLocaleString(undefined, {
+                          dateStyle: 'medium',
+                          timeStyle: 'short',
+                        })}
+                      </Text>
+                      {post.caption && (
+                        <Text type="supporting" color="secondary" maxLines={1}>
+                          {post.caption}
+                        </Text>
+                      )}
+                      {post.errorMessage && (
+                        <Text type="supporting" color="secondary" maxLines={2}>
+                          {post.errorMessage}
+                        </Text>
+                      )}
+                    </VStack>
+                  }
+                  endContent={
+                    post.status === 'scheduled' ? (
+                      <IconButton
+                        variant="ghost"
+                        size="sm"
+                        label="Cancel scheduled post"
+                        icon={<Trash2 size={15} strokeWidth={1.5} />}
+                        onClick={() => setCancelTarget(post)}
+                      />
+                    ) : undefined
+                  }
+                />
+              ))}
+            </List>
+          )}
+        </VStack>
+      </Card>
+
+      <AlertDialog
+        isOpen={Boolean(cancelTarget)}
+        onOpenChange={(open) => {
+          if (!open) setCancelTarget(null);
+        }}
+        title="Cancel scheduled post"
+        description="Remove this post from your publishing queue? Uploaded media will no longer be published."
+        actionLabel="Cancel post"
+        isActionLoading={deleteMutation.isPending}
+        onAction={() => {
+          if (cancelTarget) deleteMutation.mutate(cancelTarget.id);
+        }}
+      />
+    </VStack>
   );
 }
