@@ -1,6 +1,9 @@
 # 08 — Instagram OAuth switch: Unified Login → legacy Instagram Login
 
-Date: 2026-12-13. Status: approved, awaiting owner secret entry. No code changes.
+Date: 2026-12-13. Status: **executed 2026-12-13** — secrets set, config deleted,
+live `/api/ig/connect` verified 302 → `instagram.com/oauth/authorize`
+(client_id 1590964776109557), headless click-through lands on Instagram login.
+Remaining: owner's tester reconnect + dashboard webhook Test events.
 
 ## Why
 
