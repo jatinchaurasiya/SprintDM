@@ -36,9 +36,10 @@ delete the config id last.
 3. **Tester role:** App roles → Roles → add the owner's Instagram account
    as Instagram Tester (required to test in Development mode).
 4. **Webhooks:** same panel → Configure webhooks →
-   Callback URL `https://api.sprintdm.site/webhooks/instagram`, verify token
-   identical to the worker's `META_WEBHOOK_VERIFY_TOKEN`, subscribe
-   `comments` and `messages`.
+   Callback URL `https://api.sprintdm.site/webhooks/meta` (the Hono route is
+   `/webhooks/meta` — GET verify + POST events), verify token identical to
+   the worker's `META_WEBHOOK_VERIFY_TOKEN`, subscribe `comments`,
+   `messages` and `messaging_postbacks` (Follow-Gate).
 
 ## Step 2 — Worker secrets (one sitting, apps/api)
 
