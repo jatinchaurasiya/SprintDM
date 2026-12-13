@@ -107,11 +107,19 @@ export function SchedulerPage({
       });
 
       setStatusState({ kind: 'info', text: 'Uploading media to storage' });
-      const putRes = await fetch(uploadUrl, {
-        method: 'PUT',
-        headers: { 'Content-Type': file.type },
-        body: file,
-      });
+      const uploadController = new AbortController();
+      const uploadTimer = setTimeout(() => uploadController.abort(), 600_000);
+      let putRes: Response;
+      try {
+        putRes = await fetch(uploadUrl, {
+          method: 'PUT',
+          headers: { 'Content-Type': file.type },
+          body: file,
+          signal: uploadController.signal,
+        });
+      } finally {
+        clearTimeout(uploadTimer);
+      }
       if (!putRes.ok) throw new Error('Media upload failed');
 
       setStatusState({ kind: 'info', text: 'Scheduling post' });

@@ -84,7 +84,12 @@ export function createApp(
 
   app.use('/api/*', async (c, next) => {
     const appUrl = c.get('config').appUrl;
-    const allowedOrigins = new Set([appUrl, 'http://localhost:5173']);
+    const allowedOrigins = new Set([
+      appUrl,
+      // Local dev origin is trusted only when the app itself runs on http;
+      // production (https) configs never trust a developer port.
+      ...(appUrl.startsWith('http://') ? ['http://localhost:5173'] : []),
+    ]);
     const middleware = cors({
       origin: (origin) => (origin && allowedOrigins.has(origin) ? origin : appUrl),
       credentials: true,

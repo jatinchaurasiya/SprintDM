@@ -93,16 +93,26 @@ export async function apiFetch<T>(
   path: string,
   init?: RequestInit,
 ): Promise<T> {
-  const res = await fetch(`${API_BASE}${path}`, {
-    ...init,
-    credentials: 'include',
-    headers: {
-      ...(init?.body instanceof FormData || typeof init?.body === 'undefined'
-        ? {}
-        : { 'Content-Type': 'application/json' }),
-      ...init?.headers,
-    },
-  });
+  const timeoutController = init?.signal ? null : new AbortController();
+  const timer = timeoutController
+    ? setTimeout(() => timeoutController.abort(), 30_000)
+    : null;
+  let res: Response;
+  try {
+    res = await fetch(`${API_BASE}${path}`, {
+      ...init,
+      signal: init?.signal ?? timeoutController!.signal,
+      credentials: 'include',
+      headers: {
+        ...(init?.body instanceof FormData || typeof init?.body === 'undefined'
+          ? {}
+          : { 'Content-Type': 'application/json' }),
+        ...init?.headers,
+      },
+    });
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
 
   const data = (await res.json().catch(() => ({}))) as { error?: unknown } & T;
   if (!res.ok) {

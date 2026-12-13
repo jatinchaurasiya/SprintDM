@@ -49,7 +49,14 @@ interface MetaWebhookBody {
 }
 
 webhookRoutes.post('/meta', async (c) => {
+  const declaredLength = Number(c.req.header('content-length') ?? '0');
+  if (declaredLength > 1_000_000) {
+    return c.json({ error: 'Payload too large' }, 413);
+  }
   const rawBody = await c.req.text();
+  if (rawBody.length > 1_000_000) {
+    return c.json({ error: 'Payload too large' }, 413);
+  }
   const sigHeader = c.req.header('x-hub-signature-256');
   const config = c.get('config');
 

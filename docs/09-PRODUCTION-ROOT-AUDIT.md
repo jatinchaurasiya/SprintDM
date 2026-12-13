@@ -215,3 +215,29 @@ Cloudflare dashboard (warn-only in code). Deferred P2/P3 items remain as
 listed above (session revocation, cookie domain scope, PBKDF2 work factor,
 CORS localhost trust, cache resurrection race, ErrorBoundary, fetch timeouts,
 spec-gap features).
+
+## Addendum: round-2 hardening (2026-12-13, same day)
+
+Re-audit after the P1 pass, then a second fix round:
+
+- `JWT_SECRET` rotated by agent to a fresh 256-bit value (operator check
+  closed; all sessions invalidated, re-login required).
+- Session cookie now host-only (domain scope kept only for the hint cookie,
+  legacy domain cookie deleted on login/logout).
+- PBKDF2 raised to 600k iterations with embedded-iteration format +
+  legacy-hash verification + opportunistic rehash on login.
+- CORS localhost origin trusted only for local (http) app configs.
+- Webhook body bounded at 1MB (413) before/after read.
+- Google callback no longer reflects internal error text to the browser.
+- Unified-login fallback now prefers Instagram-scoped target IDs.
+- Daily maintenance prunes `rate_counters` (7d) and `auth_attempts` (30d).
+- Fetch timeouts: Meta Graph 20s, web API 30s, R2 upload 10min.
+- `ErrorBoundary` around the app (stale-chunk recovery screen).
+- Security headers on API responses and web (`_headers`).
+
+Re-verified: typecheck, API tests 18/18, web build, local functional smoke
+(rate limit, scheduler guards, click preservation, dev-login flag, boot
+fail-fast with missing local secrets). Still deferred: session revocation
+list, cache-resurrection race (60s bounded), spec-gap features, `sw.js`
+platform cache override (P3, noted above), pages.dev preview origins
+(canonical-domain only by design).

@@ -9,7 +9,11 @@ import {
 } from '@sprintdm/shared';
 import type { HonoVariables } from '../adapters/types.js';
 import { users, igAccounts, monthlyUsage } from '../db/schema.js';
-import { hashPassword, verifyPassword } from '../lib/crypto.js';
+import {
+  hashPassword,
+  passwordHashNeedsRehash,
+  verifyPassword,
+} from '../lib/crypto.js';
 import {
   countFailedLogins,
   countIpAttempts,
@@ -155,6 +159,20 @@ authRoutes.post('/login', zValidator('json', loginEmailSchema), async (c) => {
   }
 
   await recordAuthAttempt(db, { email: input.email, ipHash, success: true });
+
+  // Opportunistically upgrade legacy low-iteration password hashes.
+  if (passwordHashNeedsRehash(user.passwordHash)) {
+    try {
+      const upgraded = await hashPassword(input.password);
+      await db
+        .update(users)
+        .set({ passwordHash: upgraded, updatedAt: Date.now() })
+        .where(eq(users.id, user.id));
+    } catch {
+      // Rehash is best-effort; login itself already succeeded.
+    }
+  }
+
   await setSessionCookie(c, user.id);
   return c.json({ ok: true, userId: user.id });
 });
@@ -325,10 +343,10 @@ authRoutes.get('/google/callback', async (c) => {
 
     await setSessionCookie(c, userId);
     return c.redirect(`${config.appUrl}/dashboard`);
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : 'google_login_failed';
+  } catch {
+    // Never reflect internal error text into the browser redirect.
     return c.redirect(
-      `${config.appUrl}/login?error=${encodeURIComponent(msg)}`,
+      `${config.appUrl}/login?error=${encodeURIComponent('google_login_failed')}`,
     );
   }
 });

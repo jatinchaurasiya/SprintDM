@@ -52,13 +52,19 @@ export async function setSessionCookie(
   const domain = resolveSharedCookieDomain(config);
   const maxAge = 30 * 24 * 60 * 60;
 
+  // Remove any legacy domain-wide session cookie, then set a host-only
+  // session cookie: the credential must only ever go to the API host.
+  // (The hint cookie below keeps domain scope so the PWA shell on the app
+  // subdomain can see it.)
+  if (domain) {
+    deleteCookie(c, SESSION_COOKIE_NAME, { path: '/', domain });
+  }
   setCookie(c, SESSION_COOKIE_NAME, jwt, {
     httpOnly: true,
     secure: isProd,
     sameSite: 'Lax',
     path: '/',
     maxAge,
-    ...(domain ? { domain } : {}),
   });
 
   // Non-HttpOnly hint cookie on shared domain so the PWA skips cold /me blocking when signed out
@@ -78,10 +84,11 @@ export function clearSessionCookie(
   const config = c.get('config');
   const domain = resolveSharedCookieDomain(config);
 
-  deleteCookie(c, SESSION_COOKIE_NAME, {
-    path: '/',
-    ...(domain ? { domain } : {}),
-  });
+  deleteCookie(c, SESSION_COOKIE_NAME, { path: '/' });
+  if (domain) {
+    // Also clear the legacy domain-scoped variant from older sessions.
+    deleteCookie(c, SESSION_COOKIE_NAME, { path: '/', domain });
+  }
   deleteCookie(c, SESSION_HINT_COOKIE_NAME, {
     path: '/',
     ...(domain ? { domain } : {}),

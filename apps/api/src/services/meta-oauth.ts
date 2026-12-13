@@ -14,6 +14,8 @@ import {
   linkInBioPages,
   processedEvents,
   recentActivityLogs,
+  rateCounters,
+  authAttempts,
 } from '../db/schema.js';
 import { decryptSecret, encryptSecret } from '../lib/crypto.js';
 import { resolveGraphBaseUrl } from './meta-graph.js';
@@ -121,8 +123,13 @@ async function exchangeUnifiedLoginToken(
           granular_scopes?: Array<{ scope?: string; target_ids?: string[] }>;
         };
       };
-      const scopedTarget = debugJson.data?.granular_scopes?.find(
-        (s) => s.target_ids && s.target_ids.length > 0,
+      const scopesWithTargets = (
+        debugJson.data?.granular_scopes ?? []
+      ).filter((s) => s.target_ids && s.target_ids.length > 0);
+      const scopedTarget = (
+        scopesWithTargets.find((s) =>
+          s.scope?.toLowerCase().includes('instagram'),
+        ) ?? scopesWithTargets[0]
       )?.target_ids?.[0];
       if (scopedTarget) {
         targetId = String(scopedTarget);
@@ -463,6 +470,12 @@ export async function runDailyMaintenanceCron(
   await db
     .delete(recentActivityLogs)
     .where(lt(recentActivityLogs.createdAt, now - ACTIVITY_LOG_RETENTION_MS));
+  await db
+    .delete(rateCounters)
+    .where(lt(rateCounters.windowStart, now - 7 * 24 * 60 * 60 * 1000));
+  await db
+    .delete(authAttempts)
+    .where(lt(authAttempts.createdAt, now - 30 * 24 * 60 * 60 * 1000));
 
   return { refreshed, deactivated };
 }

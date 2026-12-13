@@ -147,18 +147,34 @@ export async function hashPassword(password: string): Promise<string> {
     ['deriveBits'],
   );
   const derived = await crypto.subtle.deriveBits(
-    { name: 'PBKDF2', salt, iterations: 100_000, hash: 'SHA-256' },
+    { name: 'PBKDF2', salt, iterations: PBKDF2_ITERATIONS, hash: 'SHA-256' },
     keyMaterial,
     256,
   );
-  return `pbkdf2_sha256$${bytesToHex(salt)}$${bytesToHex(new Uint8Array(derived))}`;
+  return `pbkdf2_sha256$${PBKDF2_ITERATIONS}$${bytesToHex(salt)}$${bytesToHex(new Uint8Array(derived))}`;
 }
+
+const PBKDF2_ITERATIONS = 600_000;
 
 export async function verifyPassword(
   password: string,
   stored: string,
 ): Promise<boolean> {
-  const [alg, saltHex, hashHex] = stored.split('$');
+  const parts = stored.split('$');
+  const alg = parts[0];
+  // Current format: pbkdf2_sha256$<iterations>$<salt>$<hash>
+  // Legacy format:  pbkdf2_sha256$<salt>$<hash> (100k iterations)
+  let iterations = 100_000;
+  let saltHex = '';
+  let hashHex = '';
+  if (parts.length === 4 && /^\d+$/.test(parts[1] ?? '')) {
+    iterations = Number(parts[1]);
+    saltHex = parts[2] ?? '';
+    hashHex = parts[3] ?? '';
+  } else if (parts.length === 3) {
+    saltHex = parts[1] ?? '';
+    hashHex = parts[2] ?? '';
+  }
   if (alg !== 'pbkdf2_sha256' || !saltHex || !hashHex) return false;
   const salt = hexToBytes(saltHex);
   const expected = hexToBytes(hashHex);
@@ -171,10 +187,18 @@ export async function verifyPassword(
   );
   const derived = new Uint8Array(
     await crypto.subtle.deriveBits(
-      { name: 'PBKDF2', salt, iterations: 100_000, hash: 'SHA-256' },
+      { name: 'PBKDF2', salt, iterations, hash: 'SHA-256' },
       keyMaterial,
       256,
     ),
   );
   return constantTimeEqual(derived, expected);
+}
+
+/** True when a stored hash predates the current iteration count. */
+export function passwordHashNeedsRehash(stored: string): boolean {
+  const parts = stored.split('$');
+  if (parts.length !== 4) return true;
+  const iterations = Number(parts[1]);
+  return !Number.isFinite(iterations) || iterations < PBKDF2_ITERATIONS;
 }

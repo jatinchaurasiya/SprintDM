@@ -33,7 +33,10 @@ export class MetaApiError extends Error {
 }
 
 async function metaFetch<T>(url: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(url, init);
+  const res = await fetch(url, {
+    ...init,
+    signal: init?.signal ?? AbortSignal.timeout(20_000),
+  });
   const data = (await res.json().catch(() => ({}))) as {
     error?: { message?: string; code?: number };
   } & T;
