@@ -88,6 +88,9 @@ export function SchedulerPage({
     mutationFn: async () => {
       if (!file) throw new Error('Select an image or MP4 Reel file first');
       if (!dateTime) throw new Error('Choose a publish date and time');
+      if (new Date(dateTime).getTime() <= Date.now()) {
+        throw new Error('Choose a future publish date and time');
+      }
 
       setStatusState({ kind: 'info', text: 'Requesting upload URL' });
       const { uploadUrl, r2Key } = await apiFetch<{
@@ -200,6 +203,7 @@ export function SchedulerPage({
             <DateTimeInput
               label="Publish date and time"
               isRequired
+              min={new Date(Date.now() - 60_000).toISOString().slice(0, 16) as ISODateTimeString}
               value={(dateTime || undefined) as ISODateTimeString | undefined}
               onChange={(val) => setDateTime(val ?? '')}
               width="100%"

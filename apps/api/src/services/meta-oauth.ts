@@ -368,16 +368,25 @@ export async function completeInstagramOAuth(
       .onConflictDoNothing();
   }
 
-  // Subscribe IG account to comments & messages webhooks (best-effort)
+  // Subscribe IG account to comments & messages webhooks. A failed
+  // subscription means no events will ever arrive — surface it so the
+  // user sees the error on the connect redirect and can retry, instead
+  // of a dashboard that looks connected but never fires.
   const graphBaseUrl = resolveGraphBaseUrl(config);
-  await fetch(
+  const subRes = await fetch(
     `${graphBaseUrl}/${config.metaGraphVersion}/${encodeURIComponent(
       profile.igScopedUserId,
     )}/subscribed_apps?subscribed_fields=comments,messages&access_token=${encodeURIComponent(
       profile.accessToken,
     )}`,
     { method: 'POST' },
-  ).catch(() => {});
+  );
+  if (!subRes.ok) {
+    const body = await subRes.text().catch(() => '');
+    throw new Error(
+      `Webhook subscription failed (${subRes.status}): ${body.slice(0, 300)}`,
+    );
+  }
 
   await adapters.cacheDelete(`acct_ctx:${profile.igScopedUserId}`);
   return { userId, igAccountId, username: profile.username };

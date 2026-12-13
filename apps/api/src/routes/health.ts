@@ -56,6 +56,10 @@ healthRoutes.post('/webhooks/meta/data-deletion', async (c) => {
     typeof formData.signed_request === 'string' ? formData.signed_request : '';
   const config = c.get('config');
 
+  if (!config.metaAppSecret) {
+    return c.json({ error: 'Server misconfigured' }, 500);
+  }
+
   const parsed = await verifyAndParseMetaSignedRequest(
     signedRequest,
     config.metaAppSecret,

@@ -77,6 +77,9 @@ export function createApp(
     c.set('config', deps.getConfig());
     c.set('adapters', deps.getAdapters());
     await next();
+    c.header('X-Content-Type-Options', 'nosniff');
+    c.header('Referrer-Policy', 'no-referrer');
+    c.header('Cache-Control', 'no-store');
   });
 
   app.use('/api/*', async (c, next) => {

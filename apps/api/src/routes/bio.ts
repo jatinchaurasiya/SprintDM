@@ -153,6 +153,13 @@ bioApiRoutes.put('/', zValidator('json', updateBioSchema), async (c) => {
     });
   }
 
+  // Preserve accumulated click counts for links that survive the save.
+  const existingLinks = await db
+    .select({ id: linkInBioLinks.id, clicks: linkInBioLinks.clicks })
+    .from(linkInBioLinks)
+    .where(eq(linkInBioLinks.pageId, pageId));
+  const clicksById = new Map(existingLinks.map((l) => [l.id, l.clicks]));
+
   await db.delete(linkInBioLinks).where(eq(linkInBioLinks.pageId, pageId));
   if (input.links.length > 0) {
     await db.insert(linkInBioLinks).values(
@@ -162,7 +169,7 @@ bioApiRoutes.put('/', zValidator('json', updateBioSchema), async (c) => {
         title: l.title,
         url: l.url,
         sortOrder: idx,
-        clicks: 0,
+        clicks: l.id ? (clicksById.get(l.id) ?? 0) : 0,
         isActive: l.isActive ? 1 : 0,
       })),
     );

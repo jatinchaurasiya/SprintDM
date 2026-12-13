@@ -1,4 +1,4 @@
-import { eq, and, sql } from 'drizzle-orm';
+import { eq, and, lt, sql } from 'drizzle-orm';
 import {
   PLAN_POLICIES,
   META_PUBLIC_REPLY_HOURLY_SAFE_LIMIT,
@@ -156,34 +156,54 @@ async function claimIdempotencyKey(
   return inserted.length > 0;
 }
 
-async function hasMonthlyDmQuota(
+async function releaseIdempotencyKey(
+  db: AppDb,
+  eventKey: string,
+): Promise<void> {
+  await db.delete(processedEvents).where(eq(processedEvents.eventKey, eventKey));
+}
+
+/**
+ * Atomically reserve one monthly DM slot. Returns false when the plan limit
+ * is already reached. Callers release the reservation when delivery fails
+ * or is deferred, so failed sends never consume quota.
+ */
+async function reserveMonthlyDmQuota(
   db: AppDb,
   userId: string,
   plan: PlanTier,
 ): Promise<boolean> {
   const limit = PLAN_POLICIES[plan].monthlyDmLimit;
-  if (limit === null) return true;
-  const monthKey = monthKeyUtc();
-  const [usage] = await db
-    .select({ dmsSent: monthlyUsage.dmsSent })
-    .from(monthlyUsage)
-    .where(and(eq(monthlyUsage.userId, userId), eq(monthlyUsage.monthKey, monthKey)))
-    .limit(1);
-  return (usage?.dmsSent ?? 0) < limit;
-}
-
-async function incrementMonthlyDmQuota(
-  db: AppDb,
-  userId: string,
-): Promise<void> {
   const monthKey = monthKeyUtc();
   await db
     .insert(monthlyUsage)
-    .values({ userId, monthKey, dmsSent: 1, postsScheduled: 0 })
-    .onConflictDoUpdate({
-      target: [monthlyUsage.userId, monthlyUsage.monthKey],
-      set: { dmsSent: sql`${monthlyUsage.dmsSent} + 1` },
-    });
+    .values({ userId, monthKey, dmsSent: 0, postsScheduled: 0 })
+    .onConflictDoNothing();
+
+  const where =
+    limit === null
+      ? and(eq(monthlyUsage.userId, userId), eq(monthlyUsage.monthKey, monthKey))
+      : and(
+          eq(monthlyUsage.userId, userId),
+          eq(monthlyUsage.monthKey, monthKey),
+          lt(monthlyUsage.dmsSent, limit),
+        );
+  const updated = await db
+    .update(monthlyUsage)
+    .set({ dmsSent: sql`${monthlyUsage.dmsSent} + 1` })
+    .where(where)
+    .returning({ dmsSent: monthlyUsage.dmsSent });
+  return updated.length > 0;
+}
+
+async function releaseMonthlyDmQuota(db: AppDb, userId: string): Promise<void> {
+  const monthKey = monthKeyUtc();
+  await db
+    .update(monthlyUsage)
+    .set({
+      dmsSent: sql`CASE WHEN ${monthlyUsage.dmsSent} > 0 THEN ${monthlyUsage.dmsSent} - 1 ELSE 0 END`,
+    })
+    .where(and(eq(monthlyUsage.userId, userId), eq(monthlyUsage.monthKey, monthKey)));
 }
 
 function formatMetaErrorForCreator(err: unknown): string {
@@ -305,14 +325,35 @@ export async function processCommentEvent(
   // Drop non-matching comments immediately without DB writes
   if (!rule) return;
 
-  const claimed = await claimIdempotencyKey(
-    db,
-    `meta:comment:${event.commentId}`,
-  );
+  // Decrypt before claiming dedup: a corrupt token/key must not burn the
+  // idempotency key (the event would be lost with no retry possible).
+  let token: string;
+  try {
+    token = await decryptSecret(
+      ctx.accessTokenEncrypted,
+      config.tokenEncryptionKey,
+    );
+  } catch (err) {
+    await logActivity(db, {
+      userId: ctx.userId,
+      igAccountId: ctx.igAccountId,
+      ruleId: rule.id,
+      eventType: 'error',
+      commenterUsername: event.commenterUsername,
+      triggerText: event.text,
+      status: 'failed',
+      errorDetail: formatMetaErrorForCreator(err),
+    });
+    return;
+  }
+
+  const commentKey = `meta:comment:${event.commentId}`;
+  const claimed = await claimIdempotencyKey(db, commentKey);
   if (!claimed) return;
 
-  const hasQuota = await hasMonthlyDmQuota(db, ctx.userId, ctx.plan);
-  if (!hasQuota) {
+  // Atomic quota reservation (released if delivery ultimately fails).
+  const quotaReserved = await reserveMonthlyDmQuota(db, ctx.userId, ctx.plan);
+  if (!quotaReserved) {
     await logActivity(db, {
       userId: ctx.userId,
       igAccountId: ctx.igAccountId,
@@ -326,18 +367,17 @@ export async function processCommentEvent(
     return;
   }
 
-  const token = await decryptSecret(
-    ctx.accessTokenEncrypted,
-    config.tokenEncryptionKey,
-  );
   const graphBaseUrl = resolveGraphBaseUrl(config);
 
-  // Guard hourly private reply cap (700/hr safe buffer below Meta's 750/hr)
+  // Guard hourly private reply cap (700/hr safe buffer below Meta's 750/hr).
+  // On excess: release quota + dedup claim so the delayed retry can deliver.
   const dmHourlyCount = await adapters.incrementCounter(
     `dm_hr:${ctx.igUserId}`,
     3600,
   );
   if (dmHourlyCount > META_PRIVATE_REPLY_HOURLY_SAFE_LIMIT) {
+    await releaseMonthlyDmQuota(db, ctx.userId);
+    await releaseIdempotencyKey(db, commentKey);
     await adapters.enqueue({
       type: 'PROCESS_COMMENT',
       payload: event as unknown as Record<string, unknown>,
@@ -396,7 +436,6 @@ export async function processCommentEvent(
         graphBaseUrl,
       );
 
-      await incrementMonthlyDmQuota(db, ctx.userId);
       await recordAnalyticsRollup(db, {
         userId: ctx.userId,
         igAccountId: ctx.igAccountId,
@@ -429,7 +468,6 @@ export async function processCommentEvent(
         graphBaseUrl,
       );
 
-      await incrementMonthlyDmQuota(db, ctx.userId);
       await recordAnalyticsRollup(db, {
         userId: ctx.userId,
         igAccountId: ctx.igAccountId,
@@ -449,6 +487,8 @@ export async function processCommentEvent(
     }
   } catch (err) {
     if (err instanceof MetaApiError && err.isRateLimited) {
+      await releaseMonthlyDmQuota(db, ctx.userId);
+      await releaseIdempotencyKey(db, commentKey);
       await adapters.enqueue({
         type: 'PROCESS_COMMENT',
         payload: event as unknown as Record<string, unknown>,
@@ -456,6 +496,7 @@ export async function processCommentEvent(
       });
       return;
     }
+    await releaseMonthlyDmQuota(db, ctx.userId);
     await logActivity(db, {
       userId: ctx.userId,
       igAccountId: ctx.igAccountId,
@@ -468,7 +509,6 @@ export async function processCommentEvent(
     });
   }
 }
-
 export interface PostbackWebhookPayload {
   igUserId: string;
   senderIgsid: string;
@@ -486,19 +526,36 @@ export async function processFollowGatePostback(
   const [, ruleId] = event.payload.split(':');
   if (!ruleId) return;
 
-  const claimed = await claimIdempotencyKey(db, `meta:postback:${event.mid}`);
-  if (!claimed) return;
-
   const ctx = await getAccountContext(db, adapters, event.igUserId);
   if (!ctx) return;
 
   const rule = ctx.rules.find((r) => r.id === ruleId);
   if (!rule) return;
 
-  const token = await decryptSecret(
-    ctx.accessTokenEncrypted,
-    config.tokenEncryptionKey,
-  );
+  if (!PLAN_POLICIES[ctx.plan].allowFollowGate) return;
+
+  let token: string;
+  try {
+    token = await decryptSecret(
+      ctx.accessTokenEncrypted,
+      config.tokenEncryptionKey,
+    );
+  } catch (err) {
+    await logActivity(db, {
+      userId: ctx.userId,
+      igAccountId: ctx.igAccountId,
+      ruleId: rule.id,
+      eventType: 'error',
+      status: 'failed',
+      errorDetail: err instanceof Error ? err.message : 'Follow-gate error',
+    });
+    return;
+  }
+
+  const postbackKey = `meta:postback:${event.mid}`;
+  const claimed = await claimIdempotencyKey(db, postbackKey);
+  if (!claimed) return;
+
   const graphBaseUrl = resolveGraphBaseUrl(config);
 
   try {
@@ -510,15 +567,60 @@ export async function processFollowGatePostback(
     );
 
     if (profile.isFollowing) {
-      const dmPayload = buildDmMessagePayload(rule.dmText, rule.dmButtons);
-      await sendDirectMessage(
-        ctx.igUserId,
-        event.senderIgsid,
-        dmPayload,
-        token,
-        config.metaGraphVersion,
-        graphBaseUrl,
+      const dmHourlyCount = await adapters.incrementCounter(
+        `dm_hr:${ctx.igUserId}`,
+        3600,
       );
+      if (dmHourlyCount > META_PRIVATE_REPLY_HOURLY_SAFE_LIMIT) {
+        await releaseIdempotencyKey(db, postbackKey);
+        await adapters.enqueue({
+          type: 'PROCESS_POSTBACK',
+          payload: event as unknown as Record<string, unknown>,
+          delayMs: 120_000,
+        });
+        return;
+      }
+
+      // One reward DM per sender+rule, however many times they tap.
+      const unlockKey = `meta:followgate:${rule.id}:${event.senderIgsid}`;
+      const firstUnlock = await claimIdempotencyKey(db, unlockKey);
+      if (!firstUnlock) return;
+
+      const quotaReserved = await reserveMonthlyDmQuota(
+        db,
+        ctx.userId,
+        ctx.plan,
+      );
+      if (!quotaReserved) {
+        await releaseIdempotencyKey(db, unlockKey);
+        await logActivity(db, {
+          userId: ctx.userId,
+          igAccountId: ctx.igAccountId,
+          ruleId: rule.id,
+          eventType: 'follow_gate_pass',
+          commenterUsername: profile.username,
+          status: 'skipped_quota',
+          errorDetail: 'Monthly DM quota reached',
+        });
+        return;
+      }
+
+      try {
+        const dmPayload = buildDmMessagePayload(rule.dmText, rule.dmButtons);
+        await sendDirectMessage(
+          ctx.igUserId,
+          event.senderIgsid,
+          dmPayload,
+          token,
+          config.metaGraphVersion,
+          graphBaseUrl,
+        );
+      } catch (sendErr) {
+        await releaseMonthlyDmQuota(db, ctx.userId);
+        await releaseIdempotencyKey(db, unlockKey);
+        throw sendErr;
+      }
+
       await recordAnalyticsRollup(db, {
         userId: ctx.userId,
         igAccountId: ctx.igAccountId,
@@ -535,6 +637,12 @@ export async function processFollowGatePostback(
         status: 'sent',
       });
     } else {
+      const dmHourlyCount = await adapters.incrementCounter(
+        `dm_hr:${ctx.igUserId}`,
+        3600,
+      );
+      if (dmHourlyCount > META_PRIVATE_REPLY_HOURLY_SAFE_LIMIT) return;
+
       await sendDirectMessage(
         ctx.igUserId,
         event.senderIgsid,
@@ -568,6 +676,15 @@ export async function processFollowGatePostback(
       });
     }
   } catch (err) {
+    if (err instanceof MetaApiError && err.isRateLimited) {
+      await releaseIdempotencyKey(db, postbackKey);
+      await adapters.enqueue({
+        type: 'PROCESS_POSTBACK',
+        payload: event as unknown as Record<string, unknown>,
+        delayMs: 120_000,
+      });
+      return;
+    }
     await logActivity(db, {
       userId: ctx.userId,
       igAccountId: ctx.igAccountId,
@@ -606,45 +723,175 @@ export async function processMessagingTextEvent(
   );
   if (!rule) return;
 
-  const claimed = await claimIdempotencyKey(db, `meta:msg:${event.mid}`);
-  if (!claimed) return;
-
-  const hasQuota = await hasMonthlyDmQuota(db, ctx.userId, ctx.plan);
-  if (!hasQuota) return;
-
-  const token = await decryptSecret(
-    ctx.accessTokenEncrypted,
-    config.tokenEncryptionKey,
-  );
-  const graphBaseUrl = resolveGraphBaseUrl(config);
-  const footer = PLAN_POLICIES[ctx.plan].dmBrandingFooter;
-
+  let token: string;
   try {
-    await sendDirectMessage(
-      ctx.igUserId,
-      event.senderIgsid,
-      buildDmMessagePayload(`${rule.dmText}${footer}`, rule.dmButtons),
-      token,
-      config.metaGraphVersion,
-      graphBaseUrl,
+    token = await decryptSecret(
+      ctx.accessTokenEncrypted,
+      config.tokenEncryptionKey,
     );
-
-    await incrementMonthlyDmQuota(db, ctx.userId);
-    await recordAnalyticsRollup(db, {
+  } catch (err) {
+    await logActivity(db, {
       userId: ctx.userId,
       igAccountId: ctx.igAccountId,
       ruleId: rule.id,
-      dmsSent: 1,
+      eventType: 'error',
+      triggerText: event.text,
+      status: 'failed',
+      errorDetail: formatMetaErrorForCreator(err),
     });
+    return;
+  }
+
+  const msgKey = `meta:msg:${event.mid}`;
+  const claimed = await claimIdempotencyKey(db, msgKey);
+  if (!claimed) return;
+
+  const quotaReserved = await reserveMonthlyDmQuota(db, ctx.userId, ctx.plan);
+  if (!quotaReserved) {
     await logActivity(db, {
       userId: ctx.userId,
       igAccountId: ctx.igAccountId,
       ruleId: rule.id,
       eventType: event.isStoryReply ? 'story_dm' : 'dm_keyword',
       triggerText: event.text,
-      status: 'sent',
+      status: 'skipped_quota',
+      errorDetail: 'Monthly DM quota reached',
     });
+    return;
+  }
+
+  const graphBaseUrl = resolveGraphBaseUrl(config);
+  const footer = PLAN_POLICIES[ctx.plan].dmBrandingFooter;
+  const jobType = event.isStoryReply ? 'PROCESS_STORY_EVENT' : 'PROCESS_DM_KEYWORD';
+
+  const releaseReservation = async (): Promise<void> => {
+    await releaseMonthlyDmQuota(db, ctx.userId);
+    await releaseIdempotencyKey(db, msgKey);
+  };
+
+  const dmHourlyCount = await adapters.incrementCounter(
+    `dm_hr:${ctx.igUserId}`,
+    3600,
+  );
+  if (dmHourlyCount > META_PRIVATE_REPLY_HOURLY_SAFE_LIMIT) {
+    await releaseReservation();
+    await adapters.enqueue({
+      type: jobType,
+      payload: event as unknown as Record<string, unknown>,
+      delayMs: 120_000,
+    });
+    return;
+  }
+
+  try {
+    if (rule.requireFollowGate && PLAN_POLICIES[ctx.plan].allowFollowGate) {
+      const profile = await checkUserFollowsCreator(
+        event.senderIgsid,
+        token,
+        config.metaGraphVersion,
+        graphBaseUrl,
+      );
+
+      if (profile.isFollowing) {
+        await sendDirectMessage(
+          ctx.igUserId,
+          event.senderIgsid,
+          buildDmMessagePayload(`${rule.dmText}${footer}`, rule.dmButtons),
+          token,
+          config.metaGraphVersion,
+          graphBaseUrl,
+        );
+        await recordAnalyticsRollup(db, {
+          userId: ctx.userId,
+          igAccountId: ctx.igAccountId,
+          ruleId: rule.id,
+          dmsSent: 1,
+          followGatePassed: 1,
+        });
+        await logActivity(db, {
+          userId: ctx.userId,
+          igAccountId: ctx.igAccountId,
+          ruleId: rule.id,
+          eventType: 'follow_gate_pass',
+          triggerText: event.text,
+          status: 'sent',
+        });
+      } else {
+        await sendDirectMessage(
+          ctx.igUserId,
+          event.senderIgsid,
+          {
+            attachment: {
+              type: 'template',
+              payload: {
+                template_type: 'button',
+                text: rule.followGatePrompt,
+                buttons: [
+                  {
+                    type: 'postback',
+                    title: 'Verify & Unlock',
+                    payload: `FOLLOW_GATE:${rule.id}:${event.mid}`,
+                  },
+                ],
+              },
+            },
+          },
+          token,
+          config.metaGraphVersion,
+          graphBaseUrl,
+        );
+        await recordAnalyticsRollup(db, {
+          userId: ctx.userId,
+          igAccountId: ctx.igAccountId,
+          ruleId: rule.id,
+          dmsSent: 1,
+          followGatePrompts: 1,
+        });
+        await logActivity(db, {
+          userId: ctx.userId,
+          igAccountId: ctx.igAccountId,
+          ruleId: rule.id,
+          eventType: event.isStoryReply ? 'story_dm' : 'dm_keyword',
+          triggerText: event.text,
+          status: 'waiting_follow',
+        });
+      }
+    } else {
+      await sendDirectMessage(
+        ctx.igUserId,
+        event.senderIgsid,
+        buildDmMessagePayload(`${rule.dmText}${footer}`, rule.dmButtons),
+        token,
+        config.metaGraphVersion,
+        graphBaseUrl,
+      );
+
+      await recordAnalyticsRollup(db, {
+        userId: ctx.userId,
+        igAccountId: ctx.igAccountId,
+        ruleId: rule.id,
+        dmsSent: 1,
+      });
+      await logActivity(db, {
+        userId: ctx.userId,
+        igAccountId: ctx.igAccountId,
+        ruleId: rule.id,
+        eventType: event.isStoryReply ? 'story_dm' : 'dm_keyword',
+        triggerText: event.text,
+        status: 'sent',
+      });
+    }
   } catch (err) {
+    if (err instanceof MetaApiError && err.isRateLimited) {
+      await releaseReservation();
+      await adapters.enqueue({
+        type: jobType,
+        payload: event as unknown as Record<string, unknown>,
+        delayMs: 120_000,
+      });
+      return;
+    }
+    await releaseMonthlyDmQuota(db, ctx.userId);
     await logActivity(db, {
       userId: ctx.userId,
       igAccountId: ctx.igAccountId,

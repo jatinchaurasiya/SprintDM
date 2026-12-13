@@ -27,6 +27,8 @@ export interface AppConfig {
   googleClientId: string;
   googleClientSecret: string;
   googleRedirectUri: string;
+  /** Local-dev only: enables the demo-account dev-login endpoint. Never true in production. */
+  devLoginEnabled?: boolean;
 }
 
 export interface QueueJob {

@@ -11,6 +11,7 @@ webhookRoutes.get('/meta', (c) => {
   const challenge = c.req.query('hub.challenge');
 
   if (
+    c.get('config').metaWebhookVerifyToken.length > 0 &&
     mode === 'subscribe' &&
     token === c.get('config').metaWebhookVerifyToken &&
     challenge
@@ -51,6 +52,10 @@ webhookRoutes.post('/meta', async (c) => {
   const rawBody = await c.req.text();
   const sigHeader = c.req.header('x-hub-signature-256');
   const config = c.get('config');
+
+  if (!config.metaAppSecret) {
+    return c.json({ error: 'Server misconfigured' }, 503);
+  }
 
   const valid = await verifyMetaSignature(
     rawBody,

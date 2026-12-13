@@ -15,6 +15,7 @@ interface DodoWebhookEvent {
   type: string;
   data?: {
     payment_id?: string;
+    product_id?: string;
     customer?: { customer_id?: string };
     total_amount?: number;
     currency?: string;
@@ -46,32 +47,61 @@ export async function handleDodoWebhook(
   }
 
   const webhookId = headers['webhook-id'];
-  const claimed = await db
-    .insert(processedEvents)
-    .values({ eventKey: `dodo:${webhookId}`, createdAt: Date.now() })
-    .onConflictDoNothing()
-    .returning({ eventKey: processedEvents.eventKey });
-
-  if (claimed.length === 0) {
-    return { status: 200, body: { received: true, deduplicated: true } };
-  }
-
-  const paymentId = event.data?.payment_id ?? webhookId;
   const userId = event.data?.metadata?.user_id;
   if (!userId) {
     return { status: 200, body: { received: true, ignored: 'missing_user_id' } };
   }
 
+  const dedupKey = `dodo:${webhookId}`;
+  const [alreadySeen] = await db
+    .select({ eventKey: processedEvents.eventKey })
+    .from(processedEvents)
+    .where(eq(processedEvents.eventKey, dedupKey))
+    .limit(1);
+  if (alreadySeen) {
+    return { status: 200, body: { received: true, deduplicated: true } };
+  }
+
+  // Claim dedup ONLY after successful processing: a transient failure above
+  // must remain retryable by Dodo redelivery (processing is idempotent —
+  // payments insert is onConflictDoNothing and the user update is absolute).
+  const markProcessed = async (): Promise<void> => {
+    await db
+      .insert(processedEvents)
+      .values({ eventKey: dedupKey, createdAt: Date.now() })
+      .onConflictDoNothing();
+  };
+
   const now = Date.now();
+  const realPaymentId = event.data?.payment_id;
 
   if (event.type === 'payment.succeeded') {
+    if (!realPaymentId) {
+      await markProcessed();
+      return { status: 200, body: { received: true, ignored: 'missing_payment_id' } };
+    }
+
+    const expectedProduct = config.dodoProductIdLifetime;
+    const actualProduct = event.data?.product_id;
+    if (expectedProduct && actualProduct && actualProduct !== expectedProduct) {
+      await markProcessed();
+      return { status: 200, body: { received: true, ignored: 'wrong_product' } };
+    }
+
+    const amount = event.data?.total_amount;
+    const currency = (event.data?.currency ?? 'USD').toUpperCase();
+    if (amount !== undefined && currency === 'USD' && amount < 2900) {
+      await markProcessed();
+      return { status: 200, body: { received: true, ignored: 'amount_mismatch' } };
+    }
+
     await db
       .insert(payments)
       .values({
         id: crypto.randomUUID(),
         userId,
-        dodoPaymentId: paymentId,
-        amountCents: event.data?.total_amount ?? 2900,
+        dodoPaymentId: realPaymentId,
+        amountCents: amount ?? 2900,
         currency: event.data?.currency ?? 'USD',
         status: 'succeeded',
         createdAt: now,
@@ -83,7 +113,7 @@ export async function handleDodoWebhook(
       .set({
         plan: 'lifetime',
         dodoCustomerId: event.data?.customer?.customer_id ?? null,
-        dodoPaymentId: paymentId,
+        dodoPaymentId: realPaymentId,
         upgradedAt: now,
         updatedAt: now,
       })
@@ -94,28 +124,44 @@ export async function handleDodoWebhook(
   ) {
     const nextStatus =
       event.type === 'refund.succeeded' ? 'refunded' : 'disputed';
-    await db
-      .update(payments)
-      .set({ status: nextStatus })
-      .where(eq(payments.dodoPaymentId, paymentId));
+    if (realPaymentId) {
+      await db
+        .update(payments)
+        .set({ status: nextStatus })
+        .where(eq(payments.dodoPaymentId, realPaymentId));
 
-    await db
-      .update(users)
-      .set({ plan: 'free', updatedAt: now })
-      .where(eq(users.id, userId));
+      // Downgrade ONLY when the refunded payment is the user's current one —
+      // a delayed refund for an older payment must not clobber a later
+      // valid purchase.
+      const [current] = await db
+        .select({ dodoPaymentId: users.dodoPaymentId })
+        .from(users)
+        .where(eq(users.id, userId))
+        .limit(1);
 
-    // Disable lifetime-only rule features cleanly
-    await db
-      .update(automationRules)
-      .set({ requireFollowGate: 0, updatedAt: now })
-      .where(eq(automationRules.userId, userId));
+      if (current?.dodoPaymentId === realPaymentId) {
+        await db
+          .update(users)
+          .set({ plan: 'free', updatedAt: now })
+          .where(eq(users.id, userId));
 
-    await db
-      .update(automationRules)
-      .set({ isEnabled: 0, updatedAt: now })
-      .where(
-        and(eq(automationRules.userId, userId), isNull(automationRules.mediaId)),
-      );
+        // Disable lifetime-only rule features cleanly
+        await db
+          .update(automationRules)
+          .set({ requireFollowGate: 0, updatedAt: now })
+          .where(eq(automationRules.userId, userId));
+
+        await db
+          .update(automationRules)
+          .set({ isEnabled: 0, updatedAt: now })
+          .where(
+            and(eq(automationRules.userId, userId), isNull(automationRules.mediaId)),
+          );
+      }
+    }
+  } else {
+    await markProcessed();
+    return { status: 200, body: { received: true, ignored: 'unhandled_event' } };
   }
 
   const accounts = await db
@@ -126,5 +172,6 @@ export async function handleDodoWebhook(
     await invalidateAccountCache(adapters, a.igUserId);
   }
 
+  await markProcessed();
   return { status: 200, body: { received: true } };
 }

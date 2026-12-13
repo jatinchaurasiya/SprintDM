@@ -62,6 +62,33 @@ export interface AuthMeResponse {
   }>;
 }
 
+export class ApiError extends Error {
+  status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+  }
+}
+
+/** Zod validators return `{ error: { issues: [...] } }`; surface readable text. */
+function formatApiError(data: unknown, status: number): string {
+  const err = (data as { error?: unknown } | null)?.error;
+  if (typeof err === 'string' && err.trim()) return err;
+  if (err && typeof err === 'object') {
+    const issues = (err as { issues?: Array<{ message?: string }> }).issues;
+    if (Array.isArray(issues) && issues.length > 0) {
+      const joined = issues
+        .slice(0, 3)
+        .map((i) => i.message)
+        .filter(Boolean)
+        .join('; ');
+      if (joined) return joined;
+    }
+  }
+  return `Request failed (${status})`;
+}
+
 export async function apiFetch<T>(
   path: string,
   init?: RequestInit,
@@ -77,9 +104,17 @@ export async function apiFetch<T>(
     },
   });
 
-  const data = (await res.json().catch(() => ({}))) as { error?: string } & T;
+  const data = (await res.json().catch(() => ({}))) as { error?: unknown } & T;
   if (!res.ok) {
-    throw new Error(data.error || `Request failed (${res.status})`);
+    const message = formatApiError(data, res.status);
+    const pathOnly = path.split('?')[0] ?? path;
+    const isCredentialEndpoint =
+      pathOnly.startsWith('/api/auth/login') ||
+      pathOnly.startsWith('/api/auth/register');
+    if (res.status === 401 && !isCredentialEndpoint && typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('sprintdm:session-expired'));
+    }
+    throw new ApiError(res.status, message);
   }
   return data;
 }

@@ -10,6 +10,13 @@ import {
 import type { HonoVariables } from '../adapters/types.js';
 import { users, igAccounts, monthlyUsage } from '../db/schema.js';
 import { hashPassword, verifyPassword } from '../lib/crypto.js';
+import {
+  countFailedLogins,
+  countIpAttempts,
+  getClientIp,
+  hashIp,
+  recordAuthAttempt,
+} from '../lib/rate-limit.js';
 import { signOAuthState, verifyOAuthState } from '../lib/jwt.js';
 import {
   requireAuth,
@@ -83,6 +90,11 @@ authRoutes.post(
   async (c) => {
     const input = c.req.valid('json');
     const db = c.get('db');
+    const ipHash = await hashIp(getClientIp(c));
+
+    if ((await countIpAttempts(db, ipHash, 3600_000)) >= 20) {
+      return c.json({ error: 'Too many sign-up attempts. Try again later.' }, 429);
+    }
 
     const [existing] = await db
       .select({ id: users.id })
@@ -91,6 +103,7 @@ authRoutes.post(
       .limit(1);
 
     if (existing) {
+      await recordAuthAttempt(db, { email: input.email, ipHash, success: false });
       return c.json({ error: 'An account with this email already exists' }, 409);
     }
 
@@ -109,6 +122,7 @@ authRoutes.post(
       updatedAt: now,
     });
 
+    await recordAuthAttempt(db, { email: input.email, ipHash, success: true });
     await setSessionCookie(c, userId);
     return c.json({ ok: true, userId }, 201);
   },
@@ -117,6 +131,11 @@ authRoutes.post(
 authRoutes.post('/login', zValidator('json', loginEmailSchema), async (c) => {
   const input = c.req.valid('json');
   const db = c.get('db');
+  const ipHash = await hashIp(getClientIp(c));
+
+  if ((await countFailedLogins(db, input.email, ipHash, 15 * 60_000)) >= 10) {
+    return c.json({ error: 'Too many failed attempts. Try again later.' }, 429);
+  }
 
   const [user] = await db
     .select()
@@ -125,14 +144,17 @@ authRoutes.post('/login', zValidator('json', loginEmailSchema), async (c) => {
     .limit(1);
 
   if (!user || !user.passwordHash) {
+    await recordAuthAttempt(db, { email: input.email, ipHash, success: false });
     return c.json({ error: 'Invalid email or password' }, 401);
   }
 
   const valid = await verifyPassword(input.password, user.passwordHash);
   if (!valid) {
+    await recordAuthAttempt(db, { email: input.email, ipHash, success: false });
     return c.json({ error: 'Invalid email or password' }, 401);
   }
 
+  await recordAuthAttempt(db, { email: input.email, ipHash, success: true });
   await setSessionCookie(c, user.id);
   return c.json({ ok: true, userId: user.id });
 });
@@ -236,6 +258,7 @@ authRoutes.get('/google/callback', async (c) => {
     const profile = (await userInfoRes.json()) as {
       sub?: string;
       email?: string;
+      email_verified?: boolean;
       name?: string;
     };
 
@@ -247,11 +270,31 @@ authRoutes.get('/google/callback', async (c) => {
     const db = c.get('db');
     const now = Date.now();
 
-    const [existing] = await db
+    const [byGoogleId] = await db
       .select()
       .from(users)
-      .where(or(eq(users.googleId, profile.sub), eq(users.email, normalizedEmail)))
+      .where(eq(users.googleId, profile.sub))
       .limit(1);
+
+    let existing = byGoogleId;
+    if (!existing) {
+      const [byEmail] = await db
+        .select()
+        .from(users)
+        .where(eq(users.email, normalizedEmail))
+        .limit(1);
+      if (byEmail) {
+        // Only link to a pre-existing password account when Google has
+        // verified ownership of the email — otherwise anyone could
+        // pre-register an email and capture the victim's Google login.
+        if (profile.email_verified !== true) {
+          return c.redirect(
+            `${config.appUrl}/login?error=${encodeURIComponent('google_email_not_verified')}`,
+          );
+        }
+        existing = byEmail;
+      }
+    }
 
     let userId: string;
     if (existing) {
@@ -298,8 +341,8 @@ authRoutes.post('/logout', (c) => {
 // Local development login shortcut when Meta OAuth credentials are not set locally
 authRoutes.post('/dev-login', async (c) => {
   const config = c.get('config');
-  if (config.appUrl.startsWith('https://')) {
-    return c.json({ error: 'Disabled in production' }, 403);
+  if (!config.devLoginEnabled) {
+    return c.json({ error: 'Dev login is disabled (set DEV_LOGIN_ENABLED=true locally)' }, 403);
   }
   const db = c.get('db');
   const now = Date.now();

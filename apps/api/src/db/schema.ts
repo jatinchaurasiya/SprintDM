@@ -105,6 +105,8 @@ export const scheduledPosts = sqliteTable(
       .notNull()
       .default('scheduled'),
     igMediaId: text('ig_media_id'),
+    metaCreationId: text('meta_creation_id'),
+    updatedAt: integer('updated_at').notNull().default(0),
     autoAttachRuleId: text('auto_attach_rule_id'),
     errorMessage: text('error_message'),
     retryCount: integer('retry_count').notNull().default(0),
@@ -218,3 +220,24 @@ export const payments = sqliteTable('payments', {
   status: text('status', { enum: ['succeeded', 'refunded', 'disputed'] }).notNull(),
   createdAt: integer('created_at').notNull(),
 });
+
+export const rateCounters = sqliteTable('rate_counters', {
+  key: text('key').primaryKey(),
+  count: integer('count').notNull().default(0),
+  windowStart: integer('window_start').notNull(),
+});
+
+export const authAttempts = sqliteTable(
+  'auth_attempts',
+  {
+    id: text('id').primaryKey(),
+    email: text('email').notNull().default(''),
+    ipHash: text('ip_hash').notNull().default(''),
+    success: integer('success').notNull().default(0),
+    createdAt: integer('created_at').notNull(),
+  },
+  (table) => [
+    index('idx_auth_attempts_ip_time').on(table.ipHash, table.createdAt),
+    index('idx_auth_attempts_email_time').on(table.email, table.createdAt),
+  ],
+);

@@ -2,6 +2,7 @@ import { META_GRAPH_VERSION } from '@sprintdm/shared';
 import type { AppConfig, QueueJob } from '../adapters/types.js';
 import { createWorkerAdapters } from '../adapters/worker-adapters.js';
 import { createApp, dispatchQueueJob } from '../app.js';
+import { assertRequiredSecrets } from '../lib/env-check.js';
 import { createD1Db } from '../db/index.js';
 import { runDailyMaintenanceCron } from '../services/meta-oauth.js';
 import { runDueScheduledPosts } from '../services/scheduler.js';
@@ -35,10 +36,11 @@ export interface WorkerEnv {
   GOOGLE_CLIENT_ID?: string;
   GOOGLE_CLIENT_SECRET?: string;
   GOOGLE_REDIRECT_URI?: string;
+  DEV_LOGIN_ENABLED?: string;
 }
 
 function buildConfig(env: WorkerEnv): AppConfig {
-  return {
+  const config: AppConfig = {
     runtimeTarget: 'cloudflare',
     appUrl: env.APP_URL ?? 'https://app.sprintdm.site',
     apiUrl: env.API_URL ?? 'https://api.sprintdm.site',
@@ -68,7 +70,10 @@ function buildConfig(env: WorkerEnv): AppConfig {
     googleRedirectUri:
       env.GOOGLE_REDIRECT_URI ??
       `${env.API_URL ?? 'https://api.sprintdm.site'}/api/auth/google/callback`,
+    devLoginEnabled: env.DEV_LOGIN_ENABLED === 'true',
   };
+  assertRequiredSecrets(config);
+  return config;
 }
 
 export default {
@@ -80,8 +85,10 @@ export default {
     const db = createD1Db(env.DB);
     const config = buildConfig(env);
     let adapters!: ReturnType<typeof createWorkerAdapters>;
-    adapters = createWorkerAdapters(ctx, () => (job: QueueJob) =>
-      dispatchQueueJob(db, config, adapters, job),
+    adapters = createWorkerAdapters(
+      ctx,
+      () => (job: QueueJob) => dispatchQueueJob(db, config, adapters, job),
+      db,
     );
 
     const app = createApp(() => ({
@@ -101,8 +108,10 @@ export default {
     const db = createD1Db(env.DB);
     const config = buildConfig(env);
     let adapters!: ReturnType<typeof createWorkerAdapters>;
-    adapters = createWorkerAdapters(ctx, () => (job: QueueJob) =>
-      dispatchQueueJob(db, config, adapters, job),
+    adapters = createWorkerAdapters(
+      ctx,
+      () => (job: QueueJob) => dispatchQueueJob(db, config, adapters, job),
+      db,
     );
 
     if (controller.cron === '0 2 * * *') {

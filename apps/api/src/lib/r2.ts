@@ -18,12 +18,14 @@ export async function createPresignedUploadUrl(
   key: string,
   contentType: string,
   expiresInSeconds = 300,
+  contentLength?: number,
 ): Promise<string> {
   const client = createR2Client(config);
   const command = new PutObjectCommand({
     Bucket: config.r2BucketName,
     Key: key,
     ContentType: contentType,
+    ...(contentLength !== undefined ? { ContentLength: contentLength } : {}),
   });
   return getSignedUrl(client, command, { expiresIn: expiresInSeconds });
 }

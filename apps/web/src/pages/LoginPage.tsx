@@ -80,8 +80,16 @@ export function LoginPage({ onLoggedIn }: { onLoggedIn: () => void }) {
 
   async function handleEmailSubmit(e: FormEvent) {
     e.preventDefault();
-    setLoading(true);
     setError(null);
+    if (authMode === 'register' && !name.trim()) {
+      setError('Please enter your name.');
+      return;
+    }
+    if (password.length < 8) {
+      setError('Password must be at least 8 characters.');
+      return;
+    }
+    setLoading(true);
     try {
       if (authMode === 'register') {
         await apiFetch('/api/auth/register', {

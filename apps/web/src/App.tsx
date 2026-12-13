@@ -89,6 +89,28 @@ function AppRoutes() {
     }
   }, [me, selectedAccountId]);
 
+  // A cached account id from a previous user must never be reused.
+  useEffect(() => {
+    if (
+      me &&
+      selectedAccountId &&
+      !me.igAccounts.some((a) => a.id === selectedAccountId)
+    ) {
+      setSelectedAccountId(me.igAccounts[0]?.id ?? '');
+    }
+  }, [me, selectedAccountId]);
+
+  // Any non-auth 401 (expired session mid-use) returns to the login shell.
+  useEffect(() => {
+    const onExpired = () => {
+      setShouldCheckAuth(false);
+      setSelectedAccountId('');
+      qc.setQueryData(['auth-me'], null);
+    };
+    window.addEventListener('sprintdm:session-expired', onExpired);
+    return () => window.removeEventListener('sprintdm:session-expired', onExpired);
+  }, [qc]);
+
   if (shouldCheckAuth && isLoading) {
     return (
       <Center minHeight="100vh">
@@ -133,6 +155,7 @@ function AppRoutes() {
               onSelectAccount={setSelectedAccountId}
               onLogout={() => {
                 setShouldCheckAuth(false);
+                setSelectedAccountId('');
                 qc.setQueryData(['auth-me'], null);
               }}
             />

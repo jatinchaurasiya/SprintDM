@@ -219,7 +219,23 @@ export function AutomationsPage({
     );
   }
 
-  const canSave = name.trim().length > 0 && dmText.trim().length > 0;
+  const parsedKeywords = keywordsText
+    .split(',')
+    .map((kw) => kw.trim())
+    .filter(Boolean);
+  const missingKeywords = matchType !== 'any' && parsedKeywords.length === 0;
+  const buttonIncomplete =
+    Boolean(btnTitle.trim()) !== Boolean(btnUrl.trim());
+  const canSave =
+    name.trim().length > 0 &&
+    dmText.trim().length > 0 &&
+    !missingKeywords &&
+    !buttonIncomplete;
+  const saveHint = missingKeywords
+    ? 'Add at least one keyword for this match mode.'
+    : buttonIncomplete
+      ? 'Button label and URL must both be set.'
+      : 'Add a rule name and DM text to save.';
   const mediaWithImages = (mediaData?.media ?? []).filter(
     (m) => m.thumbnail_url || m.media_url,
   );
@@ -284,7 +300,7 @@ export function AutomationsPage({
                       label="Rule name"
                       placeholder="Reel guide DM"
                       value={name}
-                      onChange={(val) => setName(val)}
+                      onChange={(val) => setName(val.slice(0, 80))}
                       width="100%"
                     />
                     <Selector
@@ -398,7 +414,7 @@ export function AutomationsPage({
                     rows={3}
                     placeholder="Thanks for commenting. Here is the link you requested."
                     value={dmText}
-                    onChange={(val) => setDmText(val)}
+                    onChange={(val) => setDmText(val.slice(0, 950))}
                     width="100%"
                   />
 
@@ -458,7 +474,7 @@ export function AutomationsPage({
                   </HStack>
                   {!canSave && (
                     <Text type="supporting" color="secondary">
-                      Add a rule name and DM text to save.
+                      {saveHint}
                     </Text>
                   )}
                 </VStack>
@@ -497,7 +513,7 @@ export function AutomationsPage({
                         Sent via SprintDM
                       </Text>
                     )}
-                    {btnTitle.trim() && (
+                    {btnTitle.trim() && btnUrl.trim() && (
                       <Button
                         variant="secondary"
                         size="md"

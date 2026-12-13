@@ -8,6 +8,7 @@ import {
 } from '@sprintdm/shared';
 import type { HonoVariables } from '../adapters/types.js';
 import {
+  automationRules,
   users,
   igAccounts,
   monthlyUsage,
@@ -90,6 +91,7 @@ schedulerRoutes.post(
       key,
       input.contentType,
       300,
+      input.fileSizeBytes,
     );
 
     return c.json({ uploadUrl, r2Key: key });
@@ -122,6 +124,42 @@ schedulerRoutes.post(
       )
       .limit(1);
     if (!acct) return c.json({ error: 'Instagram account not found' }, 404);
+
+    // Media keys must belong to this user's uploads (never another tenant's).
+    const keyPrefix = `uploads/${userId}/`;
+    if (!input.r2Keys.every((k) => k.startsWith(keyPrefix))) {
+      return c.json({ error: 'Media keys do not belong to your uploads' }, 400);
+    }
+
+    if (
+      (input.mediaType === 'IMAGE' || input.mediaType === 'REELS') &&
+      input.r2Keys.length !== 1
+    ) {
+      return c.json({ error: 'Image/Reel posts take exactly one media file' }, 400);
+    }
+    if (input.mediaType === 'CAROUSEL' && input.r2Keys.length < 2) {
+      return c.json({ error: 'Carousel posts need at least two media files' }, 400);
+    }
+
+    if (input.scheduledAt <= Date.now()) {
+      return c.json({ error: 'scheduledAt must be in the future' }, 400);
+    }
+
+    if (input.autoAttachRuleId) {
+      const [rule] = await db
+        .select()
+        .from(automationRules)
+        .where(eq(automationRules.id, input.autoAttachRuleId))
+        .limit(1);
+      if (
+        !rule ||
+        rule.userId !== userId ||
+        rule.igAccountId !== input.igAccountId ||
+        rule.triggerType !== 'comment'
+      ) {
+        return c.json({ error: 'autoAttachRuleId is not a comment rule on this account' }, 400);
+      }
+    }
 
     const monthKey = new Date().toISOString().slice(0, 7);
     await db
@@ -163,18 +201,36 @@ schedulerRoutes.post(
     }
 
     const id = crypto.randomUUID();
-    await db.insert(scheduledPosts).values({
-      id,
-      userId,
-      igAccountId: input.igAccountId,
-      mediaType: input.mediaType,
-      r2KeysJson: JSON.stringify(input.r2Keys),
-      caption: input.caption,
-      scheduledAt: input.scheduledAt,
-      status: 'scheduled',
-      autoAttachRuleId: input.autoAttachRuleId ?? null,
-      createdAt: Date.now(),
-    });
+    try {
+      await db.insert(scheduledPosts).values({
+        id,
+        userId,
+        igAccountId: input.igAccountId,
+        mediaType: input.mediaType,
+        r2KeysJson: JSON.stringify(input.r2Keys),
+        caption: input.caption,
+        scheduledAt: input.scheduledAt,
+        status: 'scheduled',
+        autoAttachRuleId: input.autoAttachRuleId ?? null,
+        metaCreationId: null,
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+      });
+    } catch (err) {
+      // Roll back the quota slot consumed above so a failed insert is free.
+      await db
+        .update(monthlyUsage)
+        .set({
+          postsScheduled: sql`CASE WHEN ${monthlyUsage.postsScheduled} > 0 THEN ${monthlyUsage.postsScheduled} - 1 ELSE 0 END`,
+        })
+        .where(
+          and(
+            eq(monthlyUsage.userId, userId),
+            eq(monthlyUsage.monthKey, monthKey),
+          ),
+        );
+      throw err;
+    }
 
     const [created] = await db
       .select()
@@ -207,6 +263,9 @@ schedulerRoutes.delete('/:id', async (c) => {
     )
     .limit(1);
   if (!existing) return c.json({ error: 'Scheduled post not found' }, 404);
+  if (existing.status === 'publishing') {
+    return c.json({ error: 'Post is currently publishing — try again in a moment' }, 409);
+  }
 
   const r2Keys = JSON.parse(existing.r2KeysJson) as string[];
   await db.delete(scheduledPosts).where(eq(scheduledPosts.id, postId));

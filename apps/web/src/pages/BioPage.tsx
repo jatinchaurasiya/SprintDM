@@ -59,7 +59,7 @@ export function BioPage({
   const [displayName, setDisplayName] = useState('');
   const [bioText, setBioText] = useState('');
   const [links, setLinks] = useState<
-    Array<{ title: string; url: string; isActive: boolean }>
+    Array<{ id?: string; title: string; url: string; isActive: boolean }>
   >([]);
   const [presetId, setPresetId] = useState<BioThemePresetId>('ink');
   const [accentColor, setAccentColor] = useState<string>(
@@ -98,11 +98,20 @@ export function BioPage({
       );
       setLinks(
         data.links.map((l) => ({
+          id: l.id,
           title: l.title,
           url: l.url,
           isActive: l.isActive,
         })),
       );
+    } else if (data) {
+      // Account without a page yet: never carry the previous account's form.
+      setSlug('');
+      setDisplayName('');
+      setBioText('');
+      setPresetId('ink');
+      setAccentColor(BIO_THEME_PRESETS.ink.accentColor);
+      setLinks([]);
     }
   }, [data]);
 
@@ -124,7 +133,12 @@ export function BioPage({
               : preset.accentColor,
             textColor: preset.textColor,
           },
-          links,
+          links: links.map((l) => ({
+            ...(l.id ? { id: l.id } : {}),
+            title: l.title,
+            url: l.url,
+            isActive: l.isActive,
+          })),
         }),
       }),
     onSuccess: () => {
@@ -169,6 +183,37 @@ export function BioPage({
     .replace('@', '')
     .slice(0, 2)
     .toUpperCase();
+
+  function handleSave() {
+    if (!/^[a-z0-9._]{2,40}$/.test(slug)) {
+      setSavedBanner({
+        kind: 'error',
+        text: 'Slug can contain only lowercase letters, numbers, dots and dashes (2-40 characters).',
+      });
+      return;
+    }
+    if (!displayName.trim()) {
+      setSavedBanner({ kind: 'error', text: 'Display name is required.' });
+      return;
+    }
+    for (const link of links) {
+      let valid = false;
+      try {
+        const parsed = new URL(link.url);
+        valid = parsed.protocol === 'https:' || parsed.protocol === 'http:';
+      } catch {
+        valid = false;
+      }
+      if (!valid) {
+        setSavedBanner({
+          kind: 'error',
+          text: 'Every link needs a valid URL starting with https://.',
+        });
+        return;
+      }
+    }
+    saveMutation.mutate();
+  }
 
   async function copyPublicLink() {
     try {
@@ -297,7 +342,7 @@ export function BioPage({
                       onClick={() =>
                         setLinks([
                           ...links,
-                          { title: 'New link', url: 'https://', isActive: true },
+                          { title: 'New link', url: '', isActive: true },
                         ])
                       }
                     />
@@ -400,7 +445,7 @@ export function BioPage({
                     size="md"
                     isLoading={saveMutation.isPending}
                     label="Save Link-in-Bio"
-                    onClick={() => saveMutation.mutate()}
+                    onClick={handleSave}
                   />
                   {data?.page && (
                     <Text type="supporting" color="secondary" hasTabularNumbers>

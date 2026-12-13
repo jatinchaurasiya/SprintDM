@@ -187,3 +187,31 @@ currently-set secret/config regresses; code fails open instead of failing fast.
 
 **Phase 2 — scale/hardening:** durable cross-isolate hourly counters (Durable Objects/Upstash) before
 Workers traffic grows; fetch timeouts everywhere; ErrorBoundary + chunk-reload recovery; token-expiry checks before use with account deactivation + creator-visible reconnect prompts; media pagination; spec-gap features (rule editing, link reorder, scheduler calendar, bio domain routing) as separate product work.
+
+## Addendum: P1 fix pass executed (2026-12-13)
+
+All P1s and both conditional P0s addressed in code; migration
+`0002_lazy_karma` (rate_counters, auth_attempts, scheduled_posts
+`meta_creation_id`/`updated_at`) applied locally and remotely before deploy.
+Verified: full typecheck, API tests 18/18, web build, local functional tests
+(login rate limit 401×10→429, scheduler past-date/foreign-key 400s, bio click
+counts preserved across save), screenshots (dashboard, automations builder,
+bio editor, mobile).
+
+Fixed: secret fail-fast (`assertRequiredSecrets`, webhook 503 fail-closed) ·
+dev-login explicit flag · Google `email_verified`-gated linking · DB-backed
+auth rate limits · Dodo product/amount checks, process-before-claim dedup,
+refund only for current payment · atomic quota reserve/release · dedup
+release on retryable failures (retries deliver) · Follow-Gate on story/DM +
+postback quota/hourly/per-sender-once protections · D1-backed global counters
+on Workers · subscription failures surfaced · scheduler reaper, resumable
+containers, double-publish guard, key-ownership + quota rollback, presign
+content-length binding · frontend 401 session-expiry handling, stale account
+reset, bio hydrate reset, mobile add-account, Zod error flattening, save-time
+validation · security headers API + web.
+
+Remaining operator action: confirm prod `JWT_SECRET` length ≥32 chars in the
+Cloudflare dashboard (warn-only in code). Deferred P2/P3 items remain as
+listed above (session revocation, cookie domain scope, PBKDF2 work factor,
+CORS localhost trust, cache resurrection race, ErrorBoundary, fetch timeouts,
+spec-gap features).

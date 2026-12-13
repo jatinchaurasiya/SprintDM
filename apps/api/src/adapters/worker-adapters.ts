@@ -1,8 +1,12 @@
+import { sql } from 'drizzle-orm';
 import type { QueueJob, RuntimeAdapters } from './types.js';
+import type { AppDb } from '../db/index.js';
+import { rateCounters } from '../db/schema.js';
 
 const CACHE_ORIGIN = 'https://cache.sprintdm.internal/';
 
-// Per-isolate fallback counter for Stage 1 free tier (avoids KV/D1 write cost).
+// Fallback counter used only when no DB is bound (tests/local). Production
+// Workers pass the D1 db so hourly caps are global, not per-isolate.
 const memoryCounters = new Map<string, { count: number; expiresAt: number }>();
 
 export type JobRunner = (job: QueueJob) => Promise<void>;
@@ -10,6 +14,7 @@ export type JobRunner = (job: QueueJob) => Promise<void>;
 export function createWorkerAdapters(
   ctx: ExecutionContext,
   getJobRunner: () => JobRunner,
+  db?: AppDb,
 ): RuntimeAdapters {
   return {
     async enqueue(job: QueueJob): Promise<void> {
@@ -64,6 +69,20 @@ export function createWorkerAdapters(
     },
 
     async incrementCounter(key: string, windowSeconds: number): Promise<number> {
+      if (db) {
+        const bucketStart =
+          Math.floor(Date.now() / (windowSeconds * 1000)) * (windowSeconds * 1000);
+        const counterKey = `${key}:${bucketStart}`;
+        const rows = await db
+          .insert(rateCounters)
+          .values({ key: counterKey, count: 1, windowStart: bucketStart })
+          .onConflictDoUpdate({
+            target: rateCounters.key,
+            set: { count: sql`${rateCounters.count} + 1` },
+          })
+          .returning({ count: rateCounters.count });
+        return rows[0]?.count ?? 1;
+      }
       const now = Date.now();
       const current = memoryCounters.get(key);
       if (!current || current.expiresAt <= now) {

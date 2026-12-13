@@ -232,7 +232,9 @@ export function DashboardPage({
                 <VStack
                   key={stat.label}
                   gap={1}
-                  className={idx > 0 ? 'border-s border-border ps-4' : undefined}
+                  className={
+                    idx > 0 ? 'border-border sm:border-s sm:ps-4' : undefined
+                  }
                 >
                   <Text type="label" color="secondary">
                     {stat.label}

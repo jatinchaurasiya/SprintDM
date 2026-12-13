@@ -214,6 +214,20 @@ export function Layout({
               href={`${API_BASE}/api/ig/connect`}
             />
           </span>
+          <span className="md:hidden">
+            <Button
+              variant="secondary"
+              size="md"
+              isIconOnly
+              icon={<Instagram size={16} strokeWidth={1.5} />}
+              label={
+                me.igAccounts.length === 0
+                  ? 'Connect Instagram'
+                  : 'Add Instagram account'
+              }
+              href={`${API_BASE}/api/ig/connect`}
+            />
+          </span>
 
           <IconButton
             variant="ghost"

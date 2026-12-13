@@ -9,6 +9,7 @@ import { META_GRAPH_VERSION } from '@sprintdm/shared';
 import type { AppConfig, QueueJob } from '../adapters/types.js';
 import { createVpsAdapters } from '../adapters/vps-adapters.js';
 import { createApp, dispatchQueueJob } from '../app.js';
+import { assertRequiredSecrets } from '../lib/env-check.js';
 import { createSqliteDb } from '../db/index.js';
 import { runDailyMaintenanceCron } from '../services/meta-oauth.js';
 import { runDueScheduledPosts } from '../services/scheduler.js';
@@ -46,10 +47,12 @@ function loadConfig(): AppConfig {
     googleRedirectUri:
       process.env.GOOGLE_REDIRECT_URI ??
       `${process.env.API_URL ?? 'https://api.sprintdm.site'}/api/auth/google/callback`,
+    devLoginEnabled: process.env.DEV_LOGIN_ENABLED === 'true',
   };
 }
 
 const config = loadConfig();
+assertRequiredSecrets(config);
 const dbPath = process.env.DATABASE_PATH ?? './data/sprintdm.db';
 mkdirSync(dirname(dbPath), { recursive: true });
 
