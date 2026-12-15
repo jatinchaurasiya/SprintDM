@@ -26,6 +26,7 @@ import { Thumbnail } from '@astryxdesign/core/Thumbnail';
 import { useAnnounce } from '@astryxdesign/core/hooks';
 import { apiFetch, type AuthMeResponse } from '../lib/api';
 import { BrandLogo } from '../components/BrandLogo';
+import { InstagramDmPreview } from '../components/InstagramDmPreview';
 import { Notice } from '../components/Notice';
 import { QueryError } from '../components/QueryError';
 
@@ -287,6 +288,10 @@ export function AutomationsPage({
   const mediaWithImages = (mediaData?.media ?? []).filter(
     (m) => m.thumbnail_url || m.media_url,
   );
+  const activeAccount = me.igAccounts.find((a) => a.id === selectedAccountId);
+  const selectedMedia = (mediaData?.media ?? []).find((m) => m.id === mediaId);
+  const selectedMediaUrl =
+    selectedMedia?.thumbnail_url || selectedMedia?.media_url;
 
   function dismissDmAccessBanner() {
     setShowDmAccessBanner(false);
@@ -542,65 +547,48 @@ export function AutomationsPage({
               </VStack>
             </GridSpan>
 
-            <Card variant="muted" padding={5}>
-              <VStack gap={4} height="100%" justify="between">
-                <HStack justify="between" align="center">
-                  <Text type="label" weight="medium">
-                    Instagram DM preview
-                  </Text>
+            <Card variant="muted" padding={5} className="self-start lg:sticky lg:top-6">
+              <VStack gap={4} align="center">
+                <HStack justify="between" align="center" width="100%">
+                  <VStack gap={0.5}>
+                    <Text type="label" weight="medium">
+                      Instagram DM preview
+                    </Text>
+                    <Text type="supporting" color="secondary">
+                      Live iPhone view
+                    </Text>
+                  </VStack>
                   <BrandLogo variant="mark" size={18} />
                 </HStack>
 
-                <VStack gap={3}>
-                  {triggerType === 'comment' && (
-                    <VStack gap={1}>
-                      <Text type="supporting" color="secondary">
-                        Public comment reply
-                      </Text>
-                      <Text type="body">
-                        {publicRepliesText.split('\n')[0]?.trim() || 'Sent. Check your DM'}
-                      </Text>
-                    </VStack>
+                <InstagramDmPreview
+                  username={activeAccount?.username ?? 'creator'}
+                  accountType={activeAccount?.accountType ?? 'CREATOR'}
+                  profilePicUrl={activeAccount?.profilePicUrl ?? null}
+                  triggerType={triggerType}
+                  matchType={matchType}
+                  sampleKeyword={parsedKeywords[0] ?? 'guide'}
+                  publicReply={parsedReplies[0] ?? ''}
+                  dmText={dmText}
+                  btnTitle={btnTitle}
+                  btnUrl={btnUrl}
+                  requireFollowGate={requireFollowGate}
+                  isFreePlan={me.user.plan === 'free'}
+                  selectedMediaUrl={selectedMediaUrl}
+                />
+
+                <HStack gap={2} align="center" justify="center">
+                  {requireFollowGate ? (
+                    <Lock size={14} strokeWidth={1.5} />
+                  ) : (
+                    <Send size={14} strokeWidth={1.5} />
                   )}
-
-                  <Divider />
-
-                  <VStack gap={3}>
-                    <Text type="body" color={dmText ? 'primary' : 'secondary'}>
-                      {dmText || 'Your DM text will appear here.'}
-                    </Text>
-                    {me.user.plan === 'free' && (
-                      <Text type="supporting" color="secondary">
-                        Sent via SprintDM
-                      </Text>
-                    )}
-                    {btnTitle.trim() && btnUrl.trim() && (
-                      <Button
-                        variant="secondary"
-                        size="md"
-                        width="100%"
-                        isDisabled
-                        label={btnTitle}
-                      />
-                    )}
-                  </VStack>
-                </VStack>
-
-                <VStack gap={3}>
-                  <Divider />
-                  <HStack gap={2} align="center">
-                    {requireFollowGate ? (
-                      <Lock size={14} strokeWidth={1.5} />
-                    ) : (
-                      <Send size={14} strokeWidth={1.5} />
-                    )}
-                    <Text type="supporting" color="secondary">
-                      {requireFollowGate
-                        ? 'Follow-Gate checks the follow before the link is sent'
-                        : 'Sends when the trigger matches'}
-                    </Text>
-                  </HStack>
-                </VStack>
+                  <Text type="supporting" color="secondary">
+                    {requireFollowGate
+                      ? 'Follow-Gate checks the follow before the link is sent'
+                      : 'Sends when the trigger matches'}
+                  </Text>
+                </HStack>
               </VStack>
             </Card>
           </Grid>
