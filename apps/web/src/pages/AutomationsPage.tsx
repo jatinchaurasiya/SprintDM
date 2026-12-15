@@ -11,6 +11,10 @@ import { TextInput } from '@astryxdesign/core/TextInput';
 import { TextArea } from '@astryxdesign/core/TextArea';
 import { Selector } from '@astryxdesign/core/Selector';
 import { Switch } from '@astryxdesign/core/Switch';
+import {
+  SegmentedControl,
+  SegmentedControlItem,
+} from '@astryxdesign/core/SegmentedControl';
 import { Banner } from '@astryxdesign/core/Banner';
 import { Badge } from '@astryxdesign/core/Badge';
 import { Token } from '@astryxdesign/core/Token';
@@ -25,7 +29,6 @@ import { HStack } from '@astryxdesign/core/HStack';
 import { Thumbnail } from '@astryxdesign/core/Thumbnail';
 import { useAnnounce } from '@astryxdesign/core/hooks';
 import { apiFetch, type AuthMeResponse } from '../lib/api';
-import { BrandLogo } from '../components/BrandLogo';
 import { InstagramDmPreview } from '../components/InstagramDmPreview';
 import { Notice } from '../components/Notice';
 import { QueryError } from '../components/QueryError';
@@ -104,6 +107,7 @@ export function AutomationsPage({
   const [btnTitle, setBtnTitle] = useState('');
   const [btnUrl, setBtnUrl] = useState('');
   const [requireFollowGate, setRequireFollowGate] = useState(false);
+  const [previewTab, setPreviewTab] = useState<'dm' | 'post'>('dm');
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -547,50 +551,60 @@ export function AutomationsPage({
               </VStack>
             </GridSpan>
 
-            <Card variant="muted" padding={5} className="self-start lg:sticky lg:top-6">
-              <VStack gap={4} align="center">
-                <HStack justify="between" align="center" width="100%">
-                  <VStack gap={0.5}>
-                    <Text type="label" weight="medium">
-                      Instagram DM preview
-                    </Text>
-                    <Text type="supporting" color="secondary">
-                      Live iPhone view
-                    </Text>
-                  </VStack>
-                  <BrandLogo variant="mark" size={18} />
-                </HStack>
-
-                <InstagramDmPreview
-                  username={activeAccount?.username ?? 'creator'}
-                  accountType={activeAccount?.accountType ?? 'CREATOR'}
-                  profilePicUrl={activeAccount?.profilePicUrl ?? null}
-                  triggerType={triggerType}
-                  matchType={matchType}
-                  sampleKeyword={parsedKeywords[0] ?? 'guide'}
-                  publicReply={parsedReplies[0] ?? ''}
-                  dmText={dmText}
-                  btnTitle={btnTitle}
-                  btnUrl={btnUrl}
-                  requireFollowGate={requireFollowGate}
-                  isFreePlan={me.user.plan === 'free'}
-                  selectedMediaUrl={selectedMediaUrl}
-                />
-
-                <HStack gap={2} align="center" justify="center">
-                  {requireFollowGate ? (
-                    <Lock size={14} strokeWidth={1.5} />
-                  ) : (
-                    <Send size={14} strokeWidth={1.5} />
-                  )}
-                  <Text type="supporting" color="secondary">
-                    {requireFollowGate
-                      ? 'Follow-Gate checks the follow before the link is sent'
-                      : 'Sends when the trigger matches'}
+            <VStack gap={4} align="center" className="self-start lg:sticky lg:top-6">
+              <HStack justify="between" align="center" width="100%" maxWidth={312}>
+                <VStack gap={0.5}>
+                  <Text type="label" weight="medium">
+                    Instagram preview
                   </Text>
-                </HStack>
-              </VStack>
-            </Card>
+                  <Text type="supporting" color="secondary">
+                    Follower view
+                  </Text>
+                </VStack>
+                {triggerType === 'comment' && (
+                  <SegmentedControl
+                    label="Preview view"
+                    size="sm"
+                    value={previewTab}
+                    onChange={(val) => setPreviewTab(val as 'dm' | 'post')}
+                  >
+                    <SegmentedControlItem value="dm" label="DM" />
+                    <SegmentedControlItem value="post" label="Post" />
+                  </SegmentedControl>
+                )}
+              </HStack>
+
+              <InstagramDmPreview
+                username={activeAccount?.username ?? 'creator'}
+                accountType={activeAccount?.accountType ?? 'CREATOR'}
+                profilePicUrl={activeAccount?.profilePicUrl ?? null}
+                triggerType={triggerType}
+                matchType={matchType}
+                sampleKeyword={parsedKeywords[0] ?? 'guide'}
+                publicReply={parsedReplies[0] ?? ''}
+                dmText={dmText}
+                btnTitle={btnTitle}
+                btnUrl={btnUrl}
+                requireFollowGate={requireFollowGate}
+                isFreePlan={me.user.plan === 'free'}
+                selectedMediaUrl={selectedMediaUrl}
+                selectedMediaCaption={selectedMedia?.caption}
+                view={previewTab}
+              />
+
+              <HStack gap={2} align="center" justify="center">
+                {requireFollowGate ? (
+                  <Lock size={14} strokeWidth={1.5} />
+                ) : (
+                  <Send size={14} strokeWidth={1.5} />
+                )}
+                <Text type="supporting" color="secondary">
+                  {requireFollowGate
+                    ? 'Follow-Gate checks the follow before sending'
+                    : 'Replies automatically when matched'}
+                </Text>
+              </HStack>
+            </VStack>
           </Grid>
         </Card>
       )}
