@@ -1,5 +1,5 @@
 import { Hono } from 'hono';
-import { eq, and, asc, sql } from 'drizzle-orm';
+import { eq, and, asc, ne, sql } from 'drizzle-orm';
 import { zValidator } from '@hono/zod-validator';
 import {
   BIO_THEME_PRESETS,
@@ -16,7 +16,12 @@ import {
   linkInBioLinks,
   dailyAnalytics,
 } from '../db/schema.js';
+import { isUniqueConstraintError, safeJsonParse } from '../lib/db-errors.js';
+import { getClientIp, hashIp } from '../lib/rate-limit.js';
 import { requireAuth } from '../lib/session.js';
+
+const BOT_UA_PATTERN =
+  /bot|crawler|spider|slurp|facebookexternalhit|whatsapp|telegrambot|twitterbot|linkedinbot|discordbot|slackbot|preview|curl|wget|python-requests|headless/i;
 
 export const bioApiRoutes = new Hono<{ Variables: HonoVariables }>();
 export const bioPublicRoutes = new Hono<{ Variables: HonoVariables }>();
@@ -71,7 +76,17 @@ bioApiRoutes.get('/', async (c) => {
   return c.json({
     page: {
       ...page,
-      theme: JSON.parse(page.themeJson) as BioTheme,
+      theme: safeJsonParse<BioTheme>(
+        page.themeJson,
+        {
+          preset: 'ink',
+          bgColor: BIO_THEME_PRESETS.ink.bgColor,
+          cardColor: BIO_THEME_PRESETS.ink.cardColor,
+          accentColor: BIO_THEME_PRESETS.ink.accentColor,
+          textColor: BIO_THEME_PRESETS.ink.textColor,
+        },
+        `bio:${page.id}.theme`,
+      ),
     },
     links: links.map((l) => ({ ...l, isActive: l.isActive === 1 })),
   });
@@ -117,6 +132,23 @@ bioApiRoutes.put('/', zValidator('json', updateBioSchema), async (c) => {
         textColor: preset.textColor,
       };
 
+  const [slugOwner] = await db
+    .select({ id: linkInBioPages.id })
+    .from(linkInBioPages)
+    .where(
+      and(
+        eq(linkInBioPages.slug, input.slug),
+        ne(linkInBioPages.igAccountId, input.igAccountId),
+      ),
+    )
+    .limit(1);
+  if (slugOwner) {
+    return c.json(
+      { error: 'This handle slug is already taken. Choose another.' },
+      409,
+    );
+  }
+
   const now = Date.now();
   const [existingPage] = await db
     .select()
@@ -125,32 +157,42 @@ bioApiRoutes.put('/', zValidator('json', updateBioSchema), async (c) => {
     .limit(1);
 
   let pageId: string;
-  if (existingPage) {
-    pageId = existingPage.id;
-    await db
-      .update(linkInBioPages)
-      .set({
+  try {
+    if (existingPage) {
+      pageId = existingPage.id;
+      await db
+        .update(linkInBioPages)
+        .set({
+          slug: input.slug,
+          displayName: input.displayName,
+          bioText: input.bioText,
+          themeJson: JSON.stringify(effectiveTheme),
+          updatedAt: now,
+        })
+        .where(eq(linkInBioPages.id, pageId));
+    } else {
+      pageId = crypto.randomUUID();
+      await db.insert(linkInBioPages).values({
+        id: pageId,
+        userId,
+        igAccountId: input.igAccountId,
         slug: input.slug,
         displayName: input.displayName,
         bioText: input.bioText,
+        avatarUrl: acct.profilePicUrl ?? null,
         themeJson: JSON.stringify(effectiveTheme),
+        totalViews: 0,
         updatedAt: now,
-      })
-      .where(eq(linkInBioPages.id, pageId));
-  } else {
-    pageId = crypto.randomUUID();
-    await db.insert(linkInBioPages).values({
-      id: pageId,
-      userId,
-      igAccountId: input.igAccountId,
-      slug: input.slug,
-      displayName: input.displayName,
-      bioText: input.bioText,
-      avatarUrl: acct.profilePicUrl ?? null,
-      themeJson: JSON.stringify(effectiveTheme),
-      totalViews: 0,
-      updatedAt: now,
-    });
+      });
+    }
+  } catch (err) {
+    if (isUniqueConstraintError(err)) {
+      return c.json(
+        { error: 'This handle slug is already taken. Choose another.' },
+        409,
+      );
+    }
+    throw err;
   }
 
   // Preserve accumulated click counts for links that survive the save.
@@ -296,10 +338,22 @@ bioPublicRoutes.get('/:slug', async (c) => {
     .where(eq(users.id, page.userId))
     .limit(1);
 
-  await db
-    .update(linkInBioPages)
-    .set({ totalViews: sql`${linkInBioPages.totalViews} + 1` })
-    .where(eq(linkInBioPages.id, page.id));
+  const ua = c.req.header('user-agent') ?? '';
+  const isLikelyBot = c.req.method === 'HEAD' || (ua.length > 0 && BOT_UA_PATTERN.test(ua));
+  if (!isLikelyBot) {
+    const adapters = c.get('adapters');
+    const ipHash = await hashIp(getClientIp(c));
+    const dayKey = new Date().toISOString().slice(0, 10);
+    const viewKey = `bio_view:${page.id}:${ipHash}:${dayKey}`;
+    const seen = await adapters.cacheGet<number>(viewKey);
+    if (!seen) {
+      await db
+        .update(linkInBioPages)
+        .set({ totalViews: sql`${linkInBioPages.totalViews} + 1` })
+        .where(eq(linkInBioPages.id, page.id));
+      await adapters.cacheSet(viewKey, 1, 86_400);
+    }
+  }
 
   const links = await db
     .select()
@@ -309,7 +363,17 @@ bioPublicRoutes.get('/:slug', async (c) => {
     )
     .orderBy(asc(linkInBioLinks.sortOrder));
 
-  const theme = JSON.parse(page.themeJson) as BioTheme;
+  const theme = safeJsonParse<BioTheme>(
+    page.themeJson,
+    {
+      preset: 'ink',
+      bgColor: BIO_THEME_PRESETS.ink.bgColor,
+      cardColor: BIO_THEME_PRESETS.ink.cardColor,
+      accentColor: BIO_THEME_PRESETS.ink.accentColor,
+      textColor: BIO_THEME_PRESETS.ink.textColor,
+    },
+    `bio:${page.id}.theme`,
+  );
   const preset = resolveBioPreset(theme);
   const bg = sanitizeHexColor(theme.bgColor, preset.bgColor);
   const card = sanitizeHexColor(theme.cardColor, preset.cardColor);

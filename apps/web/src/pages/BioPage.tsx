@@ -17,7 +17,9 @@ import { Selector } from '@astryxdesign/core/Selector';
 import { Grid, GridSpan } from '@astryxdesign/core/Grid';
 import { VStack } from '@astryxdesign/core/VStack';
 import { HStack } from '@astryxdesign/core/HStack';
+import { useAnnounce } from '@astryxdesign/core/hooks';
 import { API_BASE, apiFetch, type AuthMeResponse } from '../lib/api';
+import { QueryError } from '../components/QueryError';
 import {
   BIO_THEME_PRESETS,
   BIO_THEME_PRESET_IDS,
@@ -55,6 +57,7 @@ export function BioPage({
   selectedAccountId: string;
 }) {
   const qc = useQueryClient();
+  const announce = useAnnounce();
   const [slug, setSlug] = useState('');
   const [displayName, setDisplayName] = useState('');
   const [bioText, setBioText] = useState('');
@@ -72,7 +75,7 @@ export function BioPage({
     text: string;
   } | null>(null);
 
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, isError, refetch } = useQuery({
     queryKey: ['bio', selectedAccountId],
     queryFn: () =>
       apiFetch<BioResponse>(
@@ -143,6 +146,7 @@ export function BioPage({
       }),
     onSuccess: () => {
       setSavedBanner({ kind: 'success', text: 'Link-in-Bio changes saved.' });
+      announce('Link-in-Bio changes saved.');
       void qc.invalidateQueries({ queryKey: ['bio', selectedAccountId] });
     },
     onError: (err) =>
@@ -188,7 +192,7 @@ export function BioPage({
     if (!/^[a-z0-9._]{2,40}$/.test(slug)) {
       setSavedBanner({
         kind: 'error',
-        text: 'Slug can contain only lowercase letters, numbers, dots and dashes (2-40 characters).',
+        text: 'Slug can contain only lowercase letters, numbers, dots and underscores (2-40 characters).',
       });
       return;
     }
@@ -219,6 +223,7 @@ export function BioPage({
     try {
       await navigator.clipboard.writeText(publicUrl);
       setCopied(true);
+      announce('Public Link-in-Bio URL copied to clipboard.');
       window.setTimeout(() => setCopied(false), 2000);
     } catch {
       setCopied(false);
@@ -258,6 +263,11 @@ export function BioPage({
 
       {isLoading ? (
         <Skeleton height={360} />
+      ) : isError ? (
+        <QueryError
+          title="Unable to load Link-in-Bio settings"
+          onRetry={() => void refetch()}
+        />
       ) : (
         <Grid columns={{ minWidth: 300, max: 3 }} gap={6}>
           <GridSpan columns={2}>
@@ -266,23 +276,31 @@ export function BioPage({
                 <Grid columns={{ minWidth: 200, max: 2 }} gap={4}>
                   <TextInput
                     label="Public handle slug"
-                    description={slug ? `Public URL: /u/${slug}` : 'Letters, numbers, and dashes'}
+                    description={slug ? `Public URL: /u/${slug}` : 'Letters, numbers, dots and underscores (2-40)'}
                     value={slug}
-                    onChange={(val) => setSlug(val.toLowerCase())}
+                    onChange={(val) =>
+                      setSlug(
+                        val
+                          .toLowerCase()
+                          .replace(/[^a-z0-9._]/g, '')
+                          .slice(0, 40),
+                      )
+                    }
                     width="100%"
                   />
                   <TextInput
                     label="Display name"
                     value={displayName}
-                    onChange={(val) => setDisplayName(val)}
+                    onChange={(val) => setDisplayName(val.slice(0, 60))}
                     width="100%"
                   />
                 </Grid>
 
                 <TextInput
                   label="Short bio"
+                  description={`${bioText.length} / 240 characters`}
                   value={bioText}
-                  onChange={(val) => setBioText(val)}
+                  onChange={(val) => setBioText(val.slice(0, 240))}
                   width="100%"
                 />
 
@@ -338,7 +356,8 @@ export function BioPage({
                       variant="secondary"
                       size="sm"
                       icon={<Plus size={14} strokeWidth={1.5} />}
-                      label="Add link"
+                      label={links.length >= 20 ? 'Max 20 links' : 'Add link'}
+                      isDisabled={links.length >= 20}
                       onClick={() =>
                         setLinks([
                           ...links,
@@ -366,7 +385,7 @@ export function BioPage({
                               value={link.title}
                               onChange={(val) => {
                                 const next = [...links];
-                                next[idx] = { ...link, title: val };
+                                next[idx] = { ...link, title: val.slice(0, 80) };
                                 setLinks(next);
                               }}
                               width="100%"
@@ -380,7 +399,7 @@ export function BioPage({
                                 value={link.url}
                                 onChange={(val) => {
                                   const next = [...links];
-                                  next[idx] = { ...link, url: val };
+                                  next[idx] = { ...link, url: val.slice(0, 500) };
                                   setLinks(next);
                                 }}
                                 width="100%"
@@ -411,7 +430,7 @@ export function BioPage({
                             <IconButton
                               variant="ghost"
                               size="sm"
-                              label="Remove link"
+                              label={`Remove ${link.title.trim() || `link ${idx + 1}`}`}
                               icon={<Trash2 size={15} strokeWidth={1.5} />}
                               onClick={() =>
                                 setLinks(links.filter((_, i) => i !== idx))
@@ -428,6 +447,7 @@ export function BioPage({
                 {savedBanner && (
                   <Banner
                     status={savedBanner.kind}
+                    role={savedBanner.kind === 'error' ? 'alert' : undefined}
                     title={
                       savedBanner.kind === 'success'
                         ? 'Changes saved'

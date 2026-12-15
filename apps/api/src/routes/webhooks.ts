@@ -1,9 +1,90 @@
 import { Hono } from 'hono';
-import type { HonoVariables } from '../adapters/types.js';
+import { eq } from 'drizzle-orm';
+import type { HonoVariables, RuntimeAdapters } from '../adapters/types.js';
+import type { AppDb } from '../db/index.js';
+import { processedEvents } from '../db/schema.js';
 import { verifyMetaSignature } from '../lib/crypto.js';
 import { handleDodoWebhook } from '../services/dodo.js';
 
 export const webhookRoutes = new Hono<{ Variables: HonoVariables }>();
+
+const MAX_META_WEBHOOK_BYTES = 1_000_000;
+
+async function readTextWithByteLimit(
+  req: Request,
+  maxBytes: number,
+): Promise<string | null> {
+  const declared = Number(req.headers.get('content-length') ?? '0');
+  if (Number.isFinite(declared) && declared > maxBytes) {
+    return null;
+  }
+  if (!req.body) {
+    const text = await req.text();
+    return new TextEncoder().encode(text).byteLength > maxBytes ? null : text;
+  }
+  const reader = req.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value) {
+        total += value.byteLength;
+        if (total > maxBytes) {
+          await reader.cancel().catch(() => {});
+          return null;
+        }
+        chunks.push(value);
+      }
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const merged = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    merged.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return new TextDecoder().decode(merged);
+}
+
+async function computePostbackFallbackMid(
+  igUserId: string,
+  senderIgsid: string,
+  payload: string,
+): Promise<string> {
+  const minuteBucket = Math.floor(Date.now() / 60_000);
+  const raw = `${igUserId}:${senderIgsid}:${payload}:${minuteBucket}`;
+  const digest = await crypto.subtle.digest(
+    'SHA-256',
+    new TextEncoder().encode(raw),
+  );
+  const hex = Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('')
+    .slice(0, 24);
+  return `pb_${hex}`;
+}
+
+async function shouldEnqueueIngressEvent(
+  db: AppDb,
+  adapters: RuntimeAdapters,
+  ingressKey: string,
+  processedEventKey: string,
+): Promise<boolean> {
+  if (await adapters.cacheGet<number>(ingressKey)) {
+    return false;
+  }
+  const [alreadyProcessed] = await db
+    .select({ eventKey: processedEvents.eventKey })
+    .from(processedEvents)
+    .where(eq(processedEvents.eventKey, processedEventKey))
+    .limit(1);
+  await adapters.cacheSet(ingressKey, 1, 300);
+  return !alreadyProcessed;
+}
 
 webhookRoutes.get('/meta', (c) => {
   const mode = c.req.query('hub.mode');
@@ -49,12 +130,8 @@ interface MetaWebhookBody {
 }
 
 webhookRoutes.post('/meta', async (c) => {
-  const declaredLength = Number(c.req.header('content-length') ?? '0');
-  if (declaredLength > 1_000_000) {
-    return c.json({ error: 'Payload too large' }, 413);
-  }
-  const rawBody = await c.req.text();
-  if (rawBody.length > 1_000_000) {
+  const rawBody = await readTextWithByteLimit(c.req.raw, MAX_META_WEBHOOK_BYTES);
+  if (rawBody === null) {
     return c.json({ error: 'Payload too large' }, 413);
   }
   const sigHeader = c.req.header('x-hub-signature-256');
@@ -80,6 +157,7 @@ webhookRoutes.post('/meta', async (c) => {
     return c.json({ error: 'Malformed JSON' }, 400);
   }
 
+  const db = c.get('db');
   const adapters = c.get('adapters');
 
   for (const entry of body.entry ?? []) {
@@ -87,11 +165,20 @@ webhookRoutes.post('/meta', async (c) => {
 
     for (const change of entry.changes ?? []) {
       if (change.field === 'comments' && change.value?.id && change.value.from?.id) {
+        const commentId = String(change.value.id);
+        const shouldEnqueue = await shouldEnqueueIngressEvent(
+          db,
+          adapters,
+          `ingress:comment:${commentId}`,
+          `meta:comment:${commentId}`,
+        );
+        if (!shouldEnqueue) continue;
+
         await adapters.enqueue({
           type: 'PROCESS_COMMENT',
           payload: {
             igUserId,
-            commentId: String(change.value.id),
+            commentId,
             mediaId: String(change.value.media?.id ?? ''),
             commenterId: String(change.value.from.id),
             commenterUsername: change.value.from.username,
@@ -106,26 +193,50 @@ webhookRoutes.post('/meta', async (c) => {
       if (!senderIgsid) continue;
 
       if (msgEvent.postback?.payload) {
+        const mid =
+          msgEvent.postback.mid ||
+          (await computePostbackFallbackMid(
+            igUserId,
+            String(senderIgsid),
+            msgEvent.postback.payload,
+          ));
+        const shouldEnqueue = await shouldEnqueueIngressEvent(
+          db,
+          adapters,
+          `ingress:postback:${mid}`,
+          `meta:postback:${mid}`,
+        );
+        if (!shouldEnqueue) continue;
+
         await adapters.enqueue({
           type: 'PROCESS_POSTBACK',
           payload: {
             igUserId,
             senderIgsid: String(senderIgsid),
             payload: msgEvent.postback.payload,
-            mid: msgEvent.postback.mid ?? `${senderIgsid}:${Date.now()}`,
+            mid,
           },
         });
         continue;
       }
 
       if (msgEvent.message && !msgEvent.message.is_echo && msgEvent.message.mid) {
+        const mid = msgEvent.message.mid;
+        const shouldEnqueue = await shouldEnqueueIngressEvent(
+          db,
+          adapters,
+          `ingress:msg:${mid}`,
+          `meta:msg:${mid}`,
+        );
+        if (!shouldEnqueue) continue;
+
         const isStoryReply = Boolean(msgEvent.message.reply_to?.story);
         await adapters.enqueue({
           type: isStoryReply ? 'PROCESS_STORY_EVENT' : 'PROCESS_DM_KEYWORD',
           payload: {
             igUserId,
             senderIgsid: String(senderIgsid),
-            mid: msgEvent.message.mid,
+            mid,
             text: msgEvent.message.text ?? '',
             isStoryReply,
           },

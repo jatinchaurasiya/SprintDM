@@ -18,6 +18,7 @@ import { Link } from '@astryxdesign/core/Link';
 import { API_BASE, apiFetch, type AuthMeResponse } from '../lib/api';
 import { BrandLogo } from '../components/BrandLogo';
 import { Notice } from '../components/Notice';
+import { QueryError } from '../components/QueryError';
 
 interface AnalyticsResponse {
   totals: {
@@ -142,6 +143,7 @@ export function DashboardPage({
       {banner && (
         <Banner
           status={banner.type === 'success' ? 'success' : 'error'}
+          role={banner.type === 'error' ? 'alert' : undefined}
           title={banner.type === 'success' ? 'Instagram connected' : 'Connection error'}
           description={banner.text}
           isDismissable
@@ -274,18 +276,9 @@ export function DashboardPage({
               <Skeleton height={44} index={2} />
             </VStack>
           ) : isError ? (
-            <Banner
-              status="error"
+            <QueryError
               title="Unable to load recent activity"
-              description="Check your API connection and try again."
-              endContent={
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  label="Retry"
-                  onClick={() => void refetch()}
-                />
-              }
+              onRetry={() => void refetch()}
             />
           ) : !data?.recentLogs?.length ? (
             <EmptyState

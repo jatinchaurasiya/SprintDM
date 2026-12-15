@@ -1,5 +1,12 @@
 import { lazy, Suspense, useEffect, useState } from 'react';
-import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
+import {
+  BrowserRouter,
+  Navigate,
+  Route,
+  Routes,
+  useLocation,
+  useNavigate,
+} from 'react-router-dom';
 import {
   QueryClient,
   QueryClientProvider,
@@ -10,9 +17,13 @@ import { LayerProvider } from '@astryxdesign/core/Layer';
 import { LinkProvider } from '@astryxdesign/core/Link';
 import { Center } from '@astryxdesign/core/Center';
 import { Spinner } from '@astryxdesign/core/Spinner';
+import { Card } from '@astryxdesign/core/Card';
+import { Banner } from '@astryxdesign/core/Banner';
+import { Button } from '@astryxdesign/core/Button';
+import { HStack } from '@astryxdesign/core/HStack';
 import { VStack } from '@astryxdesign/core/VStack';
 import { Text } from '@astryxdesign/core/Text';
-import { apiFetch, type AuthMeResponse } from './lib/api';
+import { ApiError, apiFetch, type AuthMeResponse } from './lib/api';
 import { ThemeModeProvider } from './contexts/ThemeModeContext';
 import { AppRouterLink } from './components/AppRouterLink';
 import { BrandLogo } from './components/BrandLogo';
@@ -69,19 +80,59 @@ function PageFallback() {
   );
 }
 
+const INTENDED_PATH_KEY = 'sprintdm_intended_path';
+
+function readIntendedPath(): string | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    return window.sessionStorage.getItem(INTENDED_PATH_KEY);
+  } catch {
+    return null;
+  }
+}
+
+function saveIntendedPath(path: string | null): void {
+  if (typeof window === 'undefined') return;
+  try {
+    if (path && path !== '/login' && path !== '/') {
+      window.sessionStorage.setItem(INTENDED_PATH_KEY, path);
+    } else {
+      window.sessionStorage.removeItem(INTENDED_PATH_KEY);
+    }
+  } catch {
+    // Ignore storage failures in restricted contexts
+  }
+}
+
 function AppRoutes() {
   const qc = useQueryClient();
+  const location = useLocation();
+  const navigate = useNavigate();
   const [selectedAccountId, setSelectedAccountId] = useState('');
   const [shouldCheckAuth, setShouldCheckAuth] = useState(() =>
     hasSessionHintCookie(),
   );
 
-  const { data: me, isLoading } = useQuery({
+  const {
+    data: me,
+    isLoading,
+    isError,
+    refetch,
+  } = useQuery({
     queryKey: ['auth-me'],
     queryFn: () => apiFetch<AuthMeResponse>('/api/auth/me'),
     enabled: shouldCheckAuth,
-    retry: false,
+    retry: (failureCount, err) =>
+      !(err instanceof ApiError && err.status === 401) && failureCount < 2,
+    refetchOnWindowFocus: (query) => query.state.status === 'error',
   });
+
+  // Preserve intended deep link when redirecting to /login.
+  useEffect(() => {
+    if (!shouldCheckAuth && !me && location.pathname !== '/login') {
+      saveIntendedPath(`${location.pathname}${location.search}`);
+    }
+  }, [shouldCheckAuth, me, location.pathname, location.search]);
 
   useEffect(() => {
     if (me?.igAccounts?.length && !selectedAccountId) {
@@ -111,6 +162,15 @@ function AppRoutes() {
     return () => window.removeEventListener('sprintdm:session-expired', onExpired);
   }, [qc]);
 
+  // Restore saved deep link once authenticated.
+  useEffect(() => {
+    if (me && location.pathname === '/login') {
+      const target = readIntendedPath();
+      saveIntendedPath(null);
+      navigate(target || '/dashboard', { replace: true });
+    }
+  }, [me, location.pathname, navigate]);
+
   if (shouldCheckAuth && isLoading) {
     return (
       <Center minHeight="100vh">
@@ -121,6 +181,42 @@ function AppRoutes() {
             Loading SprintDm workspace
           </Text>
         </VStack>
+      </Center>
+    );
+  }
+
+  if (shouldCheckAuth && isError && !me) {
+    return (
+      <Center minHeight="100vh" padding={6}>
+        <Card width="100%" maxWidth={440} padding={6}>
+          <VStack gap={4}>
+            <BrandLogo variant="horizontal" size={28} />
+            <Banner
+              status="error"
+              role="alert"
+              title="Could not reach SprintDm"
+              description="Your session is still saved, but the server could not be reached. Check your connection and try again."
+            />
+            <HStack gap={3}>
+              <Button
+                variant="primary"
+                size="md"
+                label="Retry"
+                onClick={() => void refetch()}
+              />
+              <Button
+                variant="ghost"
+                size="md"
+                label="Sign in again"
+                onClick={() => {
+                  saveIntendedPath(`${location.pathname}${location.search}`);
+                  setShouldCheckAuth(false);
+                  qc.setQueryData(['auth-me'], null);
+                }}
+              />
+            </HStack>
+          </VStack>
+        </Card>
       </Center>
     );
   }

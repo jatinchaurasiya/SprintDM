@@ -4,18 +4,19 @@ import { getCookie, setCookie, deleteCookie } from 'hono/cookie';
 import type { HonoVariables } from '../adapters/types.js';
 import { igAccounts } from '../db/schema.js';
 import { decryptSecret } from '../lib/crypto.js';
-import { signOAuthState, verifyJwt, verifyOAuthState } from '../lib/jwt.js';
+import { signOAuthState, verifyOAuthState } from '../lib/jwt.js';
 import {
   requireAuth,
   SESSION_COOKIE_NAME,
   setSessionCookie,
+  verifyActiveSession,
 } from '../lib/session.js';
+import { deleteInstagramAccountData } from '../services/account-cleanup.js';
 import {
   buildInstagramAuthUrl,
   completeInstagramOAuth,
 } from '../services/meta-oauth.js';
 import { fetchCreatorMedia, resolveGraphBaseUrl } from '../services/meta-graph.js';
-import { invalidateAccountCache } from '../services/automation.js';
 
 export const igAccountRoutes = new Hono<{ Variables: HonoVariables }>();
 
@@ -42,7 +43,7 @@ igAccountRoutes.get('/connect', async (c) => {
 
   // Optional existing user session so creators can link a 2nd/3rd account
   const token = getCookie(c, SESSION_COOKIE_NAME);
-  const session = token ? await verifyJwt(token, config.jwtSecret) : null;
+  const session = await verifyActiveSession(c.get('db'), token, config.jwtSecret);
 
   const nonce = crypto.randomUUID();
   const signedState = await signOAuthState(
@@ -131,7 +132,7 @@ igAccountRoutes.get('/accounts/:id/media', requireAuth, async (c) => {
     token,
     25,
     config.metaGraphVersion,
-    resolveGraphBaseUrl(config),
+    resolveGraphBaseUrl(config, acct.tokenMode),
   );
   return c.json({ media });
 });
@@ -148,7 +149,8 @@ igAccountRoutes.delete('/accounts/:id', requireAuth, async (c) => {
     .limit(1);
   if (!acct) return c.json({ error: 'Account not found' }, 404);
 
-  await db.delete(igAccounts).where(eq(igAccounts.id, accountId));
-  await invalidateAccountCache(c.get('adapters'), acct.igUserId);
+  await deleteInstagramAccountData(db, c.get('config'), c.get('adapters'), acct, {
+    unsubscribeMeta: true,
+  });
   return c.json({ ok: true });
 });

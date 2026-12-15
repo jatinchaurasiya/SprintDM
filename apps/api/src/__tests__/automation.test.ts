@@ -20,7 +20,6 @@ function createTestConfig(): AppConfig {
     runtimeTarget: 'vps',
     appUrl: 'http://localhost:5173',
     apiUrl: 'http://localhost:8787',
-    publicBioBaseUrl: 'http://localhost:8787/u',
     jwtSecret: 'test-jwt-secret',
     tokenEncryptionKey: TEST_KEY,
     instagramAppId: 'ig_app_1',

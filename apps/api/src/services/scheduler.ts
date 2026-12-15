@@ -3,6 +3,7 @@ import type { AppConfig, RuntimeAdapters } from '../adapters/types.js';
 import type { AppDb } from '../db/index.js';
 import { automationRules, igAccounts, scheduledPosts } from '../db/schema.js';
 import { decryptSecret } from '../lib/crypto.js';
+import { safeJsonParse } from '../lib/db-errors.js';
 import { deleteR2Objects } from '../lib/r2.js';
 import {
   createMediaContainer,
@@ -51,14 +52,10 @@ export async function runDueScheduledPosts(
   let failed = 0;
 
   const parseKeys = (json: string): string[] => {
-    try {
-      const parsed = JSON.parse(json) as unknown;
-      return Array.isArray(parsed)
-        ? parsed.filter((k): k is string => typeof k === 'string')
-        : [];
-    } catch {
-      return [];
-    }
+    const parsed = safeJsonParse<unknown>(json, [], 'scheduled_posts.r2_keys_json');
+    return Array.isArray(parsed)
+      ? parsed.filter((k): k is string => typeof k === 'string')
+      : [];
   };
 
   // Reaper: rows stuck in `publishing` (deploy/eviction mid-flight) would
@@ -136,6 +133,7 @@ export async function runDueScheduledPosts(
     let r2Keys: string[] = [];
     let publishedMediaId: string | null = null;
     let timedOut = false;
+    let acctRef: { id: string; igUserId: string; username: string } | null = null;
 
     try {
       r2Keys = parseKeys(claimed.r2KeysJson);
@@ -149,12 +147,13 @@ export async function runDueScheduledPosts(
       if (!acct || acct.isActive !== 1) {
         throw new Error('Connected Instagram account is inactive');
       }
+      acctRef = { id: acct.id, igUserId: acct.igUserId, username: acct.username };
 
       const token = await decryptSecret(
         acct.accessTokenEncrypted,
         config.tokenEncryptionKey,
       );
-      const graphBaseUrl = resolveGraphBaseUrl(config);
+      const graphBaseUrl = resolveGraphBaseUrl(config, acct.tokenMode);
       const baseMediaUrl = config.r2PublicBaseUrl.replace(/\/$/, '');
       const urls = r2Keys.map((k) => `${baseMediaUrl}/${k}`);
       if (urls.length === 0) throw new Error('Scheduled post has no media');
@@ -306,6 +305,16 @@ export async function runDueScheduledPosts(
             })
             .where(eq(scheduledPosts.id, claimed.id));
         } else if (err instanceof MetaApiError && err.isTokenInvalid) {
+          if (acctRef) {
+            await db
+              .update(igAccounts)
+              .set({ isActive: 0 })
+              .where(eq(igAccounts.id, acctRef.id));
+            await invalidateAccountCache(adapters, acctRef.igUserId);
+            console.error(
+              `[scheduler] Instagram token invalid (code 190) for @${acctRef.username} (${acctRef.igUserId}); account deactivated.`,
+            );
+          }
           // Keep the media: reconnecting the account should let the creator
           // reschedule without re-uploading (and re-charging post quota).
           await db

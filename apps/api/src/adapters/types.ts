@@ -4,7 +4,6 @@ export interface AppConfig {
   runtimeTarget: 'cloudflare' | 'vps';
   appUrl: string;
   apiUrl: string;
-  publicBioBaseUrl: string;
   jwtSecret: string;
   tokenEncryptionKey: string;
   instagramAppId: string;

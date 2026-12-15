@@ -1,4 +1,4 @@
-import { eq, lt, and } from 'drizzle-orm';
+import { eq, lt, and, sql } from 'drizzle-orm';
 import {
   META_OAUTH_SCOPES,
   PLAN_POLICIES,
@@ -11,7 +11,10 @@ import type { AppDb } from '../db/index.js';
 import {
   users,
   igAccounts,
+  automationRules,
+  scheduledPosts,
   linkInBioPages,
+  dailyAnalytics,
   processedEvents,
   recentActivityLogs,
   rateCounters,
@@ -19,6 +22,17 @@ import {
 } from '../db/schema.js';
 import { decryptSecret, encryptSecret } from '../lib/crypto.js';
 import { resolveGraphBaseUrl } from './meta-graph.js';
+
+function fetchWithTimeout(
+  url: string,
+  init?: RequestInit,
+  timeoutMs = 20_000,
+): Promise<Response> {
+  return fetch(url, {
+    ...init,
+    signal: init?.signal ?? AbortSignal.timeout(timeoutMs),
+  });
+}
 
 export function buildInstagramAuthUrl(config: AppConfig, state: string): string {
   // Mode 1: Meta Unified Login (Facebook Login for Business with config_id)
@@ -66,7 +80,7 @@ async function exchangeUnifiedLoginToken(
     code: cleanCode,
   });
 
-  const tokenRes = await fetch(
+  const tokenRes = await fetchWithTimeout(
     `https://graph.facebook.com/${config.metaGraphVersion}/oauth/access_token?${tokenParams.toString()}`,
   );
   if (!tokenRes.ok) {
@@ -83,12 +97,12 @@ async function exchangeUnifiedLoginToken(
   const accessToken = tokenData.access_token;
 
   // 1. Query assigned Instagram accounts under the Business Integration SUAT
-  let assignedRes = await fetch(
+  let assignedRes = await fetchWithTimeout(
     `https://graph.facebook.com/${config.metaGraphVersion}/me/assigned_instagram_accounts` +
       `?fields=id,username,profile_picture_url&access_token=${encodeURIComponent(accessToken)}`,
   );
   if (!assignedRes.ok) {
-    assignedRes = await fetch(
+    assignedRes = await fetchWithTimeout(
       `https://graph.facebook.com/${config.metaGraphVersion}/me/assigned_instagram_accounts` +
         `?fields=id,username&access_token=${encodeURIComponent(accessToken)}`,
     );
@@ -112,7 +126,7 @@ async function exchangeUnifiedLoginToken(
   // 2. Fallback: inspect debug_token granular_scopes target_ids if assigned_instagram_accounts is empty
   if (!targetId) {
     const appAccessToken = `${config.metaAppId}|${config.metaAppSecret}`;
-    const debugRes = await fetch(
+    const debugRes = await fetchWithTimeout(
       `https://graph.facebook.com/${config.metaGraphVersion}/debug_token` +
         `?input_token=${encodeURIComponent(accessToken)}` +
         `&access_token=${encodeURIComponent(appAccessToken)}`,
@@ -144,12 +158,12 @@ async function exchangeUnifiedLoginToken(
   }
 
   if (!username) {
-    let profileRes = await fetch(
+    let profileRes = await fetchWithTimeout(
       `https://graph.facebook.com/${config.metaGraphVersion}/${encodeURIComponent(targetId)}` +
         `?fields=id,username,profile_picture_url&access_token=${encodeURIComponent(accessToken)}`,
     );
     if (!profileRes.ok) {
-      profileRes = await fetch(
+      profileRes = await fetchWithTimeout(
         `https://graph.facebook.com/${config.metaGraphVersion}/${encodeURIComponent(targetId)}` +
           `?fields=id,username&access_token=${encodeURIComponent(accessToken)}`,
       );
@@ -190,11 +204,14 @@ async function exchangeStandaloneInstagramToken(
     code: cleanCode,
   });
 
-  const shortRes = await fetch('https://api.instagram.com/oauth/access_token', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: form.toString(),
-  });
+  const shortRes = await fetchWithTimeout(
+    'https://api.instagram.com/oauth/access_token',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: form.toString(),
+    },
+  );
   if (!shortRes.ok) {
     const errText = await shortRes.text();
     throw new Error(`Instagram short-lived token exchange failed: ${errText}`);
@@ -214,7 +231,7 @@ async function exchangeStandaloneInstagramToken(
     `?grant_type=ig_exchange_token` +
     `&client_secret=${encodeURIComponent(config.instagramAppSecret)}` +
     `&access_token=${encodeURIComponent(shortToken)}`;
-  const longRes = await fetch(longUrl);
+  const longRes = await fetchWithTimeout(longUrl);
   if (!longRes.ok) {
     const errText = await longRes.text();
     throw new Error(`Instagram long-lived token exchange failed: ${errText}`);
@@ -229,7 +246,7 @@ async function exchangeStandaloneInstagramToken(
     `https://graph.instagram.com/${config.metaGraphVersion}/me` +
     `?fields=user_id,username,account_type,profile_picture_url` +
     `&access_token=${encodeURIComponent(longData.access_token)}`;
-  const meRes = await fetch(meUrl);
+  const meRes = await fetchWithTimeout(meUrl);
   if (!meRes.ok) {
     const errText = await meRes.text();
     throw new Error(`Instagram /me fetch failed: ${errText}`);
@@ -274,6 +291,9 @@ export async function completeInstagramOAuth(
 ): Promise<{ userId: string; igAccountId: string; username: string }> {
   const cleanCode = rawCode.replace(/#_$/, '');
 
+  const tokenMode: 'instagram' | 'unified' = config.metaLoginConfigId
+    ? 'unified'
+    : 'instagram';
   const profile = config.metaLoginConfigId
     ? await exchangeUnifiedLoginToken(config, cleanCode)
     : await exchangeStandaloneInstagramToken(config, cleanCode);
@@ -306,6 +326,31 @@ export async function completeInstagramOAuth(
   let igAccountId: string;
   if (existingAccount) {
     igAccountId = existingAccount.id;
+    const isTransfer = Boolean(
+      existingUserId && existingUserId !== existingAccount.userId,
+    );
+
+    if (isTransfer) {
+      const [recipient] = await db
+        .select({ plan: users.plan })
+        .from(users)
+        .where(eq(users.id, userId))
+        .limit(1);
+      if (!recipient) {
+        throw new Error('Target user account not found');
+      }
+      const recipientPlan = recipient.plan;
+      const activeAccounts = await db
+        .select({ id: igAccounts.id })
+        .from(igAccounts)
+        .where(and(eq(igAccounts.userId, userId), eq(igAccounts.isActive, 1)));
+      if (activeAccounts.length >= PLAN_POLICIES[recipientPlan].maxIgAccounts) {
+        throw new Error(
+          `Your ${recipientPlan} plan allows up to ${PLAN_POLICIES[recipientPlan].maxIgAccounts} Instagram account(s). Upgrade to connect more.`,
+        );
+      }
+    }
+
     await db
       .update(igAccounts)
       .set({
@@ -314,11 +359,36 @@ export async function completeInstagramOAuth(
         profilePicUrl: profile.profilePicUrl,
         accountType: profile.accountType,
         accessTokenEncrypted: encryptedToken,
+        tokenMode,
         tokenExpiresAt: profile.expiresAt,
         lastRefreshedAt: now,
         isActive: 1,
       })
       .where(eq(igAccounts.id, existingAccount.id));
+
+    if (isTransfer) {
+      // Keep child entities owned by the account consistent with the new owner.
+      await db
+        .update(automationRules)
+        .set({ userId, updatedAt: now })
+        .where(eq(automationRules.igAccountId, existingAccount.id));
+      await db
+        .update(scheduledPosts)
+        .set({ userId, updatedAt: now })
+        .where(eq(scheduledPosts.igAccountId, existingAccount.id));
+      await db
+        .update(linkInBioPages)
+        .set({ userId, updatedAt: now })
+        .where(eq(linkInBioPages.igAccountId, existingAccount.id));
+      await db
+        .update(dailyAnalytics)
+        .set({ userId })
+        .where(eq(dailyAnalytics.igAccountId, existingAccount.id));
+      await db
+        .update(recentActivityLogs)
+        .set({ userId })
+        .where(eq(recentActivityLogs.igAccountId, existingAccount.id));
+    }
   } else {
     const [user] = await db
       .select()
@@ -326,39 +396,66 @@ export async function completeInstagramOAuth(
       .where(eq(users.id, userId))
       .limit(1);
     const plan = user?.plan ?? 'free';
-    const currentAccounts = await db
-      .select()
+    const maxAccounts = PLAN_POLICIES[plan].maxIgAccounts;
+
+    igAccountId = crypto.randomUUID();
+    // Atomic conditional insert: count only active accounts so concurrent
+    // connect callbacks cannot exceed maxIgAccounts.
+    await db.run(sql`
+      INSERT INTO ig_accounts (
+        id, user_id, ig_user_id, username, profile_pic_url, account_type,
+        access_token_encrypted, token_mode, token_expires_at, last_refreshed_at,
+        is_active, created_at
+      )
+      SELECT
+        ${igAccountId},
+        ${userId},
+        ${profile.igScopedUserId},
+        ${profile.username},
+        ${profile.profilePicUrl},
+        ${profile.accountType},
+        ${encryptedToken},
+        ${tokenMode},
+        ${profile.expiresAt},
+        ${now},
+        1,
+        ${now}
+      WHERE (
+        SELECT COUNT(*) FROM ig_accounts
+        WHERE user_id = ${userId} AND is_active = 1
+      ) < ${maxAccounts}
+    `);
+
+    const [inserted] = await db
+      .select({ id: igAccounts.id })
       .from(igAccounts)
-      .where(eq(igAccounts.userId, userId));
-    if (currentAccounts.length >= PLAN_POLICIES[plan].maxIgAccounts) {
+      .where(eq(igAccounts.id, igAccountId))
+      .limit(1);
+    if (!inserted) {
       throw new Error(
-        `Your ${plan} plan allows up to ${PLAN_POLICIES[plan].maxIgAccounts} Instagram account(s). Upgrade to connect more.`,
+        `Your ${plan} plan allows up to ${maxAccounts} Instagram account(s). Upgrade to connect more.`,
       );
     }
 
-    igAccountId = crypto.randomUUID();
-    await db.insert(igAccounts).values({
-      id: igAccountId,
-      userId,
-      igUserId: profile.igScopedUserId,
-      username: profile.username,
-      profilePicUrl: profile.profilePicUrl,
-      accountType: profile.accountType,
-      accessTokenEncrypted: encryptedToken,
-      tokenExpiresAt: profile.expiresAt,
-      lastRefreshedAt: now,
-      isActive: 1,
-      createdAt: now,
-    });
+    const baseSlug =
+      profile.username.toLowerCase().replace(/[^a-z0-9._]/g, '') ||
+      `creator_${igAccountId.slice(0, 6)}`;
+    const [slugTaken] = await db
+      .select({ id: linkInBioPages.id })
+      .from(linkInBioPages)
+      .where(eq(linkInBioPages.slug, baseSlug))
+      .limit(1);
+    const initialSlug = slugTaken
+      ? `${baseSlug.slice(0, 34)}_${igAccountId.slice(0, 5)}`
+      : baseSlug;
 
-    const baseSlug = profile.username.toLowerCase().replace(/[^a-z0-9._]/g, '');
     await db
       .insert(linkInBioPages)
       .values({
         id: crypto.randomUUID(),
         userId,
         igAccountId,
-        slug: baseSlug || `creator_${igAccountId.slice(0, 6)}`,
+        slug: initialSlug,
         displayName: `@${profile.username}`,
         bioText: 'Links and guides',
         avatarUrl: profile.profilePicUrl,
@@ -379,8 +476,8 @@ export async function completeInstagramOAuth(
   // subscription means no events will ever arrive — surface it so the
   // user sees the error on the connect redirect and can retry, instead
   // of a dashboard that looks connected but never fires.
-  const graphBaseUrl = resolveGraphBaseUrl(config);
-  const subRes = await fetch(
+  const graphBaseUrl = resolveGraphBaseUrl(config, tokenMode);
+  const subRes = await fetchWithTimeout(
     `${graphBaseUrl}/${config.metaGraphVersion}/${encodeURIComponent(
       profile.igScopedUserId,
     )}/subscribed_apps?subscribed_fields=comments,messages&access_token=${encodeURIComponent(
@@ -407,8 +504,8 @@ export async function runDailyMaintenanceCron(
   let refreshed = 0;
   let deactivated = 0;
 
-  // Unified Login uses System User Access Tokens (no ig_refresh_token needed)
-  if (!config.metaLoginConfigId) {
+  try {
+    // Only standalone Instagram tokens use ig_refresh_token; Unified SUATs do not.
     const refreshCutoff = now - TOKEN_REFRESH_THRESHOLD_MS;
     const staleAccounts = await db
       .select()
@@ -416,6 +513,7 @@ export async function runDailyMaintenanceCron(
       .where(
         and(
           eq(igAccounts.isActive, 1),
+          eq(igAccounts.tokenMode, 'instagram'),
           lt(igAccounts.lastRefreshedAt, refreshCutoff),
         ),
       );
@@ -430,7 +528,7 @@ export async function runDailyMaintenanceCron(
           `https://graph.instagram.com/refresh_access_token` +
           `?grant_type=ig_refresh_token` +
           `&access_token=${encodeURIComponent(currentToken)}`;
-        const res = await fetch(url);
+        const res = await fetchWithTimeout(url);
         if (!res.ok) {
           if (res.status === 400 || res.status === 401) {
             await db
@@ -438,6 +536,13 @@ export async function runDailyMaintenanceCron(
               .set({ isActive: 0 })
               .where(eq(igAccounts.id, acct.id));
             deactivated += 1;
+            console.warn(
+              `[cron] Deactivated @${acct.username} (${acct.id}) after token refresh HTTP ${res.status}`,
+            );
+          } else {
+            console.warn(
+              `[cron] Token refresh HTTP ${res.status} for @${acct.username} (${acct.id})`,
+            );
           }
           continue;
         }
@@ -458,24 +563,52 @@ export async function runDailyMaintenanceCron(
           })
           .where(eq(igAccounts.id, acct.id));
         refreshed += 1;
-      } catch {
-        // Skip on transient network error
+      } catch (err) {
+        console.warn(
+          `[cron] Token refresh failed for @${acct.username} (${acct.id}):`,
+          err,
+        );
+      }
+    }
+  } finally {
+    const cleanups: Array<[string, () => Promise<unknown>]> = [
+      [
+        'processed_events',
+        () =>
+          db
+            .delete(processedEvents)
+            .where(lt(processedEvents.createdAt, now - EVENT_DEDUP_RETENTION_MS)),
+      ],
+      [
+        'recent_activity_logs',
+        () =>
+          db
+            .delete(recentActivityLogs)
+            .where(lt(recentActivityLogs.createdAt, now - ACTIVITY_LOG_RETENTION_MS)),
+      ],
+      [
+        'rate_counters',
+        () =>
+          db
+            .delete(rateCounters)
+            .where(lt(rateCounters.windowStart, now - 7 * 24 * 60 * 60 * 1000)),
+      ],
+      [
+        'auth_attempts',
+        () =>
+          db
+            .delete(authAttempts)
+            .where(lt(authAttempts.createdAt, now - 30 * 24 * 60 * 60 * 1000)),
+      ],
+    ];
+    for (const [label, runCleanup] of cleanups) {
+      try {
+        await runCleanup();
+      } catch (err) {
+        console.warn(`[cron] Cleanup failed for ${label}:`, err);
       }
     }
   }
-
-  await db
-    .delete(processedEvents)
-    .where(lt(processedEvents.createdAt, now - EVENT_DEDUP_RETENTION_MS));
-  await db
-    .delete(recentActivityLogs)
-    .where(lt(recentActivityLogs.createdAt, now - ACTIVITY_LOG_RETENTION_MS));
-  await db
-    .delete(rateCounters)
-    .where(lt(rateCounters.windowStart, now - 7 * 24 * 60 * 60 * 1000));
-  await db
-    .delete(authAttempts)
-    .where(lt(authAttempts.createdAt, now - 30 * 24 * 60 * 60 * 1000));
 
   return { refreshed, deactivated };
 }

@@ -23,9 +23,11 @@ import { Grid, GridSpan } from '@astryxdesign/core/Grid';
 import { VStack } from '@astryxdesign/core/VStack';
 import { HStack } from '@astryxdesign/core/HStack';
 import { Thumbnail } from '@astryxdesign/core/Thumbnail';
+import { useAnnounce } from '@astryxdesign/core/hooks';
 import { apiFetch, type AuthMeResponse } from '../lib/api';
 import { BrandLogo } from '../components/BrandLogo';
 import { Notice } from '../components/Notice';
+import { QueryError } from '../components/QueryError';
 
 interface RuleItem {
   id: string;
@@ -71,6 +73,7 @@ export function AutomationsPage({
   selectedAccountId: string;
 }) {
   const qc = useQueryClient();
+  const announce = useAnnounce();
   const [searchParams, setSearchParams] = useSearchParams();
   const [showBuilder, setShowBuilder] = useState(
     () => searchParams.get('new') === '1',
@@ -110,7 +113,12 @@ export function AutomationsPage({
     }
   }, [searchParams, setSearchParams]);
 
-  const { data: rulesData, isLoading: rulesLoading } = useQuery({
+  const {
+    data: rulesData,
+    isLoading: rulesLoading,
+    isError: rulesError,
+    refetch: refetchRules,
+  } = useQuery({
     queryKey: ['rules', selectedAccountId],
     queryFn: () =>
       apiFetch<{ rules: RuleItem[] }>(
@@ -119,7 +127,7 @@ export function AutomationsPage({
     enabled: Boolean(selectedAccountId),
   });
 
-  const { data: mediaData } = useQuery({
+  const { data: mediaData, isError: mediaError } = useQuery({
     queryKey: ['ig-media', selectedAccountId],
     queryFn: () =>
       apiFetch<{ media: MediaItem[] }>(
@@ -165,6 +173,7 @@ export function AutomationsPage({
       setError(null);
       setShowBuilder(false);
       setNotice({ kind: 'success', text: `Rule "${name}" is live.` });
+      announce(`Rule ${name} created and activated.`);
       void qc.invalidateQueries({ queryKey: ['rules', selectedAccountId] });
     },
     onError: (err) => {
@@ -179,10 +188,14 @@ export function AutomationsPage({
         body: JSON.stringify({ isEnabled }),
       }),
     onSuccess: (_res, vars) => {
+      const msg = vars.isEnabled
+        ? 'Automation rule enabled.'
+        : 'Automation rule paused.';
       setNotice({
         kind: 'success',
-        text: vars.isEnabled ? 'Automation rule enabled.' : 'Automation rule paused.',
+        text: msg,
       });
+      announce(msg);
       void qc.invalidateQueries({ queryKey: ['rules', selectedAccountId] });
     },
     onError: (err) => {
@@ -198,6 +211,7 @@ export function AutomationsPage({
     onSuccess: () => {
       setDeleteTarget(null);
       setNotice({ kind: 'success', text: 'Automation rule deleted.' });
+      announce('Automation rule deleted.');
       void qc.invalidateQueries({ queryKey: ['rules', selectedAccountId] });
     },
     onError: (err) => {
@@ -223,19 +237,53 @@ export function AutomationsPage({
     .split(',')
     .map((kw) => kw.trim())
     .filter(Boolean);
+  const parsedReplies = publicRepliesText
+    .split('\n')
+    .map((r) => r.trim())
+    .filter(Boolean);
   const missingKeywords = matchType !== 'any' && parsedKeywords.length === 0;
+  const tooManyKeywords = parsedKeywords.length > 25;
+  const keywordTooLong = parsedKeywords.some((kw) => kw.length > 60);
+  const tooManyReplies =
+    triggerType === 'comment' && parsedReplies.length > me.limits.maxPublicReplies;
+  const replyTooLong =
+    triggerType === 'comment' && parsedReplies.some((r) => r.length > 200);
   const buttonIncomplete =
     Boolean(btnTitle.trim()) !== Boolean(btnUrl.trim());
+  const buttonUrlInvalid = (() => {
+    if (!btnUrl.trim()) return false;
+    try {
+      const u = new URL(btnUrl.trim());
+      return u.protocol !== 'https:' && u.protocol !== 'http:';
+    } catch {
+      return true;
+    }
+  })();
   const canSave =
     name.trim().length > 0 &&
     dmText.trim().length > 0 &&
     !missingKeywords &&
-    !buttonIncomplete;
+    !tooManyKeywords &&
+    !keywordTooLong &&
+    !tooManyReplies &&
+    !replyTooLong &&
+    !buttonIncomplete &&
+    !buttonUrlInvalid;
   const saveHint = missingKeywords
     ? 'Add at least one keyword for this match mode.'
-    : buttonIncomplete
-      ? 'Button label and URL must both be set.'
-      : 'Add a rule name and DM text to save.';
+    : tooManyKeywords
+      ? 'Maximum 25 keywords per rule.'
+      : keywordTooLong
+        ? 'Each keyword can be at most 60 characters.'
+        : tooManyReplies
+          ? `Your plan allows up to ${me.limits.maxPublicReplies} public reply templates.`
+          : replyTooLong
+            ? 'Each public reply can be at most 200 characters.'
+            : buttonIncomplete
+              ? 'Button label and URL must both be set.'
+              : buttonUrlInvalid
+                ? 'Button URL must start with https:// or http://.'
+                : 'Add a rule name and DM text to save.';
   const mediaWithImages = (mediaData?.media ?? []).filter(
     (m) => m.thumbnail_url || m.media_url,
   );
@@ -266,6 +314,7 @@ export function AutomationsPage({
       {notice && (
         <Banner
           status={notice.kind}
+          role={notice.kind === 'error' ? 'alert' : undefined}
           title={notice.kind === 'success' ? 'Done' : 'Something went wrong'}
           description={notice.text}
           isDismissable
@@ -290,7 +339,12 @@ export function AutomationsPage({
                 <Heading level={2}>Create automation rule</Heading>
 
                 {error && (
-                  <Banner status="error" title="Could not save rule" description={error} />
+                  <Banner
+                    status="error"
+                    role="alert"
+                    title="Could not save rule"
+                    description={error}
+                  />
                 )}
 
                 <VStack gap={3}>
@@ -332,6 +386,13 @@ export function AutomationsPage({
                         onChange={(val) => setMediaId(val)}
                         width="100%"
                       />
+                      {mediaError && (
+                        <Banner
+                          status="warning"
+                          title="Could not load recent posts"
+                          description="You can still paste a Media ID manually or target any post."
+                        />
+                      )}
                       {mediaWithImages.length > 0 && (
                         <HStack gap={2} isScrollable>
                           {mediaWithImages.slice(0, 8).map((m) => {
@@ -432,7 +493,7 @@ export function AutomationsPage({
                       type="url"
                       placeholder="https://your-link.example"
                       value={btnUrl}
-                      onChange={(val) => setBtnUrl(val)}
+                      onChange={(val) => setBtnUrl(val.slice(0, 500))}
                       width="100%"
                     />
                   </Grid>
@@ -551,6 +612,11 @@ export function AutomationsPage({
           <Skeleton height={160} />
           <Skeleton height={160} index={1} />
         </Grid>
+      ) : rulesError ? (
+        <QueryError
+          title="Unable to load automation rules"
+          onRetry={() => void refetchRules()}
+        />
       ) : !(rulesData?.rules ?? []).length ? (
         <Card padding={8}>
           <EmptyState

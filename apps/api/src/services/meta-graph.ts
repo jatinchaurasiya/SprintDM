@@ -2,7 +2,12 @@ import { META_GRAPH_VERSION } from '@sprintdm/shared';
 import type { DmButton } from '@sprintdm/shared';
 import type { AppConfig } from '../adapters/types.js';
 
-export function resolveGraphBaseUrl(config: Pick<AppConfig, 'metaLoginConfigId'>): string {
+export function resolveGraphBaseUrl(
+  config: Pick<AppConfig, 'metaLoginConfigId'>,
+  tokenMode?: 'instagram' | 'unified',
+): string {
+  if (tokenMode === 'unified') return 'https://graph.facebook.com';
+  if (tokenMode === 'instagram') return 'https://graph.instagram.com';
   return config.metaLoginConfigId
     ? 'https://graph.facebook.com'
     : 'https://graph.instagram.com';
@@ -261,5 +266,20 @@ export async function publishMediaContainer(
       'Content-Type': 'application/json',
     },
     body: JSON.stringify({ creation_id: creationId }),
+  });
+}
+
+export async function unsubscribeApp(
+  igUserId: string,
+  accessToken: string,
+  version = META_GRAPH_VERSION,
+  graphBaseUrl = 'https://graph.instagram.com',
+): Promise<void> {
+  const url =
+    `${graphBaseUrl}/${version}/${encodeURIComponent(igUserId)}/subscribed_apps` +
+    `?access_token=${encodeURIComponent(accessToken)}`;
+  await fetch(url, {
+    method: 'DELETE',
+    signal: AbortSignal.timeout(10_000),
   });
 }

@@ -18,12 +18,13 @@ import { ProgressBar } from '@astryxdesign/core/ProgressBar';
 import { StatusDot } from '@astryxdesign/core/StatusDot';
 import { EmptyState } from '@astryxdesign/core/EmptyState';
 import { Skeleton } from '@astryxdesign/core/Skeleton';
-import { AlertDialog } from '@astryxdesign/core/AlertDialog';
+import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog';
 import { Grid } from '@astryxdesign/core/Grid';
 import { VStack } from '@astryxdesign/core/VStack';
 import { HStack } from '@astryxdesign/core/HStack';
 import { List, ListItem } from '@astryxdesign/core/List';
 import { apiFetch, type AuthMeResponse } from '../lib/api';
+import { QueryError } from '../components/QueryError';
 
 interface ScheduledPost {
   id: string;
@@ -51,6 +52,12 @@ const STATUS_LABELS: Record<string, string> = {
   failed: 'Failed',
 };
 
+function toLocalIsoDateTime(ms: number): ISODateTimeString {
+  const d = new Date(ms);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}` as ISODateTimeString;
+}
+
 export function SchedulerPage({
   me,
   selectedAccountId,
@@ -68,8 +75,9 @@ export function SchedulerPage({
     text: string;
   } | null>(null);
   const [cancelTarget, setCancelTarget] = useState<ScheduledPost | null>(null);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
 
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, isError, refetch } = useQuery({
     queryKey: ['scheduler', selectedAccountId],
     queryFn: () =>
       apiFetch<{ posts: ScheduledPost[] }>(
@@ -123,16 +131,25 @@ export function SchedulerPage({
       if (!putRes.ok) throw new Error('Media upload failed');
 
       setStatusState({ kind: 'info', text: 'Scheduling post' });
-      await apiFetch('/api/scheduler', {
-        method: 'POST',
-        body: JSON.stringify({
-          igAccountId: selectedAccountId,
-          mediaType,
-          r2Keys: [r2Key],
-          caption,
-          scheduledAt: new Date(dateTime).getTime(),
-        }),
-      });
+      try {
+        await apiFetch('/api/scheduler', {
+          method: 'POST',
+          body: JSON.stringify({
+            igAccountId: selectedAccountId,
+            mediaType,
+            r2Keys: [r2Key],
+            caption,
+            scheduledAt: new Date(dateTime).getTime(),
+          }),
+        });
+      } catch (err) {
+        // Clean up the orphaned R2 object if creating the post fails.
+        await apiFetch(
+          `/api/scheduler/uploads?key=${encodeURIComponent(r2Key)}`,
+          { method: 'DELETE' },
+        ).catch(() => {});
+        throw err;
+      }
     },
     onSuccess: () => {
       setStatusState({
@@ -155,8 +172,14 @@ export function SchedulerPage({
     mutationFn: (id: string) =>
       apiFetch(`/api/scheduler/${id}`, { method: 'DELETE' }),
     onSuccess: () => {
+      setDeleteError(null);
       setCancelTarget(null);
       void qc.invalidateQueries({ queryKey: ['scheduler', selectedAccountId] });
+    },
+    onError: (err) => {
+      setDeleteError(
+        err instanceof Error ? err.message : 'Could not cancel scheduled post',
+      );
     },
   });
 
@@ -189,7 +212,7 @@ export function SchedulerPage({
             <Heading level={2}>New scheduled post</Heading>
           </HStack>
 
-          <Grid columns={{ minWidth: 220, max: 2 }} gap={4}>
+          <Grid columns={{ minWidth: 300, max: 2 }} gap={4}>
             <VStack gap={2}>
               <Text type="label" weight="medium">
                 Media format
@@ -210,8 +233,14 @@ export function SchedulerPage({
 
             <DateTimeInput
               label="Publish date and time"
+              description="Local timezone — pick a date and choose or type a time"
               isRequired
-              min={new Date(Date.now() - 60_000).toISOString().slice(0, 16) as ISODateTimeString}
+              hasClear
+              presentation="adaptive-bottom-sheet"
+              timeOptionInterval={15}
+              placeholder="Pick date"
+              timePlaceholder="Pick time"
+              min={toLocalIsoDateTime(Date.now() - 60_000)}
               value={(dateTime || undefined) as ISODateTimeString | undefined}
               onChange={(val) => setDateTime(val ?? '')}
               width="100%"
@@ -242,16 +271,18 @@ export function SchedulerPage({
 
           <TextArea
             label="Caption and hashtags"
+            description={`${caption.length} / 2,200 characters`}
             placeholder="Write your caption and the trigger keyword for comments"
             rows={3}
             value={caption}
-            onChange={(val) => setCaption(val)}
+            onChange={(val) => setCaption(val.slice(0, 2200))}
             width="100%"
           />
 
           {statusState && (
             <Banner
               status={statusState.kind}
+              role={statusState.kind === 'error' ? 'alert' : undefined}
               title={
                 statusState.kind === 'error'
                   ? 'Scheduling failed'
@@ -293,6 +324,11 @@ export function SchedulerPage({
               <Skeleton height={56} />
               <Skeleton height={56} index={1} />
             </VStack>
+          ) : isError ? (
+            <QueryError
+              title="Unable to load scheduled posts"
+              onRetry={() => void refetch()}
+            />
           ) : !(data?.posts ?? []).length ? (
             <EmptyState
               isCompact
@@ -301,76 +337,145 @@ export function SchedulerPage({
             />
           ) : (
             <List hasDividers density="balanced">
-              {(data?.posts ?? []).map((post) => (
-                <ListItem
-                  key={post.id}
-                  startContent={
-                    <StatusDot
-                      variant={getStatusVariant(post.status)}
-                      label={STATUS_LABELS[post.status] ?? post.status}
-                    />
-                  }
-                  label={
-                    <HStack gap={2} align="center">
-                      <Text weight="medium">
-                        {post.mediaType === 'REELS' ? 'Instagram Reel' : 'Feed Image'}
-                      </Text>
-                      <Text type="supporting" color="secondary">
-                        {STATUS_LABELS[post.status] ?? post.status}
-                      </Text>
-                    </HStack>
-                  }
-                  description={
-                    <VStack gap={0.5}>
-                      <Text type="supporting" color="secondary" hasTabularNumbers>
-                        {new Date(post.scheduledAt).toLocaleString(undefined, {
-                          dateStyle: 'medium',
-                          timeStyle: 'short',
-                        })}
-                      </Text>
-                      {post.caption && (
-                        <Text type="supporting" color="secondary" maxLines={1}>
-                          {post.caption}
-                        </Text>
-                      )}
-                      {post.errorMessage && (
-                        <Text type="supporting" color="secondary" maxLines={2}>
-                          {post.errorMessage}
-                        </Text>
-                      )}
-                    </VStack>
-                  }
-                  endContent={
-                    post.status === 'scheduled' ? (
-                      <IconButton
-                        variant="ghost"
-                        size="sm"
-                        label="Cancel scheduled post"
-                        icon={<Trash2 size={15} strokeWidth={1.5} />}
-                        onClick={() => setCancelTarget(post)}
+              {(data?.posts ?? []).map((post) => {
+                const formattedWhen = new Date(post.scheduledAt).toLocaleString(
+                  undefined,
+                  { dateStyle: 'medium', timeStyle: 'short' },
+                );
+                const postKindLabel =
+                  post.mediaType === 'REELS' ? 'Instagram Reel' : 'Feed Image';
+                const cancelLabel = post.caption
+                  ? `Cancel ${postKindLabel} scheduled for ${formattedWhen}: ${post.caption.slice(0, 30)}`
+                  : `Cancel ${postKindLabel} scheduled for ${formattedWhen}`;
+                return (
+                  <ListItem
+                    key={post.id}
+                    startContent={
+                      <StatusDot
+                        variant={getStatusVariant(post.status)}
+                        label={STATUS_LABELS[post.status] ?? post.status}
                       />
-                    ) : undefined
-                  }
-                />
-              ))}
+                    }
+                    label={
+                      <HStack gap={2} align="center">
+                        <Text weight="medium">{postKindLabel}</Text>
+                        <Text type="supporting" color="secondary">
+                          {STATUS_LABELS[post.status] ?? post.status}
+                        </Text>
+                      </HStack>
+                    }
+                    description={
+                      <VStack gap={0.5}>
+                        <Text type="supporting" color="secondary" hasTabularNumbers>
+                          {formattedWhen}
+                        </Text>
+                        {post.caption && (
+                          <Text type="supporting" color="secondary" maxLines={1}>
+                            {post.caption}
+                          </Text>
+                        )}
+                        {post.errorMessage && (
+                          <Text type="supporting" color="secondary" maxLines={2}>
+                            {post.errorMessage}
+                          </Text>
+                        )}
+                      </VStack>
+                    }
+                    endContent={
+                      post.status === 'scheduled' ? (
+                        <IconButton
+                          variant="ghost"
+                          size="sm"
+                          label={cancelLabel}
+                          icon={<Trash2 size={15} strokeWidth={1.5} />}
+                          onClick={() => {
+                            setDeleteError(null);
+                            setCancelTarget(post);
+                          }}
+                        />
+                      ) : undefined
+                    }
+                  />
+                );
+              })}
             </List>
           )}
         </VStack>
       </Card>
 
-      <AlertDialog
+      <Dialog
         isOpen={Boolean(cancelTarget)}
         onOpenChange={(open) => {
-          if (!open) setCancelTarget(null);
+          if (!open) {
+            setDeleteError(null);
+            setCancelTarget(null);
+          }
         }}
-        title="Cancel scheduled post"
-        description="Remove this post from your publishing queue? Uploaded media will no longer be published."
-        actionLabel="Cancel post"
-        isActionLoading={deleteMutation.isPending}
-        onAction={() => {
-          if (cancelTarget) deleteMutation.mutate(cancelTarget.id);
-        }}
-      />
+        purpose="info"
+        padding={6}
+      >
+        <VStack gap={4}>
+          <DialogHeader
+            title="Cancel scheduled post"
+            subtitle={
+              cancelTarget
+                ? `${cancelTarget.mediaType === 'REELS' ? 'Instagram Reel' : 'Feed Image'} · ${new Date(
+                    cancelTarget.scheduledAt,
+                  ).toLocaleString(undefined, {
+                    dateStyle: 'medium',
+                    timeStyle: 'short',
+                  })}`
+                : undefined
+            }
+            onOpenChange={(open) => {
+              if (!open) {
+                setDeleteError(null);
+                setCancelTarget(null);
+              }
+            }}
+          />
+          <VStack gap={3}>
+            {cancelTarget?.caption && (
+              <Text type="supporting" color="secondary" maxLines={2}>
+                “{cancelTarget.caption}”
+              </Text>
+            )}
+            <Text type="body">
+              Remove this post from your publishing queue? Uploaded media will be
+              deleted and will no longer publish.
+            </Text>
+            {deleteError && (
+              <Banner
+                status="error"
+                role="alert"
+                title="Could not cancel post"
+                description={deleteError}
+              />
+            )}
+          </VStack>
+          <HStack gap={3} justify="end">
+            <Button
+              variant="ghost"
+              size="md"
+              label="Keep post"
+              isDisabled={deleteMutation.isPending}
+              onClick={() => {
+                setDeleteError(null);
+                setCancelTarget(null);
+              }}
+            />
+            <Button
+              variant="destructive"
+              size="md"
+              label="Cancel post"
+              isLoading={deleteMutation.isPending}
+              onClick={() => {
+                if (cancelTarget) deleteMutation.mutate(cancelTarget.id);
+              }}
+            />
+          </HStack>
+        </VStack>
+      </Dialog>
     </VStack>
   );
 }

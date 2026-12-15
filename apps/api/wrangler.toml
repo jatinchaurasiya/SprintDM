@@ -7,7 +7,6 @@ compatibility_flags = ["nodejs_compat"]
 RUNTIME_TARGET = "cloudflare"
 APP_URL = "https://app.sprintdm.site"
 API_URL = "https://api.sprintdm.site"
-PUBLIC_BIO_BASE_URL = "https://sprintdm.site/@"
 META_OAUTH_REDIRECT_URI = "https://api.sprintdm.site/api/ig/callback"
 META_GRAPH_VERSION = "v21.0"
 R2_BUCKET_NAME = "sprintdm-media"

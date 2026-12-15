@@ -21,6 +21,7 @@ export const users = sqliteTable('users', {
   dodoCustomerId: text('dodo_customer_id'),
   dodoPaymentId: text('dodo_payment_id'),
   upgradedAt: integer('upgraded_at'),
+  tokenVersion: integer('token_version').notNull().default(0),
   createdAt: integer('created_at').notNull(),
   updatedAt: integer('updated_at').notNull(),
 });
@@ -37,6 +38,9 @@ export const igAccounts = sqliteTable(
     profilePicUrl: text('profile_pic_url'),
     accountType: text('account_type', { enum: ['CREATOR', 'BUSINESS'] }).notNull(),
     accessTokenEncrypted: text('access_token_encrypted').notNull(),
+    tokenMode: text('token_mode', { enum: ['instagram', 'unified'] })
+      .notNull()
+      .default('instagram'),
     tokenExpiresAt: integer('token_expires_at').notNull(),
     lastRefreshedAt: integer('last_refreshed_at').notNull(),
     isActive: integer('is_active').notNull().default(1),

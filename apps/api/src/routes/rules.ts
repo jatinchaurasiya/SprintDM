@@ -8,6 +8,7 @@ import {
 } from '@sprintdm/shared';
 import type { HonoVariables } from '../adapters/types.js';
 import { users, igAccounts, automationRules } from '../db/schema.js';
+import { safeJsonParse } from '../lib/db-errors.js';
 import { requireAuth } from '../lib/session.js';
 import { invalidateAccountCache } from '../services/automation.js';
 
@@ -25,10 +26,18 @@ function serializeRule(r: typeof automationRules.$inferSelect) {
     mediaThumbnailUrl: r.mediaThumbnailUrl,
     mediaCaptionPreview: r.mediaCaptionPreview,
     matchType: r.matchType,
-    keywords: JSON.parse(r.keywordsJson) as string[],
-    publicReplies: JSON.parse(r.publicRepliesJson) as string[],
+    keywords: safeJsonParse<string[]>(r.keywordsJson, [], `rule:${r.id}.keywords`),
+    publicReplies: safeJsonParse<string[]>(
+      r.publicRepliesJson,
+      [],
+      `rule:${r.id}.publicReplies`,
+    ),
     dmText: r.dmText,
-    dmButtons: JSON.parse(r.dmButtonsJson),
+    dmButtons: safeJsonParse<Array<{ title: string; url: string }>>(
+      r.dmButtonsJson,
+      [],
+      `rule:${r.id}.dmButtons`,
+    ),
     requireFollowGate: r.requireFollowGate === 1,
     followGatePrompt: r.followGatePrompt,
     notFollowingMessage: r.notFollowingMessage,

@@ -19,7 +19,6 @@ function loadConfig(): AppConfig {
     runtimeTarget: 'vps',
     appUrl: process.env.APP_URL ?? 'https://app.sprintdm.site',
     apiUrl: process.env.API_URL ?? 'https://api.sprintdm.site',
-    publicBioBaseUrl: process.env.PUBLIC_BIO_BASE_URL ?? 'https://sprintdm.site/@',
     jwtSecret: process.env.JWT_SECRET ?? '',
     tokenEncryptionKey: process.env.TOKEN_ENCRYPTION_KEY ?? '',
     instagramAppId: process.env.INSTAGRAM_APP_ID ?? '',
@@ -59,6 +58,7 @@ mkdirSync(dirname(dbPath), { recursive: true });
 const sqlite = new Database(dbPath);
 sqlite.pragma('journal_mode = WAL');
 sqlite.pragma('synchronous = NORMAL');
+sqlite.pragma('foreign_keys = ON');
 const db = createSqliteDb(sqlite);
 
 const redisUrl = process.env.REDIS_URL ?? 'redis://127.0.0.1:6379';

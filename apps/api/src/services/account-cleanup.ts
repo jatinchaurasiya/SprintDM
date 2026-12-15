@@ -1,0 +1,146 @@
+import { eq, inArray } from 'drizzle-orm';
+import type { AppConfig, RuntimeAdapters } from '../adapters/types.js';
+import type { AppDb } from '../db/index.js';
+import {
+  automationRules,
+  dailyAnalytics,
+  igAccounts,
+  linkInBioLinks,
+  linkInBioPages,
+  monthlyUsage,
+  payments,
+  recentActivityLogs,
+  scheduledPosts,
+  users,
+} from '../db/schema.js';
+import { decryptSecret } from '../lib/crypto.js';
+import { safeJsonParse } from '../lib/db-errors.js';
+import { deleteR2Objects } from '../lib/r2.js';
+import { invalidateAccountCache } from './automation.js';
+import { resolveGraphBaseUrl, unsubscribeApp } from './meta-graph.js';
+
+export interface IgAccountTarget {
+  id: string;
+  userId: string;
+  igUserId: string;
+  accessTokenEncrypted: string;
+  tokenMode: 'instagram' | 'unified';
+}
+
+/**
+ * Cleanly remove one Instagram account and all data scoped to it:
+ * R2 scheduled media, Meta webhook subscription (best-effort), bio links/page,
+ * automation rules, scheduled posts, daily analytics, activity logs, and cache.
+ * When `purgeOrphanedIgUsers` is true (Meta data-deletion / deauthorize),
+ * Instagram-only user records with no remaining accounts are also deleted.
+ */
+export async function deleteInstagramAccountData(
+  db: AppDb,
+  config: AppConfig,
+  adapters: RuntimeAdapters,
+  account: IgAccountTarget,
+  opts: { purgeOrphanedIgUsers?: boolean; unsubscribeMeta?: boolean } = {},
+): Promise<void> {
+  // 1. Collect and delete R2 scheduled media objects
+  const postRows = await db
+    .select({ r2KeysJson: scheduledPosts.r2KeysJson })
+    .from(scheduledPosts)
+    .where(eq(scheduledPosts.igAccountId, account.id));
+  const r2Keys = postRows.flatMap((row) => {
+    const parsed = safeJsonParse<unknown>(
+      row.r2KeysJson,
+      [],
+      `scheduled_posts:${account.id}`,
+    );
+    return Array.isArray(parsed)
+      ? parsed.filter((k): k is string => typeof k === 'string')
+      : [];
+  });
+  if (r2Keys.length > 0) {
+    await deleteR2Objects(config, r2Keys).catch(() => {});
+  }
+
+  // 2. Best-effort Meta webhook unsubscribe
+  if (opts.unsubscribeMeta) {
+    try {
+      const token = await decryptSecret(
+        account.accessTokenEncrypted,
+        config.tokenEncryptionKey,
+      );
+      await unsubscribeApp(
+        account.igUserId,
+        token,
+        config.metaGraphVersion,
+        resolveGraphBaseUrl(config, account.tokenMode),
+      );
+    } catch {
+      // Token may already be expired/revoked; never block disconnect/deletion.
+    }
+  }
+
+  // 3. Explicitly delete child rows (do not rely solely on SQLite FK pragma)
+  const bioPages = await db
+    .select({ id: linkInBioPages.id })
+    .from(linkInBioPages)
+    .where(eq(linkInBioPages.igAccountId, account.id));
+  const pageIds = bioPages.map((p) => p.id);
+  if (pageIds.length > 0) {
+    await db
+      .delete(linkInBioLinks)
+      .where(inArray(linkInBioLinks.pageId, pageIds));
+  }
+  await db
+    .delete(linkInBioPages)
+    .where(eq(linkInBioPages.igAccountId, account.id));
+  await db
+    .delete(automationRules)
+    .where(eq(automationRules.igAccountId, account.id));
+  await db
+    .delete(scheduledPosts)
+    .where(eq(scheduledPosts.igAccountId, account.id));
+  await db
+    .delete(dailyAnalytics)
+    .where(eq(dailyAnalytics.igAccountId, account.id));
+  await db
+    .delete(recentActivityLogs)
+    .where(eq(recentActivityLogs.igAccountId, account.id));
+  await db.delete(igAccounts).where(eq(igAccounts.id, account.id));
+
+  await invalidateAccountCache(adapters, account.igUserId);
+
+  // 4. For Meta data-deletion/deauthorize, remove Instagram-only users who have
+  //    no remaining IG accounts and no email/Google login credentials.
+  if (opts.purgeOrphanedIgUsers) {
+    const remainingAccounts = await db
+      .select({ id: igAccounts.id })
+      .from(igAccounts)
+      .where(eq(igAccounts.userId, account.userId))
+      .limit(1);
+    if (remainingAccounts.length === 0) {
+      const [user] = await db
+        .select({
+          id: users.id,
+          email: users.email,
+          googleId: users.googleId,
+          authProvider: users.authProvider,
+        })
+        .from(users)
+        .where(eq(users.id, account.userId))
+        .limit(1);
+      if (
+        user &&
+        user.authProvider === 'instagram' &&
+        !user.email &&
+        !user.googleId
+      ) {
+        await db.delete(monthlyUsage).where(eq(monthlyUsage.userId, user.id));
+        await db.delete(payments).where(eq(payments.userId, user.id));
+        await db.delete(dailyAnalytics).where(eq(dailyAnalytics.userId, user.id));
+        await db
+          .delete(recentActivityLogs)
+          .where(eq(recentActivityLogs.userId, user.id));
+        await db.delete(users).where(eq(users.id, user.id));
+      }
+    }
+  }
+}

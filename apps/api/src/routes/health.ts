@@ -1,8 +1,9 @@
-import { Hono } from 'hono';
+import { Hono, type Context } from 'hono';
 import { sql, eq } from 'drizzle-orm';
 import type { HonoVariables } from '../adapters/types.js';
 import { igAccounts } from '../db/schema.js';
 import { verifyAndParseMetaSignedRequest } from '../lib/crypto.js';
+import { deleteInstagramAccountData } from '../services/account-cleanup.js';
 
 export const healthRoutes = new Hono<{ Variables: HonoVariables }>();
 
@@ -26,38 +27,77 @@ healthRoutes.get('/health', async (c) => {
   }
 });
 
+const LEGAL_SHELL_STYLE = `body{font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;max-width:760px;margin:48px auto;padding:0 20px 64px;line-height:1.65;color:#18181b;background:#fafafa}h1{font-size:1.75rem;margin-bottom:4px}h2{font-size:1.15rem;margin-top:28px;margin-bottom:8px}.meta{color:#52525b;font-size:.9rem;margin-bottom:24px}ul{padding-left:20px}li{margin-bottom:6px}a{color:#5c1fff}`;
+
 healthRoutes.get('/privacy', (c) => {
   return c.html(`<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><title>SprintDM Privacy Policy</title>
-<style>body{font-family:system-ui,sans-serif;max-width:720px;margin:40px auto;padding:0 20px;line-height:1.6;color:#18181b}</style></head>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SprintDM Privacy Policy</title>
+<style>${LEGAL_SHELL_STYLE}</style></head>
 <body>
 <h1>SprintDM Privacy Policy</h1>
-<p>Effective Date: December 2026 | Domain: sprintdm.site</p>
-<p>SprintDM connects to Instagram via Meta's official Instagram API with Instagram Login. We store only your Instagram user ID, username, encrypted OAuth access token (AES-256-GCM), automation rules, scheduled post metadata, and aggregated daily analytics.</p>
-<p>We never sell creator data or DM recipient data. You may disconnect your Instagram account at any time from Settings or via Meta's Apps and Websites settings to immediately revoke and delete stored tokens.</p>
-<p>Contact: support@sprintdm.site</p>
+<p class="meta">Effective Date: December 2026 &middot; Domain: sprintdm.site &middot; Contact: <a href="mailto:support@sprintdm.site">support@sprintdm.site</a></p>
+
+<h2>1. Information We Collect</h2>
+<ul>
+  <li><strong>Account &amp; Sign-In Data:</strong> When you create an account via email or Google Sign-In, we store your name, email address, Google subject ID (if used), and PBKDF2-SHA256 password hash (if email sign-up is used).</li>
+  <li><strong>Instagram Account Data:</strong> When you connect a Creator or Business Instagram account via Meta's official Instagram Login OAuth, we store your Instagram scoped user ID, username, account type, profile picture URL, and your OAuth access token encrypted at rest with AES-256-GCM.</li>
+  <li><strong>Creator Content &amp; Rules:</strong> Automation rules you configure (keywords, public reply templates, DM messages, link buttons), Link-in-Bio page configuration and links, and media uploaded temporarily for scheduled posts.</li>
+  <li><strong>Operational &amp; Analytics Data:</strong> Aggregated daily event counts (comments matched, DMs sent, Follow-Gate outcomes, Link-in-Bio clicks), recent automation activity logs (commenter username and matched trigger text), webhook deduplication keys, and hashed IP/email sign-in rate-limit records.</li>
+</ul>
+
+<h2>2. How We Use Meta Permissions</h2>
+<ul>
+  <li><code>instagram_business_basic</code> — Read your Instagram username, profile picture, account type, and media list for rule targeting.</li>
+  <li><code>instagram_business_manage_comments</code> — Receive comment webhooks and post public replies when a comment matches your rule.</li>
+  <li><code>instagram_business_manage_messages</code> — Receive story-reply / DM webhooks, verify follow status when Follow-Gate is enabled, and send automated DMs you configured.</li>
+  <li><code>instagram_business_content_publish</code> — Publish your scheduled image, Reel, or carousel posts at the time you choose.</li>
+</ul>
+<p>We never sell, rent, or use creator data or Instagram recipient data for advertising or third-party data brokerage.</p>
+
+<h2>3. Data Retention &amp; Deletion</h2>
+<ul>
+  <li><strong>Scheduled Media:</strong> Uploaded images and videos are stored temporarily in Cloudflare R2 and automatically deleted once published or cancelled.</li>
+  <li><strong>Activity &amp; Dedup Logs:</strong> Automation activity logs are pruned after 30 days, webhook deduplication records after 7 days, and sign-in attempt logs after 30 days.</li>
+  <li><strong>Account Disconnect &amp; Deletion:</strong> Disconnecting an Instagram account in SprintDM immediately deletes its encrypted token, automation rules, scheduled posts and media, Link-in-Bio page, analytics, and activity logs. Removing SprintDM in Instagram &rarr; Apps and Websites triggers our Meta Deauthorize and Data Deletion callbacks to remove your Instagram data. You may also request full account deletion at <a href="mailto:support@sprintdm.site">support@sprintdm.site</a>.</li>
+</ul>
+
+<h2>4. Sub-Processors</h2>
+<p>SprintDM runs on Cloudflare (Workers, D1, R2, Pages) for application hosting and storage, integrates with Meta Platforms for Instagram API delivery, uses Google OAuth when you choose Google Sign-In, and processes optional Creator Unlimited payments via Dodo Payments.</p>
 </body></html>`);
 });
 
 healthRoutes.get('/terms', (c) => {
   return c.html(`<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><title>SprintDM Terms of Service</title>
-<style>body{font-family:system-ui,sans-serif;max-width:720px;margin:40px auto;padding:0 20px;line-height:1.6;color:#18181b}</style></head>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SprintDM Terms of Service</title>
+<style>${LEGAL_SHELL_STYLE}</style></head>
 <body>
 <h1>SprintDM Terms of Service</h1>
-<p>By using SprintDM (sprintdm.site), you agree to comply with Meta's Instagram Platform Policies and anti-spam rules. Automated replies are strictly rate-limited and triggered only by user comments, story replies, or direct messages.</p>
-<p>Contact: support@sprintdm.site</p>
+<p class="meta">Effective Date: December 2026 &middot; Domain: sprintdm.site &middot; Contact: <a href="mailto:support@sprintdm.site">support@sprintdm.site</a></p>
+
+<h2>1. Eligibility &amp; Instagram Compliance</h2>
+<p>SprintDM provides comment-to-DM automation, story-reply automation, content scheduling, and Link-in-Bio pages for Instagram Professional (Creator and Business) accounts. By using SprintDM, you agree to comply with Meta's Platform Terms, Instagram Community Guidelines, and anti-spam rules. Automated DMs may only be triggered by genuine user actions (comments, story replies, or direct messages) and are rate-limited to protect account standing.</p>
+
+<h2>2. Plans &amp; Billing</h2>
+<p>The Free Starter plan includes 1 Instagram account, 2,500 automated DMs per month, and 15 scheduled posts per month. The optional Creator Unlimited plan is a one-time $29 payment processed by Dodo Payments, raising workspace limits to 3 Instagram accounts, unlimited DMs and scheduled posts, Follow-Gate verification, Any-Post triggers, custom bio accent colours, and extended analytics. Refunds or payment disputes revert the account to the Free Starter tier.</p>
+
+<h2>3. Acceptable Use</h2>
+<p>You are responsible for the messages, links, and media you configure or schedule through SprintDM. You may not use the service for unsolicited bulk messaging, phishing, malware distribution, harassment, or circumventing Meta platform limits.</p>
+
+<h2>4. Availability &amp; Liability</h2>
+<p>SprintDM depends on third-party platform APIs (including Meta Graph API and Cloudflare infrastructure) and is provided "as is" without warranty of uninterrupted availability. To the maximum extent permitted by law, SprintDM's total liability is limited to the fees you paid in the 12 months preceding a claim.</p>
 </body></html>`);
 });
 
-healthRoutes.post('/webhooks/meta/data-deletion', async (c) => {
+async function handleMetaSignedDeletion(
+  c: Context<{ Variables: HonoVariables }>,
+) {
   const formData = await c.req.parseBody();
   const signedRequest =
     typeof formData.signed_request === 'string' ? formData.signed_request : '';
   const config = c.get('config');
 
   if (!config.metaAppSecret) {
-    return c.json({ error: 'Server misconfigured' }, 500);
+    return { error: 'Server misconfigured' as const, status: 500 as const };
   }
 
   const parsed = await verifyAndParseMetaSignedRequest(
@@ -65,19 +105,45 @@ healthRoutes.post('/webhooks/meta/data-deletion', async (c) => {
     config.metaAppSecret,
   );
   if (!parsed || !parsed.user_id) {
-    return c.json({ error: 'Invalid signed_request' }, 400);
+    return { error: 'Invalid signed_request' as const, status: 400 as const };
   }
 
-  await c
-    .get('db')
-    .delete(igAccounts)
-    .where(eq(igAccounts.igUserId, String(parsed.user_id)));
+  const db = c.get('db');
+  const adapters = c.get('adapters');
+  const igUserId = String(parsed.user_id);
 
+  const matchingAccounts = await db
+    .select()
+    .from(igAccounts)
+    .where(eq(igAccounts.igUserId, igUserId));
+
+  for (const acct of matchingAccounts) {
+    await deleteInstagramAccountData(db, config, adapters, acct, {
+      purgeOrphanedIgUsers: true,
+    });
+  }
+
+  return { ok: true as const, igUserId };
+}
+
+healthRoutes.post('/webhooks/meta/data-deletion', async (c) => {
+  const result = await handleMetaSignedDeletion(c);
+  if ('error' in result) {
+    return c.json({ error: result.error }, result.status);
+  }
   const confirmationCode = `del_${crypto.randomUUID().slice(0, 12)}`;
   return c.json({
-    url: `${config.apiUrl}/deletion-status?code=${confirmationCode}`,
+    url: `${c.get('config').apiUrl}/deletion-status?code=${confirmationCode}`,
     confirmation_code: confirmationCode,
   });
+});
+
+healthRoutes.post('/webhooks/meta/deauthorize', async (c) => {
+  const result = await handleMetaSignedDeletion(c);
+  if ('error' in result) {
+    return c.json({ error: result.error }, result.status);
+  }
+  return c.json({ ok: true });
 });
 
 healthRoutes.get('/deletion-status', (c) => {

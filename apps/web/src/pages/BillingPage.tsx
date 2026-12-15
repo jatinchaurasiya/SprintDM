@@ -1,4 +1,6 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
+import { useQueryClient } from '@tanstack/react-query';
 import { Check } from 'lucide-react';
 import { Card } from '@astryxdesign/core/Card';
 import { Heading } from '@astryxdesign/core/Heading';
@@ -31,8 +33,20 @@ const UNLIMITED_FEATURES = [
 ];
 
 export function BillingPage({ me }: { me: AuthMeResponse }) {
+  const qc = useQueryClient();
+  const [searchParams, setSearchParams] = useSearchParams();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [paymentConfirmed, setPaymentConfirmed] = useState(false);
+
+  useEffect(() => {
+    if (searchParams.get('success') === '1') {
+      setPaymentConfirmed(true);
+      void qc.invalidateQueries({ queryKey: ['auth-me'] });
+      searchParams.delete('success');
+      setSearchParams(searchParams, { replace: true });
+    }
+  }, [qc, searchParams, setSearchParams]);
 
   async function handleCheckout() {
     setLoading(true);
@@ -58,8 +72,27 @@ export function BillingPage({ me }: { me: AuthMeResponse }) {
         </Text>
       </VStack>
 
+      {paymentConfirmed && (
+        <Banner
+          status="success"
+          title="Payment received"
+          description={
+            me.user.plan === 'lifetime'
+              ? 'Creator Unlimited is active on your account.'
+              : 'Confirming your payment — your plan limits will update automatically in a moment.'
+          }
+          isDismissable
+          onDismiss={() => setPaymentConfirmed(false)}
+        />
+      )}
+
       {error && (
-        <Banner status="error" title="Checkout unavailable" description={error} />
+        <Banner
+          status="error"
+          role="alert"
+          title="Checkout unavailable"
+          description={error}
+        />
       )}
 
       <Grid columns={{ minWidth: 280, max: 2 }} gap={6}>

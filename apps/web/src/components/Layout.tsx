@@ -17,21 +17,20 @@ import {
 import { AppShell } from '@astryxdesign/core/AppShell';
 import {
   SideNav,
-  SideNavHeading,
   SideNavItem,
   SideNavSection,
 } from '@astryxdesign/core/SideNav';
-import { TopNav } from '@astryxdesign/core/TopNav';
+import { TopNav, TopNavHeading } from '@astryxdesign/core/TopNav';
 import { Button } from '@astryxdesign/core/Button';
 import { IconButton } from '@astryxdesign/core/IconButton';
 import { Selector } from '@astryxdesign/core/Selector';
 import { Banner } from '@astryxdesign/core/Banner';
 import { Badge } from '@astryxdesign/core/Badge';
-import { Link } from '@astryxdesign/core/Link';
 import { HStack } from '@astryxdesign/core/HStack';
 import { VStack } from '@astryxdesign/core/VStack';
 import { Section } from '@astryxdesign/core/Section';
 import { Divider } from '@astryxdesign/core/Divider';
+import { useToast } from '@astryxdesign/core/Toast';
 import { API_BASE, apiFetch, type AuthMeResponse } from '../lib/api';
 import { useThemeMode } from '../contexts/ThemeModeContext';
 import { BrandLogo } from './BrandLogo';
@@ -42,6 +41,7 @@ interface BeforeInstallPromptEvent extends Event {
 }
 
 const IOS_TIP_DISMISSED_KEY = 'sprintdm_ios_tip_dismissed';
+const SIDENAV_COLLAPSED_KEY = 'sprintdm_sidenav_collapsed';
 
 const workspaceNavItems = [
   { to: '/dashboard', label: 'Dashboard', icon: LayoutDashboard },
@@ -64,10 +64,24 @@ export function Layout({
 }) {
   const navigate = useNavigate();
   const location = useLocation();
+  const showToast = useToast();
   const { mode, toggleMode } = useThemeMode();
   const [installPrompt, setInstallPrompt] =
     useState<BeforeInstallPromptEvent | null>(null);
   const [showIosTip, setShowIosTip] = useState(false);
+  const [isSideNavCollapsed, setIsSideNavCollapsed] = useState(() => {
+    if (typeof window === 'undefined') return false;
+    return window.localStorage.getItem(SIDENAV_COLLAPSED_KEY) === '1';
+  });
+
+  function handleSideNavCollapsedChange(collapsed: boolean) {
+    setIsSideNavCollapsed(collapsed);
+    try {
+      window.localStorage.setItem(SIDENAV_COLLAPSED_KEY, collapsed ? '1' : '0');
+    } catch {
+      // Ignore storage errors
+    }
+  }
 
   useEffect(() => {
     const handler = (e: Event) => {
@@ -85,9 +99,17 @@ export function Layout({
   }, []);
 
   async function handleLogout() {
-    await apiFetch('/api/auth/logout', { method: 'POST' });
-    onLogout();
-    navigate('/login');
+    try {
+      await apiFetch('/api/auth/logout', { method: 'POST' });
+    } catch {
+      showToast({
+        type: 'error',
+        body: 'Could not reach the server to revoke your session; signed out on this device.',
+      });
+    } finally {
+      onLogout();
+      navigate('/login');
+    }
   }
 
   function dismissIosTip() {
@@ -100,37 +122,53 @@ export function Layout({
 
   const sideNav = (
     <SideNav
-      collapsible
-      header={
-        <SideNavHeading
-          icon={<BrandLogo variant="mark" size={24} />}
-          heading="SprintDm"
-          subheading={planLabel}
-          headingHref="/dashboard"
-        />
-      }
+      collapsible={{
+        isCollapsed: isSideNavCollapsed,
+        onCollapsedChange: handleSideNavCollapsedChange,
+      }}
       topContent={
-        <Button
-          variant="secondary"
-          size="md"
-          width="100%"
-          icon={<Plus size={16} strokeWidth={1.5} />}
-          label="New rule"
-          href="/automations?new=1"
-        />
+        isSideNavCollapsed ? (
+          <Button
+            variant="secondary"
+            size="md"
+            isIconOnly
+            icon={<Plus size={16} strokeWidth={1.5} />}
+            label="New rule"
+            href="/automations?new=1"
+          />
+        ) : (
+          <Button
+            variant="secondary"
+            size="md"
+            width="100%"
+            icon={<Plus size={16} strokeWidth={1.5} />}
+            label="New rule"
+            href="/automations?new=1"
+          />
+        )
       }
       footer={
         <VStack gap={2}>
-          {installPrompt && (
-            <Button
-              variant="secondary"
-              size="md"
-              width="100%"
-              icon={<Download size={16} strokeWidth={1.5} />}
-              label="Install app"
-              onClick={() => void installPrompt.prompt()}
-            />
-          )}
+          {installPrompt &&
+            (isSideNavCollapsed ? (
+              <Button
+                variant="secondary"
+                size="md"
+                isIconOnly
+                icon={<Download size={16} strokeWidth={1.5} />}
+                label="Install app"
+                onClick={() => void installPrompt.prompt()}
+              />
+            ) : (
+              <Button
+                variant="secondary"
+                size="md"
+                width="100%"
+                icon={<Download size={16} strokeWidth={1.5} />}
+                label="Install app"
+                onClick={() => void installPrompt.prompt()}
+              />
+            ))}
           <Divider />
           <SideNavItem
             label="Sign out"
@@ -176,14 +214,15 @@ export function Layout({
     <TopNav
       label="Workspace controls"
       heading={
-        <Link href="/dashboard" aria-label="SprintDm dashboard">
-          <span className="inline-flex lg:hidden">
-            <BrandLogo variant="horizontal" size={24} />
-          </span>
-        </Link>
+        <TopNavHeading
+          logo={<BrandLogo variant="mark" size={24} />}
+          heading="SprintDm"
+          subheading={planLabel}
+          headingHref="/dashboard"
+        />
       }
       endContent={
-        <HStack gap={2} align="center" wrap="wrap">
+        <HStack gap={2} align="center" wrap="nowrap" className="shrink-0">
           {me.igAccounts.length > 0 && (
             <Selector
               label="Instagram account"

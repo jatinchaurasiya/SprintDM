@@ -22,10 +22,14 @@ import {
   recordAuthAttempt,
 } from '../lib/rate-limit.js';
 import { signOAuthState, verifyOAuthState } from '../lib/jwt.js';
+import { isUniqueConstraintError } from '../lib/db-errors.js';
 import {
+  SESSION_COOKIE_NAME,
   requireAuth,
+  revokeUserSessions,
   setSessionCookie,
   clearSessionCookie,
+  verifyActiveSession,
 } from '../lib/session.js';
 
 export const authRoutes = new Hono<{ Variables: HonoVariables }>();
@@ -115,19 +119,27 @@ authRoutes.post(
     const userId = crypto.randomUUID();
     const passwordHash = await hashPassword(input.password);
 
-    await db.insert(users).values({
-      id: userId,
-      email: input.email,
-      name: input.name,
-      passwordHash,
-      authProvider: 'email',
-      plan: 'free',
-      createdAt: now,
-      updatedAt: now,
-    });
+    try {
+      await db.insert(users).values({
+        id: userId,
+        email: input.email,
+        name: input.name,
+        passwordHash,
+        authProvider: 'email',
+        plan: 'free',
+        createdAt: now,
+        updatedAt: now,
+      });
+    } catch (err) {
+      if (isUniqueConstraintError(err)) {
+        await recordAuthAttempt(db, { email: input.email, ipHash, success: false });
+        return c.json({ error: 'An account with this email already exists' }, 409);
+      }
+      throw err;
+    }
 
     await recordAuthAttempt(db, { email: input.email, ipHash, success: true });
-    await setSessionCookie(c, userId);
+    await setSessionCookie(c, userId, 0);
     return c.json({ ok: true, userId }, 201);
   },
 );
@@ -173,7 +185,7 @@ authRoutes.post('/login', zValidator('json', loginEmailSchema), async (c) => {
     }
   }
 
-  await setSessionCookie(c, user.id);
+  await setSessionCookie(c, user.id, user.tokenVersion);
   return c.json({ ok: true, userId: user.id });
 });
 
@@ -315,33 +327,85 @@ authRoutes.get('/google/callback', async (c) => {
     }
 
     let userId: string;
+    let tokenVersion = 0;
     if (existing) {
       userId = existing.id;
+      tokenVersion = existing.tokenVersion;
       if (!existing.googleId) {
-        await db
-          .update(users)
-          .set({
-            googleId: profile.sub,
-            name: existing.name ?? profile.name ?? normalizedEmail.split('@')[0],
-            updatedAt: now,
-          })
-          .where(eq(users.id, userId));
+        try {
+          await db
+            .update(users)
+            .set({
+              googleId: profile.sub,
+              name: existing.name ?? profile.name ?? normalizedEmail.split('@')[0],
+              updatedAt: now,
+            })
+            .where(eq(users.id, userId));
+        } catch (err) {
+          if (!isUniqueConstraintError(err)) throw err;
+          // Another concurrent callback already linked this googleId.
+          const [linked] = await db
+            .select()
+            .from(users)
+            .where(eq(users.googleId, profile.sub))
+            .limit(1);
+          if (!linked) throw err;
+          userId = linked.id;
+          tokenVersion = linked.tokenVersion;
+        }
       }
     } else {
       userId = crypto.randomUUID();
-      await db.insert(users).values({
-        id: userId,
-        email: normalizedEmail,
-        name: profile.name ?? normalizedEmail.split('@')[0],
-        googleId: profile.sub,
-        authProvider: 'google',
-        plan: 'free',
-        createdAt: now,
-        updatedAt: now,
-      });
+      try {
+        await db.insert(users).values({
+          id: userId,
+          email: normalizedEmail,
+          name: profile.name ?? normalizedEmail.split('@')[0],
+          googleId: profile.sub,
+          authProvider: 'google',
+          plan: 'free',
+          createdAt: now,
+          updatedAt: now,
+        });
+      } catch (err) {
+        if (!isUniqueConstraintError(err)) throw err;
+        // Handle concurrent callback/register race on email or google_id.
+        const [racedByGoogle] = await db
+          .select()
+          .from(users)
+          .where(eq(users.googleId, profile.sub))
+          .limit(1);
+        if (racedByGoogle) {
+          userId = racedByGoogle.id;
+          tokenVersion = racedByGoogle.tokenVersion;
+        } else {
+          const [racedByEmail] = await db
+            .select()
+            .from(users)
+            .where(eq(users.email, normalizedEmail))
+            .limit(1);
+          if (!racedByEmail || profile.email_verified !== true) {
+            return c.redirect(
+              `${config.appUrl}/login?error=${encodeURIComponent('google_email_not_verified')}`,
+            );
+          }
+          userId = racedByEmail.id;
+          tokenVersion = racedByEmail.tokenVersion;
+          if (!racedByEmail.googleId) {
+            await db
+              .update(users)
+              .set({
+                googleId: profile.sub,
+                name: racedByEmail.name ?? profile.name ?? normalizedEmail.split('@')[0],
+                updatedAt: now,
+              })
+              .where(eq(users.id, userId));
+          }
+        }
+      }
     }
 
-    await setSessionCookie(c, userId);
+    await setSessionCookie(c, userId, tokenVersion);
     return c.redirect(`${config.appUrl}/dashboard`);
   } catch {
     // Never reflect internal error text into the browser redirect.
@@ -351,7 +415,18 @@ authRoutes.get('/google/callback', async (c) => {
   }
 });
 
-authRoutes.post('/logout', (c) => {
+authRoutes.post('/logout', async (c) => {
+  const token = getCookie(c, SESSION_COOKIE_NAME);
+  if (token) {
+    const payload = await verifyActiveSession(
+      c.get('db'),
+      token,
+      c.get('config').jwtSecret,
+    );
+    if (payload) {
+      await revokeUserSessions(c.get('db'), payload.sub);
+    }
+  }
   clearSessionCookie(c);
   return c.json({ ok: true });
 });
@@ -383,6 +458,6 @@ authRoutes.post('/dev-login', async (c) => {
     });
   }
 
-  await setSessionCookie(c, devUserId);
+  await setSessionCookie(c, devUserId, existing?.tokenVersion ?? 0);
   return c.json({ ok: true, userId: devUserId });
 });

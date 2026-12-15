@@ -32,7 +32,6 @@ function testConfig(): AppConfig {
     runtimeTarget: 'vps',
     appUrl: 'http://localhost:5173',
     apiUrl: 'https://api.sprintdm.site',
-    publicBioBaseUrl: 'https://sprintdm.site/@',
     jwtSecret: 'jwt_secret',
     tokenEncryptionKey: 'MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=',
     instagramAppId: 'ig_app_1',

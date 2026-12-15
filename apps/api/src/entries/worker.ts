@@ -13,7 +13,6 @@ export interface WorkerEnv {
   RUNTIME_TARGET?: string;
   APP_URL?: string;
   API_URL?: string;
-  PUBLIC_BIO_BASE_URL?: string;
   JWT_SECRET: string;
   TOKEN_ENCRYPTION_KEY: string;
   INSTAGRAM_APP_ID?: string;
@@ -44,7 +43,6 @@ function buildConfig(env: WorkerEnv): AppConfig {
     runtimeTarget: 'cloudflare',
     appUrl: env.APP_URL ?? 'https://app.sprintdm.site',
     apiUrl: env.API_URL ?? 'https://api.sprintdm.site',
-    publicBioBaseUrl: env.PUBLIC_BIO_BASE_URL ?? 'https://sprintdm.site/@',
     jwtSecret: env.JWT_SECRET,
     tokenEncryptionKey: env.TOKEN_ENCRYPTION_KEY,
     instagramAppId: env.INSTAGRAM_APP_ID ?? '',

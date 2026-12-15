@@ -34,6 +34,7 @@ interface CachedAccountContext {
   igUserId: string;
   username: string;
   plan: PlanTier;
+  tokenMode: 'instagram' | 'unified';
   accessTokenEncrypted: string;
   rules: Array<{
     id: string;
@@ -72,7 +73,20 @@ async function getAccountContext(
 ): Promise<CachedAccountContext | null> {
   const cacheKey = `acct_ctx:${igUserId}`;
   const cached = await adapters.cacheGet<CachedAccountContext>(cacheKey);
-  if (cached) return cached;
+  if (cached) {
+    // Re-verify active flag on cache hit so disconnected or deactivated
+    // accounts stop firing immediately without waiting for TTL expiry.
+    const [activeRow] = await db
+      .select({ isActive: igAccounts.isActive })
+      .from(igAccounts)
+      .where(eq(igAccounts.id, cached.igAccountId))
+      .limit(1);
+    if (!activeRow || activeRow.isActive !== 1) {
+      await adapters.cacheDelete(cacheKey);
+      return null;
+    }
+    return cached;
+  }
 
   const [acct] = await db
     .select()
@@ -98,33 +112,54 @@ async function getAccountContext(
       ),
     );
 
+  const parsedRules: CachedAccountContext['rules'] = [];
+  for (const r of rules) {
+    try {
+      const keywords = JSON.parse(r.keywordsJson);
+      const publicReplies = JSON.parse(r.publicRepliesJson);
+      const dmButtons = JSON.parse(r.dmButtonsJson);
+      if (
+        !Array.isArray(keywords) ||
+        !Array.isArray(publicReplies) ||
+        !Array.isArray(dmButtons)
+      ) {
+        console.warn(`[automation] Skipping rule ${r.id} with non-array JSON fields`);
+        continue;
+      }
+      parsedRules.push({
+        id: r.id,
+        triggerType: r.triggerType,
+        mediaId: r.mediaId,
+        matchType: r.matchType,
+        keywords: keywords as string[],
+        publicReplies: publicReplies as string[],
+        dmText: r.dmText,
+        dmButtons: dmButtons as DmButton[],
+        requireFollowGate: r.requireFollowGate === 1,
+        followGatePrompt:
+          r.followGatePrompt ||
+          `Hey! Tap below to verify you follow @${acct.username} and unlock your link 👇`,
+        notFollowingMessage:
+          r.notFollowingMessage ||
+          `Looks like you haven't followed @${acct.username} yet! Follow first and tap below to try again.`,
+      });
+    } catch (err) {
+      console.warn(`[automation] Skipping rule ${r.id} due to corrupt JSON:`, err);
+    }
+  }
+
   const ctx: CachedAccountContext = {
     igAccountId: acct.id,
     userId: user.id,
     igUserId: acct.igUserId,
     username: acct.username,
     plan: user.plan,
+    tokenMode: acct.tokenMode,
     accessTokenEncrypted: acct.accessTokenEncrypted,
-    rules: rules.map((r) => ({
-      id: r.id,
-      triggerType: r.triggerType,
-      mediaId: r.mediaId,
-      matchType: r.matchType,
-      keywords: JSON.parse(r.keywordsJson) as string[],
-      publicReplies: JSON.parse(r.publicRepliesJson) as string[],
-      dmText: r.dmText,
-      dmButtons: JSON.parse(r.dmButtonsJson) as DmButton[],
-      requireFollowGate: r.requireFollowGate === 1,
-      followGatePrompt:
-        r.followGatePrompt ||
-        `Hey! Tap below to verify you follow @${acct.username} and unlock your link 👇`,
-      notFollowingMessage:
-        r.notFollowingMessage ||
-        `Looks like you haven't followed @${acct.username} yet! Follow first and tap below to try again.`,
-    })),
+    rules: parsedRules,
   };
 
-  await adapters.cacheSet(cacheKey, ctx, 60);
+  await adapters.cacheSet(cacheKey, ctx, 15);
   return ctx;
 }
 
@@ -212,6 +247,26 @@ function formatMetaErrorForCreator(err: unknown): string {
     return "Instagram 'Allow access to messages' is OFF. Open Instagram App → Settings → Messages and story replies → Message controls → Connected tools → Turn ON Allow access to messages.";
   }
   return raw;
+}
+
+async function handleMetaFailure(
+  db: AppDb,
+  adapters: RuntimeAdapters,
+  ctx: Pick<CachedAccountContext, 'igAccountId' | 'igUserId' | 'username'>,
+  err: unknown,
+): Promise<string> {
+  if (err instanceof MetaApiError && err.isTokenInvalid) {
+    await db
+      .update(igAccounts)
+      .set({ isActive: 0 })
+      .where(eq(igAccounts.id, ctx.igAccountId));
+    await invalidateAccountCache(adapters, ctx.igUserId);
+    console.error(
+      `[automation] Instagram token invalid (code 190) for @${ctx.username} (${ctx.igUserId}); account deactivated. Reconnect Instagram to resume.`,
+    );
+    return 'Instagram access token expired or was revoked. Reconnect your Instagram account from the workspace header.';
+  }
+  return formatMetaErrorForCreator(err);
 }
 
 async function recordAnalyticsRollup(
@@ -367,7 +422,7 @@ export async function processCommentEvent(
     return;
   }
 
-  const graphBaseUrl = resolveGraphBaseUrl(config);
+  const graphBaseUrl = resolveGraphBaseUrl(config, ctx.tokenMode);
 
   // Guard hourly private reply cap (700/hr safe buffer below Meta's 750/hr).
   // On excess: release quota + dedup claim so the delayed retry can deliver.
@@ -497,6 +552,7 @@ export async function processCommentEvent(
       return;
     }
     await releaseMonthlyDmQuota(db, ctx.userId);
+    const errorDetail = await handleMetaFailure(db, adapters, ctx, err);
     await logActivity(db, {
       userId: ctx.userId,
       igAccountId: ctx.igAccountId,
@@ -505,7 +561,7 @@ export async function processCommentEvent(
       commenterUsername: event.commenterUsername,
       triggerText: event.text,
       status: 'failed',
-      errorDetail: formatMetaErrorForCreator(err),
+      errorDetail,
     });
   }
 }
@@ -541,13 +597,14 @@ export async function processFollowGatePostback(
       config.tokenEncryptionKey,
     );
   } catch (err) {
+    const errorDetail = await handleMetaFailure(db, adapters, ctx, err);
     await logActivity(db, {
       userId: ctx.userId,
       igAccountId: ctx.igAccountId,
       ruleId: rule.id,
       eventType: 'error',
       status: 'failed',
-      errorDetail: err instanceof Error ? err.message : 'Follow-gate error',
+      errorDetail,
     });
     return;
   }
@@ -556,7 +613,7 @@ export async function processFollowGatePostback(
   const claimed = await claimIdempotencyKey(db, postbackKey);
   if (!claimed) return;
 
-  const graphBaseUrl = resolveGraphBaseUrl(config);
+  const graphBaseUrl = resolveGraphBaseUrl(config, ctx.tokenMode);
 
   try {
     const profile = await checkUserFollowsCreator(
@@ -685,13 +742,14 @@ export async function processFollowGatePostback(
       });
       return;
     }
+    const errorDetail = await handleMetaFailure(db, adapters, ctx, err);
     await logActivity(db, {
       userId: ctx.userId,
       igAccountId: ctx.igAccountId,
       ruleId: rule.id,
       eventType: 'error',
       status: 'failed',
-      errorDetail: err instanceof Error ? err.message : 'Follow-gate error',
+      errorDetail,
     });
   }
 }
@@ -760,7 +818,7 @@ export async function processMessagingTextEvent(
     return;
   }
 
-  const graphBaseUrl = resolveGraphBaseUrl(config);
+  const graphBaseUrl = resolveGraphBaseUrl(config, ctx.tokenMode);
   const footer = PLAN_POLICIES[ctx.plan].dmBrandingFooter;
   const jobType = event.isStoryReply ? 'PROCESS_STORY_EVENT' : 'PROCESS_DM_KEYWORD';
 
@@ -892,6 +950,7 @@ export async function processMessagingTextEvent(
       return;
     }
     await releaseMonthlyDmQuota(db, ctx.userId);
+    const errorDetail = await handleMetaFailure(db, adapters, ctx, err);
     await logActivity(db, {
       userId: ctx.userId,
       igAccountId: ctx.igAccountId,
@@ -899,7 +958,7 @@ export async function processMessagingTextEvent(
       eventType: 'error',
       triggerText: event.text,
       status: 'failed',
-      errorDetail: formatMetaErrorForCreator(err),
+      errorDetail,
     });
   }
 }

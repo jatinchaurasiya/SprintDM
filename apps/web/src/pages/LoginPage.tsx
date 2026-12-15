@@ -273,6 +273,7 @@ export function LoginPage({ onLoggedIn }: { onLoggedIn: () => void }) {
                   {error && (
                     <Banner
                       status="error"
+                      role="alert"
                       title={
                         authMode === 'login' ? 'Sign in failed' : 'Could not create account'
                       }
@@ -311,7 +312,7 @@ export function LoginPage({ onLoggedIn }: { onLoggedIn: () => void }) {
                           autoComplete="name"
                           placeholder="Your name"
                           value={name}
-                          onChange={(val) => setName(val)}
+                          onChange={(val) => setName(val.slice(0, 60))}
                           startIcon={<User size={16} strokeWidth={1.5} />}
                           width="100%"
                         />
@@ -324,7 +325,7 @@ export function LoginPage({ onLoggedIn }: { onLoggedIn: () => void }) {
                         autoComplete="email"
                         placeholder="you@example.com"
                         value={email}
-                        onChange={(val) => setEmail(val)}
+                        onChange={(val) => setEmail(val.slice(0, 160))}
                         startIcon={<Mail size={16} strokeWidth={1.5} />}
                         width="100%"
                       />
@@ -340,7 +341,7 @@ export function LoginPage({ onLoggedIn }: { onLoggedIn: () => void }) {
                           authMode === 'register' ? 'Minimum 8 characters' : 'Enter password'
                         }
                         value={password}
-                        onChange={(val) => setPassword(val)}
+                        onChange={(val) => setPassword(val.slice(0, 128))}
                         startIcon={<Lock size={16} strokeWidth={1.5} />}
                         width="100%"
                       />

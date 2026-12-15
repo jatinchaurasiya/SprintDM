@@ -5,8 +5,6 @@ import { Heading } from '@astryxdesign/core/Heading';
 import { Text } from '@astryxdesign/core/Text';
 import { Selector } from '@astryxdesign/core/Selector';
 import { Table } from '@astryxdesign/core/Table';
-import { Banner } from '@astryxdesign/core/Banner';
-import { Button } from '@astryxdesign/core/Button';
 import { Grid } from '@astryxdesign/core/Grid';
 import { VStack } from '@astryxdesign/core/VStack';
 import { HStack } from '@astryxdesign/core/HStack';
@@ -14,6 +12,7 @@ import { EmptyState } from '@astryxdesign/core/EmptyState';
 import { Skeleton } from '@astryxdesign/core/Skeleton';
 import { VisuallyHidden } from '@astryxdesign/core/VisuallyHidden';
 import { apiFetch, type AuthMeResponse } from '../lib/api';
+import { QueryError } from '../components/QueryError';
 
 interface AnalyticsPayload {
   days: number;
@@ -148,18 +147,9 @@ export function AnalyticsPage({
       </HStack>
 
       {isError && (
-        <Banner
-          status="error"
+        <QueryError
           title="Unable to load analytics"
-          description="Check your API connection and try again."
-          endContent={
-            <Button
-              variant="secondary"
-              size="sm"
-              label="Retry"
-              onClick={() => void refetch()}
-            />
-          }
+          onRetry={() => void refetch()}
         />
       )}
 

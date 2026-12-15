@@ -35,6 +35,7 @@ async function getHmacKey(secret: string): Promise<CryptoKey> {
 
 export interface SessionPayload {
   sub: string;
+  tv?: number;
   iat: number;
   exp: number;
 }
@@ -43,6 +44,7 @@ export async function signJwt(
   userId: string,
   secret: string,
   ttlSeconds = 30 * 24 * 60 * 60,
+  tokenVersion = 0,
 ): Promise<string> {
   const now = Math.floor(Date.now() / 1000);
   const header = base64UrlEncode(
@@ -50,7 +52,12 @@ export async function signJwt(
   );
   const payload = base64UrlEncode(
     encoder.encode(
-      JSON.stringify({ sub: userId, iat: now, exp: now + ttlSeconds }),
+      JSON.stringify({
+        sub: userId,
+        tv: tokenVersion,
+        iat: now,
+        exp: now + ttlSeconds,
+      }),
     ),
   );
   const signingInput = `${header}.${payload}`;
