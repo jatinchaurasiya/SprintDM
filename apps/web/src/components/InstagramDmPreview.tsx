@@ -1,3 +1,4 @@
+import { useEffect, useState, type FormEvent } from 'react';
 import {
   Bookmark,
   Camera,
@@ -6,22 +7,25 @@ import {
   Heart,
   Image as ImageIcon,
   MessageCircle,
-  Mic,
   MoreHorizontal,
   Phone,
+  RotateCcw,
   Send,
   Video,
 } from 'lucide-react';
+import { matchesRuleText } from '@sprintdm/shared';
+import { Button } from '@astryxdesign/core/Button';
 import { useThemeMode } from '../contexts/ThemeModeContext';
 
 export interface InstagramDmPreviewProps {
+  accountName: string;
   username: string;
   accountType: 'CREATOR' | 'BUSINESS';
   profilePicUrl: string | null;
   triggerType: 'comment' | 'story_reply' | 'dm_keyword';
   matchType: 'exact' | 'contains' | 'any';
-  sampleKeyword: string;
-  publicReply: string;
+  keywords: string[];
+  publicReplies: string[];
   dmText: string;
   btnTitle: string;
   btnUrl: string;
@@ -30,6 +34,7 @@ export interface InstagramDmPreviewProps {
   selectedMediaUrl?: string;
   selectedMediaCaption?: string;
   view?: 'dm' | 'post';
+  onViewChange?: (next: 'dm' | 'post') => void;
 }
 
 function CreatorAvatar({
@@ -43,11 +48,18 @@ function CreatorAvatar({
   size: number;
   bgColor: string;
 }) {
-  if (profilePicUrl) {
+  const [imgFailed, setImgFailed] = useState(false);
+
+  useEffect(() => {
+    setImgFailed(false);
+  }, [profilePicUrl]);
+
+  if (profilePicUrl && !imgFailed) {
     return (
       <img
         src={profilePicUrl}
         alt=""
+        onError={() => setImgFailed(true)}
         style={{
           width: size,
           height: size,
@@ -59,6 +71,7 @@ function CreatorAvatar({
       />
     );
   }
+
   return (
     <span
       aria-hidden="true"
@@ -82,14 +95,26 @@ function CreatorAvatar({
   );
 }
 
+function safePreviewHref(url: string): string | null {
+  try {
+    const parsed = new URL(url.trim());
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:'
+      ? parsed.toString()
+      : null;
+  } catch {
+    return null;
+  }
+}
+
 export function InstagramDmPreview({
+  accountName,
   username,
   accountType,
   profilePicUrl,
   triggerType,
   matchType,
-  sampleKeyword,
-  publicReply,
+  keywords,
+  publicReplies,
   dmText,
   btnTitle,
   btnUrl,
@@ -98,968 +123,1226 @@ export function InstagramDmPreview({
   selectedMediaUrl,
   selectedMediaCaption,
   view = 'dm',
+  onViewChange,
 }: InstagramDmPreviewProps) {
   const { mode } = useThemeMode();
   const isDark = mode === 'dark';
+
+  const [testInput, setTestInput] = useState('');
+  const [submittedText, setSubmittedText] = useState<string | null>(null);
+  const [replyRotation, setReplyRotation] = useState(0);
+  const [gateStep, setGateStep] = useState<'prompt' | 'not_following' | 'unlocked'>('prompt');
+  const [likedPost, setLikedPost] = useState(false);
+  const [likedComment, setLikedComment] = useState(false);
+
+  // Reset interactive test state when core rule mode changes.
+  useEffect(() => {
+    setGateStep('prompt');
+  }, [requireFollowGate, triggerType]);
+
+  useEffect(() => {
+    setSubmittedText(null);
+    setTestInput('');
+  }, [triggerType]);
 
   const screenBg = isDark ? '#000000' : '#FFFFFF';
   const screenText = isDark ? '#F5F5F5' : '#0F0F10';
   const mutedText = isDark ? '#A1A1AA' : '#71717A';
   const hairline = isDark ? 'rgba(255,255,255,0.12)' : 'rgba(0,0,0,0.09)';
   const incomingBg = isDark ? '#262626' : '#EFEFEF';
-  const surfaceBg = isDark ? '#18181B' : '#F4F4F5';
-  const cardBg = isDark ? '#202024' : '#F3F4F6';
+  const surfaceBg = isDark ? '#161618' : '#F4F4F5';
+  const cardBg = isDark ? '#1E1E22' : '#F3F4F6';
   const igActionBlue = '#0095F6';
   const igOutgoingBlue = '#3797F0';
 
-  const cleanHandle = username || 'creator';
+  const cleanHandle = username.trim() || 'your_account';
+  const displayAccountName = accountName.trim() || cleanHandle;
   const initials = cleanHandle.slice(0, 2).toUpperCase();
   const accountLabel = accountType === 'BUSINESS' ? 'Business' : 'Creator';
-  const triggerText =
-    matchType === 'any'
-      ? sampleKeyword || 'Love this'
-      : sampleKeyword || 'guide';
-  const hasButton = Boolean(btnTitle.trim() && btnUrl.trim());
-  const bodyText = dmText.trim() || 'Thanks for reaching out. Here is the link you requested.';
+
+  const defaultSample =
+    matchType === 'any' ? 'Looks great' : keywords[0] || 'guide';
+  const activeTriggerText = submittedText ?? defaultSample;
+  const didMatch =
+    submittedText === null
+      ? matchType === 'any' || keywords.length > 0
+      : matchesRuleText(submittedText, matchType, keywords);
+
+  const rotatedPublicReply =
+    publicReplies.length > 0
+      ? publicReplies[replyRotation % publicReplies.length]
+      : '';
+
+  const safeHref = safePreviewHref(btnUrl);
+  const hasButton = Boolean(btnTitle.trim() && safeHref);
+  const bodyText =
+    dmText.trim() || 'Thanks for reaching out. Here is the link you requested.';
   const footerText = isFreePlan ? 'Sent via SprintDM' : '';
   const fullMessageText = footerText ? `${bodyText}\n\n${footerText}` : bodyText;
   const usesGenericCard = hasButton && fullMessageText.length <= 80;
   const showPostView = triggerType === 'comment' && view === 'post';
 
+  function handleSimulateSubmit(e: FormEvent) {
+    e.preventDefault();
+    const trimmed = testInput.trim();
+    if (!trimmed) return;
+    setSubmittedText(trimmed);
+    setReplyRotation((prev) => prev + 1);
+    setGateStep('prompt');
+    setTestInput('');
+  }
+
+  function handleResetSimulation() {
+    setSubmittedText(null);
+    setTestInput('');
+    setGateStep('prompt');
+  }
+
   return (
     <div
-      role="region"
-      aria-label="iPhone Instagram preview"
       style={{
-        position: 'relative',
+        display: 'flex',
+        flexDirection: 'column',
+        alignItems: 'center',
+        gap: 10,
         width: '100%',
-        maxWidth: 312,
-        paddingLeft: 3,
-        paddingRight: 3,
       }}
     >
-      {/* Left hardware buttons (Action + Volume Up/Down) */}
-      <span
-        aria-hidden="true"
-        style={{
-          position: 'absolute',
-          left: 0,
-          top: 86,
-          width: 3,
-          height: 20,
-          borderRadius: '2px 0 0 2px',
-          backgroundColor: isDark ? '#3F3F46' : '#52525B',
-        }}
-      />
-      <span
-        aria-hidden="true"
-        style={{
-          position: 'absolute',
-          left: 0,
-          top: 122,
-          width: 3,
-          height: 36,
-          borderRadius: '2px 0 0 2px',
-          backgroundColor: isDark ? '#3F3F46' : '#52525B',
-        }}
-      />
-      <span
-        aria-hidden="true"
-        style={{
-          position: 'absolute',
-          left: 0,
-          top: 168,
-          width: 3,
-          height: 36,
-          borderRadius: '2px 0 0 2px',
-          backgroundColor: isDark ? '#3F3F46' : '#52525B',
-        }}
-      />
-      {/* Right hardware button (Power) */}
-      <span
-        aria-hidden="true"
-        style={{
-          position: 'absolute',
-          right: 0,
-          top: 138,
-          width: 3,
-          height: 52,
-          borderRadius: '0 2px 2px 0',
-          backgroundColor: isDark ? '#3F3F46' : '#52525B',
-        }}
-      />
-
-      {/* Titanium Chassis */}
+      {/* iPhone 16 Pro Titanium Mockup */}
       <div
+        role="region"
+        aria-label="iPhone Instagram preview"
         style={{
+          position: 'relative',
           width: '100%',
-          borderRadius: 46,
-          padding: 9,
-          background: 'linear-gradient(165deg, #2B2B30 0%, #151518 100%)',
-          border: '1px solid rgba(255,255,255,0.18)',
-          boxShadow: isDark
-            ? '0 24px 48px -14px rgba(0,0,0,0.85), inset 0 0 0 1px rgba(0,0,0,0.7)'
-            : '0 22px 44px -16px rgba(20,20,24,0.32), 0 4px 12px -4px rgba(20,20,24,0.14), inset 0 0 0 1px rgba(0,0,0,0.7)',
+          maxWidth: 312,
+          paddingLeft: 3,
+          paddingRight: 3,
         }}
       >
-        {/* OLED Screen */}
+        {/* Titanium Side Buttons (Left: Action + Vol Up + Vol Down) */}
+        <span
+          aria-hidden="true"
+          style={{
+            position: 'absolute',
+            left: 0,
+            top: 96,
+            width: 3,
+            height: 22,
+            borderRadius: '2px 0 0 2px',
+            background: 'linear-gradient(180deg, #52525B 0%, #27272A 100%)',
+          }}
+        />
+        <span
+          aria-hidden="true"
+          style={{
+            position: 'absolute',
+            left: 0,
+            top: 134,
+            width: 3,
+            height: 40,
+            borderRadius: '2px 0 0 2px',
+            background: 'linear-gradient(180deg, #52525B 0%, #27272A 100%)',
+          }}
+        />
+        <span
+          aria-hidden="true"
+          style={{
+            position: 'absolute',
+            left: 0,
+            top: 184,
+            width: 3,
+            height: 40,
+            borderRadius: '2px 0 0 2px',
+            background: 'linear-gradient(180deg, #52525B 0%, #27272A 100%)',
+          }}
+        />
+        {/* Titanium Side Button (Right: Power) */}
+        <span
+          aria-hidden="true"
+          style={{
+            position: 'absolute',
+            right: 0,
+            top: 152,
+            width: 3,
+            height: 58,
+            borderRadius: '0 2px 2px 0',
+            background: 'linear-gradient(180deg, #52525B 0%, #27272A 100%)',
+          }}
+        />
+
+        {/* Machined Titanium Outer Shell (matches reference iPhone Pro silhouette) */}
         <div
           style={{
-            borderRadius: 37,
-            overflow: 'hidden',
-            backgroundColor: screenBg,
-            color: screenText,
-            border: '1px solid rgba(0,0,0,0.9)',
-            display: 'flex',
-            flexDirection: 'column',
-            fontFamily:
-              'system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif',
+            width: '100%',
+            borderRadius: 50,
+            padding: 2.5,
+            background:
+              'linear-gradient(145deg, #52525B 0%, #27272A 32%, #18181B 68%, #3F3F46 100%)',
+            boxShadow: isDark
+              ? '0 28px 54px -16px rgba(0,0,0,0.88), 0 0 0 1px rgba(255,255,255,0.08)'
+              : '0 26px 52px -18px rgba(15,15,20,0.34), 0 6px 16px -4px rgba(15,15,20,0.14)',
           }}
         >
-          {/* iOS Status Bar + Dynamic Island */}
+          {/* Slim Black Glass Bezel */}
           <div
             style={{
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              padding: '10px 18px 8px',
-              fontSize: 11.5,
-              fontWeight: 600,
-              fontVariantNumeric: 'tabular-nums',
+              width: '100%',
+              borderRadius: 47.5,
+              padding: 5.5,
+              backgroundColor: '#050507',
+              boxShadow: 'inset 0 0 0 1px rgba(255,255,255,0.06)',
             }}
           >
-            <span>9:41</span>
+            {/* OLED Display */}
             <div
-              aria-hidden="true"
               style={{
-                width: 82,
-                height: 23,
-                borderRadius: 999,
-                backgroundColor: '#000000',
-                border: '1px solid rgba(255,255,255,0.08)',
+                borderRadius: 42,
+                height: 616,
+                overflow: 'hidden',
+                backgroundColor: screenBg,
+                color: screenText,
                 display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'flex-end',
-                paddingRight: 7,
+                flexDirection: 'column',
+                fontFamily:
+                  'system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif',
               }}
             >
-              <span
-                style={{
-                  width: 8,
-                  height: 8,
-                  borderRadius: 999,
-                  backgroundColor: '#161822',
-                  border: '1px solid rgba(255,255,255,0.12)',
-                }}
-              />
-            </div>
-            <svg
-              width="46"
-              height="11"
-              viewBox="0 0 46 11"
-              fill="none"
-              aria-hidden="true"
-            >
-              <rect x="0" y="7" width="2.2" height="3" rx="0.6" fill="currentColor" />
-              <rect x="3.2" y="5" width="2.2" height="5" rx="0.6" fill="currentColor" />
-              <rect x="6.4" y="3" width="2.2" height="7" rx="0.6" fill="currentColor" />
-              <rect x="9.6" y="1" width="2.2" height="9" rx="0.6" fill="currentColor" />
-              <path
-                d="M15.2 4.2C16.7 2.8 18.8 2.8 20.3 4.2M16.4 6C17.3 5.1 18.2 5.1 19.1 6"
-                stroke="currentColor"
-                strokeWidth="1.2"
-                strokeLinecap="round"
-              />
-              <circle cx="17.75" cy="8.4" r="1" fill="currentColor" />
-              <rect
-                x="24"
-                y="1.2"
-                width="18"
-                height="8.6"
-                rx="2.3"
-                stroke="currentColor"
-                strokeWidth="1"
-                strokeOpacity="0.55"
-              />
-              <rect x="25.8" y="2.8" width="13.5" height="5.4" rx="1" fill="currentColor" />
-              <rect
-                x="42.8"
-                y="3.8"
-                width="1.6"
-                height="3.4"
-                rx="0.7"
-                fill="currentColor"
-                fillOpacity="0.55"
-              />
-            </svg>
-          </div>
-
-          {showPostView ? (
-            <>
-              {/* Instagram Post Header */}
+              {/* iOS Status Bar + Dynamic Island with Camera Lens */}
               <div
                 style={{
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'space-between',
-                  padding: '6px 12px 8px',
-                  borderBottom: `1px solid ${hairline}`,
+                  padding: '10px 20px 8px',
+                  fontSize: 11.5,
+                  fontWeight: 600,
+                  fontVariantNumeric: 'tabular-nums',
+                  flexShrink: 0,
                 }}
               >
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                  <CreatorAvatar
-                    profilePicUrl={profilePicUrl}
-                    initials={initials}
-                    size={26}
-                    bgColor={surfaceBg}
-                  />
-                  <span style={{ fontSize: 12.5, fontWeight: 600 }}>
-                    {cleanHandle}
-                  </span>
-                </div>
-                <MoreHorizontal size={16} strokeWidth={1.8} aria-hidden="true" />
-              </div>
-
-              {/* Post / Reel Media */}
-              <div
-                style={{
-                  width: '100%',
-                  height: 156,
-                  backgroundColor: surfaceBg,
-                  borderBottom: `1px solid ${hairline}`,
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  position: 'relative',
-                  overflow: 'hidden',
-                }}
-              >
-                {selectedMediaUrl ? (
-                  <img
-                    src={selectedMediaUrl}
-                    alt=""
+                <span>9:41</span>
+                <div
+                  aria-hidden="true"
+                  style={{
+                    width: 86,
+                    height: 24,
+                    borderRadius: 999,
+                    backgroundColor: '#000000',
+                    boxShadow: '0 0 0 1px rgba(255,255,255,0.07)',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'flex-end',
+                    paddingRight: 7,
+                  }}
+                >
+                  <span
                     style={{
-                      width: '100%',
-                      height: '100%',
-                      objectFit: 'cover',
+                      width: 10,
+                      height: 10,
+                      borderRadius: 999,
+                      background:
+                        'radial-gradient(circle at 38% 35%, rgba(96,165,250,0.65) 0%, rgba(30,58,138,0.5) 45%, #070912 78%)',
+                      border: '1px solid rgba(255,255,255,0.12)',
                     }}
                   />
-                ) : (
+                </div>
+                <svg
+                  width="46"
+                  height="11"
+                  viewBox="0 0 46 11"
+                  fill="none"
+                  aria-hidden="true"
+                >
+                  <rect x="0" y="7" width="2.2" height="3" rx="0.6" fill="currentColor" />
+                  <rect x="3.2" y="5" width="2.2" height="5" rx="0.6" fill="currentColor" />
+                  <rect x="6.4" y="3" width="2.2" height="7" rx="0.6" fill="currentColor" />
+                  <rect x="9.6" y="1" width="2.2" height="9" rx="0.6" fill="currentColor" />
+                  <path
+                    d="M15.2 4.2C16.7 2.8 18.8 2.8 20.3 4.2M16.4 6C17.3 5.1 18.2 5.1 19.1 6"
+                    stroke="currentColor"
+                    strokeWidth="1.2"
+                    strokeLinecap="round"
+                  />
+                  <circle cx="17.75" cy="8.4" r="1" fill="currentColor" />
+                  <rect
+                    x="24"
+                    y="1.2"
+                    width="18"
+                    height="8.6"
+                    rx="2.3"
+                    stroke="currentColor"
+                    strokeWidth="1"
+                    strokeOpacity="0.55"
+                  />
+                  <rect x="25.8" y="2.8" width="13.5" height="5.4" rx="1" fill="currentColor" />
+                  <rect
+                    x="42.8"
+                    y="3.8"
+                    width="1.6"
+                    height="3.4"
+                    rx="0.7"
+                    fill="currentColor"
+                    fillOpacity="0.55"
+                  />
+                </svg>
+              </div>
+
+              {showPostView ? (
+                <>
+                  {/* Instagram Post Header */}
                   <div
                     style={{
                       display: 'flex',
-                      flexDirection: 'column',
                       alignItems: 'center',
-                      gap: 6,
-                      color: mutedText,
-                      padding: 16,
-                      textAlign: 'center',
+                      justifyContent: 'space-between',
+                      padding: '6px 14px 8px',
+                      borderBottom: `1px solid ${hairline}`,
+                      flexShrink: 0,
                     }}
                   >
-                    <Film size={22} strokeWidth={1.5} aria-hidden="true" />
-                    <span style={{ fontSize: 11.5, fontWeight: 500 }}>
-                      Selected post or Reel
-                    </span>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                      <CreatorAvatar
+                        profilePicUrl={profilePicUrl}
+                        initials={initials}
+                        size={26}
+                        bgColor={surfaceBg}
+                      />
+                      <span style={{ fontSize: 12.5, fontWeight: 600 }}>
+                        {cleanHandle}
+                      </span>
+                    </div>
+                    <MoreHorizontal size={16} strokeWidth={1.8} aria-hidden="true" />
                   </div>
-                )}
-              </div>
 
-              {/* Instagram Post Actions */}
-              <div
-                aria-hidden="true"
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  padding: '9px 12px 6px',
-                }}
-              >
-                <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-                  <Heart size={17} strokeWidth={1.8} />
-                  <MessageCircle size={17} strokeWidth={1.8} />
-                  <Send size={16} strokeWidth={1.8} />
-                </div>
-                <Bookmark size={17} strokeWidth={1.8} />
-              </div>
+                  {/* Post / Reel Media */}
+                  <div
+                    style={{
+                      width: '100%',
+                      height: 182,
+                      backgroundColor: surfaceBg,
+                      borderBottom: `1px solid ${hairline}`,
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      overflow: 'hidden',
+                      flexShrink: 0,
+                    }}
+                  >
+                    {selectedMediaUrl ? (
+                      <img
+                        src={selectedMediaUrl}
+                        alt=""
+                        style={{
+                          width: '100%',
+                          height: '100%',
+                          objectFit: 'cover',
+                        }}
+                      />
+                    ) : (
+                      <div
+                        style={{
+                          display: 'flex',
+                          flexDirection: 'column',
+                          alignItems: 'center',
+                          gap: 6,
+                          color: mutedText,
+                          padding: 16,
+                          textAlign: 'center',
+                        }}
+                      >
+                        <Film size={24} strokeWidth={1.5} aria-hidden="true" />
+                        <span style={{ fontSize: 11.5, fontWeight: 500 }}>
+                          Any post or Reel on @{cleanHandle}
+                        </span>
+                      </div>
+                    )}
+                  </div>
 
-              {selectedMediaCaption && (
-                <div
-                  style={{
-                    padding: '0 12px 8px',
-                    fontSize: 11.5,
-                    lineHeight: 1.35,
-                    color: screenText,
-                    overflow: 'hidden',
-                    display: '-webkit-box',
-                    WebkitLineClamp: 2,
-                    WebkitBoxOrient: 'vertical',
-                    textAlign: 'left',
-                  }}
-                >
-                  <strong>{cleanHandle}</strong> {selectedMediaCaption}
-                </div>
+                  {/* Post Actions */}
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      padding: '8px 14px 4px',
+                      flexShrink: 0,
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                      <button
+                        type="button"
+                        aria-label={likedPost ? 'Unlike post' : 'Like post'}
+                        onClick={() => setLikedPost((v) => !v)}
+                        style={{
+                          background: 'transparent',
+                          border: 0,
+                          padding: 0,
+                          color: likedPost ? '#EF4444' : screenText,
+                          cursor: 'pointer',
+                          display: 'flex',
+                        }}
+                      >
+                        <Heart
+                          size={17}
+                          strokeWidth={1.8}
+                          fill={likedPost ? '#EF4444' : 'none'}
+                        />
+                      </button>
+                      <MessageCircle size={17} strokeWidth={1.8} aria-hidden="true" />
+                      <Send size={16} strokeWidth={1.8} aria-hidden="true" />
+                    </div>
+                    <Bookmark size={17} strokeWidth={1.8} aria-hidden="true" />
+                  </div>
+
+                  {selectedMediaCaption && (
+                    <div
+                      style={{
+                        padding: '0 14px 8px',
+                        fontSize: 11.5,
+                        lineHeight: 1.35,
+                        color: screenText,
+                        overflow: 'hidden',
+                        display: '-webkit-box',
+                        WebkitLineClamp: 2,
+                        WebkitBoxOrient: 'vertical',
+                        textAlign: 'left',
+                        flexShrink: 0,
+                      }}
+                    >
+                      <strong>{cleanHandle}</strong> {selectedMediaCaption}
+                    </div>
+                  )}
+
+                  {/* Comments Thread */}
+                  <div
+                    style={{
+                      borderTop: `1px solid ${hairline}`,
+                      padding: '10px 14px 12px',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 10,
+                      flex: 1,
+                      overflowY: 'auto',
+                      textAlign: 'left',
+                    }}
+                  >
+                    <div
+                      style={{
+                        fontSize: 11,
+                        fontWeight: 600,
+                        color: mutedText,
+                        textAlign: 'center',
+                      }}
+                    >
+                      Comments
+                    </div>
+
+                    {/* Simulated Follower Comment */}
+                    <div style={{ display: 'flex', alignItems: 'flex-start', gap: 8 }}>
+                      <span
+                        aria-hidden="true"
+                        style={{
+                          width: 24,
+                          height: 24,
+                          borderRadius: 999,
+                          backgroundColor: incomingBg,
+                          color: screenText,
+                          fontSize: 9.5,
+                          fontWeight: 600,
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          flexShrink: 0,
+                        }}
+                      >
+                        F
+                      </span>
+                      <div style={{ flex: 1, minWidth: 0 }}>
+                        <div style={{ fontSize: 12, lineHeight: 1.35 }}>
+                          <strong>follower</strong>{' '}
+                          <span style={{ overflowWrap: 'break-word' }}>
+                            {activeTriggerText}
+                          </span>
+                        </div>
+                        <div style={{ fontSize: 10, color: mutedText, marginTop: 2 }}>
+                          Just now · Reply
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        aria-label={likedComment ? 'Unlike comment' : 'Like comment'}
+                        onClick={() => setLikedComment((v) => !v)}
+                        style={{
+                          background: 'transparent',
+                          border: 0,
+                          padding: 2,
+                          color: likedComment ? '#EF4444' : mutedText,
+                          cursor: 'pointer',
+                          display: 'flex',
+                        }}
+                      >
+                        <Heart
+                          size={12}
+                          strokeWidth={1.6}
+                          fill={likedComment ? '#EF4444' : 'none'}
+                        />
+                      </button>
+                    </div>
+
+                    {didMatch ? (
+                      <>
+                        {rotatedPublicReply && (
+                          <div
+                            style={{
+                              display: 'flex',
+                              alignItems: 'flex-start',
+                              gap: 8,
+                              paddingLeft: 28,
+                            }}
+                          >
+                            <CreatorAvatar
+                              profilePicUrl={profilePicUrl}
+                              initials={initials}
+                              size={22}
+                              bgColor={surfaceBg}
+                            />
+                            <div style={{ flex: 1, minWidth: 0 }}>
+                              <div style={{ fontSize: 12, lineHeight: 1.35 }}>
+                                <strong>{cleanHandle}</strong>{' '}
+                                <span style={{ overflowWrap: 'break-word' }}>
+                                  {rotatedPublicReply}
+                                </span>
+                              </div>
+                              <div style={{ fontSize: 10, color: mutedText, marginTop: 2 }}>
+                                Just now · Author
+                              </div>
+                            </div>
+                          </div>
+                        )}
+
+                        {onViewChange && (
+                          <button
+                            type="button"
+                            onClick={() => onViewChange('dm')}
+                            style={{
+                              alignSelf: 'flex-start',
+                              marginLeft: 28,
+                              padding: '5px 10px',
+                              borderRadius: 999,
+                              border: `1px solid ${hairline}`,
+                              backgroundColor: cardBg,
+                              color: igActionBlue,
+                              fontSize: 11,
+                              fontWeight: 600,
+                              cursor: 'pointer',
+                            }}
+                          >
+                            DM triggered · Open inbox preview
+                          </button>
+                        )}
+                      </>
+                    ) : (
+                      <div
+                        style={{
+                          marginLeft: 28,
+                          fontSize: 11,
+                          color: mutedText,
+                          fontStyle: 'normal',
+                        }}
+                      >
+                        No keyword match ({matchType}) — no reply or DM sent
+                      </div>
+                    )}
+                  </div>
+                </>
+              ) : (
+                <>
+                  {/* Instagram DM Header */}
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      padding: '6px 14px 9px',
+                      borderBottom: `1px solid ${hairline}`,
+                      flexShrink: 0,
+                    }}
+                  >
+                    <div
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 8,
+                        minWidth: 0,
+                      }}
+                    >
+                      {triggerType === 'comment' && onViewChange ? (
+                        <button
+                          type="button"
+                          aria-label="Switch to Post comment preview"
+                          onClick={() => onViewChange('post')}
+                          style={{
+                            background: 'transparent',
+                            border: 0,
+                            padding: 0,
+                            color: screenText,
+                            cursor: 'pointer',
+                            display: 'flex',
+                          }}
+                        >
+                          <ChevronLeft size={19} strokeWidth={2} />
+                        </button>
+                      ) : (
+                        <ChevronLeft size={19} strokeWidth={2} aria-hidden="true" />
+                      )}
+                      <CreatorAvatar
+                        profilePicUrl={profilePicUrl}
+                        initials={initials}
+                        size={28}
+                        bgColor={surfaceBg}
+                      />
+                      <div style={{ minWidth: 0, textAlign: 'left' }}>
+                        <div
+                          style={{
+                            fontSize: 12.5,
+                            fontWeight: 600,
+                            lineHeight: 1.15,
+                            overflow: 'hidden',
+                            textOverflow: 'ellipsis',
+                            whiteSpace: 'nowrap',
+                          }}
+                        >
+                          {displayAccountName}
+                        </div>
+                        <div style={{ fontSize: 10, color: mutedText, lineHeight: 1.2 }}>
+                          @{cleanHandle}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div
+                      aria-hidden="true"
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 12,
+                        color: screenText,
+                        opacity: 0.85,
+                        flexShrink: 0,
+                      }}
+                    >
+                      <Phone size={15} strokeWidth={1.7} />
+                      <Video size={17} strokeWidth={1.7} />
+                    </div>
+                  </div>
+
+                  {/* DM Thread Body */}
+                  <div
+                    style={{
+                      padding: '14px 12px 12px',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 10,
+                      flex: 1,
+                      overflowY: 'auto',
+                      justifyContent: 'space-between',
+                    }}
+                  >
+                    {/* Instagram Profile Intro Header */}
+                    <div
+                      style={{
+                        display: 'flex',
+                        flexDirection: 'column',
+                        alignItems: 'center',
+                        gap: 4,
+                        paddingTop: 2,
+                        paddingBottom: 4,
+                      }}
+                    >
+                      <CreatorAvatar
+                        profilePicUrl={profilePicUrl}
+                        initials={initials}
+                        size={52}
+                        bgColor={surfaceBg}
+                      />
+                      <div
+                        style={{
+                          fontSize: 13.5,
+                          fontWeight: 600,
+                          letterSpacing: '-0.01em',
+                          marginTop: 2,
+                        }}
+                      >
+                        {displayAccountName}
+                      </div>
+                      <div style={{ fontSize: 11, color: mutedText }}>
+                        @{cleanHandle} · {accountLabel}
+                      </div>
+                    </div>
+
+                    {/* Conversation Timeline */}
+                    <div
+                      style={{
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 9,
+                      }}
+                    >
+                      <div
+                        style={{
+                          fontSize: 10,
+                          color: mutedText,
+                          textAlign: 'center',
+                        }}
+                      >
+                        Today 9:41 AM
+                      </div>
+
+                      {/* Follower Trigger (Right-aligned) */}
+                      {triggerType === 'comment' && (
+                        <div
+                          style={{
+                            alignSelf: 'flex-end',
+                            maxWidth: '84%',
+                            display: 'flex',
+                            flexDirection: 'column',
+                            alignItems: 'flex-end',
+                            gap: 3,
+                          }}
+                        >
+                          <div style={{ fontSize: 10, color: mutedText, paddingRight: 4 }}>
+                            Commented on your {selectedMediaUrl ? 'post' : 'Reel'}
+                          </div>
+                          <div
+                            style={{
+                              display: 'flex',
+                              alignItems: 'center',
+                              gap: 8,
+                              padding: '7px 10px',
+                              borderRadius: 16,
+                              backgroundColor: surfaceBg,
+                              border: `1px solid ${hairline}`,
+                              textAlign: 'left',
+                            }}
+                          >
+                            {selectedMediaUrl ? (
+                              <img
+                                src={selectedMediaUrl}
+                                alt=""
+                                style={{
+                                  width: 32,
+                                  height: 32,
+                                  borderRadius: 7,
+                                  objectFit: 'cover',
+                                  flexShrink: 0,
+                                }}
+                              />
+                            ) : (
+                              <span
+                                aria-hidden="true"
+                                style={{
+                                  width: 32,
+                                  height: 32,
+                                  borderRadius: 7,
+                                  backgroundColor: cardBg,
+                                  color: mutedText,
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  justifyContent: 'center',
+                                  flexShrink: 0,
+                                }}
+                              >
+                                <Film size={14} strokeWidth={1.6} />
+                              </span>
+                            )}
+                            <div style={{ minWidth: 0 }}>
+                              <div
+                                style={{
+                                  fontSize: 12,
+                                  color: screenText,
+                                  fontWeight: 500,
+                                  overflowWrap: 'break-word',
+                                }}
+                              >
+                                “{activeTriggerText}”
+                              </div>
+                              {didMatch && rotatedPublicReply && (
+                                <div
+                                  style={{
+                                    fontSize: 10,
+                                    color: mutedText,
+                                    marginTop: 1,
+                                    overflowWrap: 'break-word',
+                                  }}
+                                >
+                                  Reply: {rotatedPublicReply}
+                                </div>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+                      )}
+
+                      {triggerType === 'story_reply' && (
+                        <div
+                          style={{
+                            alignSelf: 'flex-end',
+                            maxWidth: '82%',
+                            display: 'flex',
+                            flexDirection: 'column',
+                            alignItems: 'flex-end',
+                            gap: 4,
+                          }}
+                        >
+                          <div style={{ fontSize: 10, color: mutedText, paddingRight: 4 }}>
+                            Replied to your story
+                          </div>
+                          <div
+                            aria-hidden="true"
+                            style={{
+                              width: 60,
+                              height: 86,
+                              borderRadius: 12,
+                              overflow: 'hidden',
+                              position: 'relative',
+                              background: selectedMediaUrl
+                                ? undefined
+                                : isDark
+                                  ? 'linear-gradient(160deg, #27272A 0%, #18181B 100%)'
+                                  : 'linear-gradient(160deg, #E4E4E7 0%, #D4D4D8 100%)',
+                              border: `1px solid ${hairline}`,
+                              padding: 6,
+                              display: 'flex',
+                              flexDirection: 'column',
+                              justifyContent: 'space-between',
+                            }}
+                          >
+                            {selectedMediaUrl && (
+                              <img
+                                src={selectedMediaUrl}
+                                alt=""
+                                style={{
+                                  position: 'absolute',
+                                  inset: 0,
+                                  width: '100%',
+                                  height: '100%',
+                                  objectFit: 'cover',
+                                  opacity: 0.75,
+                                }}
+                              />
+                            )}
+                            <div
+                              style={{
+                                position: 'relative',
+                                display: 'flex',
+                                alignItems: 'center',
+                                gap: 4,
+                              }}
+                            >
+                              <CreatorAvatar
+                                profilePicUrl={profilePicUrl}
+                                initials={initials}
+                                size={14}
+                                bgColor={surfaceBg}
+                              />
+                              <span
+                                style={{
+                                  fontSize: 8.5,
+                                  fontWeight: 600,
+                                  color: selectedMediaUrl ? '#FFFFFF' : screenText,
+                                  overflow: 'hidden',
+                                  textOverflow: 'ellipsis',
+                                  whiteSpace: 'nowrap',
+                                }}
+                              >
+                                {cleanHandle}
+                              </span>
+                            </div>
+                            <div
+                              style={{
+                                position: 'relative',
+                                fontSize: 8.5,
+                                color: selectedMediaUrl ? '#FFFFFF' : mutedText,
+                                textAlign: 'left',
+                              }}
+                            >
+                              Story
+                            </div>
+                          </div>
+                          <div
+                            style={{
+                              padding: '7px 12px',
+                              borderRadius: '18px 18px 4px 18px',
+                              backgroundColor: igOutgoingBlue,
+                              color: '#FFFFFF',
+                              fontSize: 12.5,
+                              lineHeight: 1.35,
+                              overflowWrap: 'break-word',
+                            }}
+                          >
+                            {activeTriggerText}
+                          </div>
+                        </div>
+                      )}
+
+                      {triggerType === 'dm_keyword' && (
+                        <div style={{ alignSelf: 'flex-end', maxWidth: '78%' }}>
+                          <div
+                            style={{
+                              padding: '7px 12px',
+                              borderRadius: '18px 18px 4px 18px',
+                              backgroundColor: igOutgoingBlue,
+                              color: '#FFFFFF',
+                              fontSize: 12.5,
+                              lineHeight: 1.35,
+                              overflowWrap: 'break-word',
+                            }}
+                          >
+                            {activeTriggerText}
+                          </div>
+                        </div>
+                      )}
+
+                      {!didMatch ? (
+                        <div
+                          style={{
+                            alignSelf: 'center',
+                            padding: '6px 12px',
+                            borderRadius: 12,
+                            backgroundColor: surfaceBg,
+                            border: `1px solid ${hairline}`,
+                            fontSize: 11,
+                            color: mutedText,
+                          }}
+                        >
+                          No keyword match ({matchType}) — no automated DM sent
+                        </div>
+                      ) : (
+                        <>
+                          {/* Interactive Follow-Gate Flow when Enabled */}
+                          {requireFollowGate && (
+                            <>
+                              <div
+                                style={{
+                                  display: 'flex',
+                                  alignItems: 'flex-end',
+                                  gap: 6,
+                                  maxWidth: '88%',
+                                }}
+                              >
+                                <CreatorAvatar
+                                  profilePicUrl={profilePicUrl}
+                                  initials={initials}
+                                  size={22}
+                                  bgColor={surfaceBg}
+                                />
+                                <div
+                                  style={{
+                                    flex: 1,
+                                    borderRadius: 16,
+                                    overflow: 'hidden',
+                                    backgroundColor: cardBg,
+                                    border: `1px solid ${hairline}`,
+                                    textAlign: 'left',
+                                  }}
+                                >
+                                  <div
+                                    style={{
+                                      padding: '8px 11px',
+                                      fontSize: 11.5,
+                                      lineHeight: 1.35,
+                                      color: screenText,
+                                    }}
+                                  >
+                                    {gateStep === 'not_following'
+                                      ? `Looks like you haven't followed @${cleanHandle} yet. Follow first and tap below to try again.`
+                                      : `Tap below to verify you follow @${cleanHandle} and unlock your link.`}
+                                  </div>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setGateStep((curr) =>
+                                        curr === 'prompt'
+                                          ? 'not_following'
+                                          : curr === 'not_following'
+                                            ? 'unlocked'
+                                            : 'prompt',
+                                      )
+                                    }
+                                    style={{
+                                      width: '100%',
+                                      border: 0,
+                                      borderTop: `1px solid ${hairline}`,
+                                      backgroundColor: 'transparent',
+                                      padding: '7px 11px',
+                                      textAlign: 'center',
+                                      fontSize: 11.5,
+                                      fontWeight: 600,
+                                      color: igActionBlue,
+                                      cursor: 'pointer',
+                                    }}
+                                  >
+                                    {gateStep === 'not_following'
+                                      ? "I'm Following — Retry"
+                                      : gateStep === 'unlocked'
+                                        ? 'Follow verified (tap to reset)'
+                                        : 'Verify & Unlock'}
+                                  </button>
+                                </div>
+                              </div>
+                            </>
+                          )}
+
+                          {/* Final Automated DM (shown directly unless Follow-Gate is awaiting tap, or unlocked) */}
+                          {(!requireFollowGate || gateStep === 'unlocked') && (
+                            <div
+                              style={{
+                                display: 'flex',
+                                alignItems: 'flex-end',
+                                gap: 6,
+                                maxWidth: '88%',
+                              }}
+                            >
+                              <CreatorAvatar
+                                profilePicUrl={profilePicUrl}
+                                initials={initials}
+                                size={22}
+                                bgColor={surfaceBg}
+                              />
+
+                              {usesGenericCard ? (
+                                <div
+                                  style={{
+                                    flex: 1,
+                                    borderRadius: 18,
+                                    overflow: 'hidden',
+                                    backgroundColor: cardBg,
+                                    border: `1px solid ${hairline}`,
+                                    textAlign: 'left',
+                                  }}
+                                >
+                                  <div
+                                    style={{
+                                      padding: '9px 12px',
+                                      fontSize: 12.5,
+                                      lineHeight: 1.4,
+                                      color: dmText.trim() ? screenText : mutedText,
+                                      whiteSpace: 'pre-wrap',
+                                      overflowWrap: 'break-word',
+                                    }}
+                                  >
+                                    {bodyText}
+                                    {isFreePlan && (
+                                      <div
+                                        style={{
+                                          marginTop: 6,
+                                          fontSize: 10,
+                                          color: mutedText,
+                                        }}
+                                      >
+                                        Sent via SprintDM
+                                      </div>
+                                    )}
+                                  </div>
+                                  <a
+                                    href={safeHref!}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    style={{
+                                      display: 'block',
+                                      borderTop: `1px solid ${hairline}`,
+                                      padding: '8px 12px',
+                                      textAlign: 'center',
+                                      fontSize: 12.5,
+                                      fontWeight: 600,
+                                      color: igActionBlue,
+                                      textDecoration: 'none',
+                                    }}
+                                  >
+                                    {btnTitle.trim()}
+                                  </a>
+                                </div>
+                              ) : (
+                                <div
+                                  style={{
+                                    borderRadius: '18px 18px 18px 4px',
+                                    padding: '9px 12px',
+                                    backgroundColor: incomingBg,
+                                    color: dmText.trim() ? screenText : mutedText,
+                                    fontSize: 12.5,
+                                    lineHeight: 1.4,
+                                    textAlign: 'left',
+                                    whiteSpace: 'pre-wrap',
+                                    overflowWrap: 'break-word',
+                                  }}
+                                >
+                                  <div>{bodyText}</div>
+                                  {isFreePlan && (
+                                    <div
+                                      style={{
+                                        marginTop: 6,
+                                        fontSize: 10,
+                                        color: mutedText,
+                                      }}
+                                    >
+                                      Sent via SprintDM
+                                    </div>
+                                  )}
+                                  {hasButton && (
+                                    <a
+                                      href={safeHref!}
+                                      target="_blank"
+                                      rel="noreferrer"
+                                      style={{
+                                        display: 'block',
+                                        marginTop: 7,
+                                        paddingTop: 6,
+                                        borderTop: `1px solid ${hairline}`,
+                                        fontSize: 11.5,
+                                        fontWeight: 600,
+                                        color: igActionBlue,
+                                        textDecoration: 'none',
+                                      }}
+                                    >
+                                      {btnTitle.trim()}
+                                    </a>
+                                  )}
+                                </div>
+                              )}
+                            </div>
+                          )}
+                        </>
+                      )}
+                    </div>
+                  </div>
+                </>
               )}
 
-              {/* Comments Thread */}
-              <div
-                style={{
-                  borderTop: `1px solid ${hairline}`,
-                  padding: '10px 12px 16px',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: 10,
-                  minHeight: 196,
-                  textAlign: 'left',
-                }}
+              {/* Live Functional Test Composer Bar inside Instagram */}
+              <form
+                onSubmit={handleSimulateSubmit}
+                style={{ padding: '4px 10px 6px', flexShrink: 0 }}
               >
                 <div
                   style={{
-                    fontSize: 11,
-                    fontWeight: 600,
-                    color: mutedText,
-                    textAlign: 'center',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 6,
+                    borderRadius: 999,
+                    padding: '4px 8px 4px 5px',
+                    backgroundColor: surfaceBg,
+                    border: `1px solid ${hairline}`,
                   }}
                 >
-                  Comments
-                </div>
-
-                {/* Commenter Row */}
-                <div style={{ display: 'flex', alignItems: 'flex-start', gap: 8 }}>
                   <span
                     aria-hidden="true"
                     style={{
                       width: 24,
                       height: 24,
                       borderRadius: 999,
-                      backgroundColor: incomingBg,
-                      color: screenText,
-                      fontSize: 9.5,
-                      fontWeight: 600,
+                      backgroundColor: igOutgoingBlue,
+                      color: '#FFFFFF',
                       display: 'flex',
                       alignItems: 'center',
                       justifyContent: 'center',
                       flexShrink: 0,
                     }}
                   >
-                    AC
+                    <Camera size={13} strokeWidth={2} />
                   </span>
-                  <div style={{ flex: 1, minWidth: 0 }}>
-                    <div style={{ fontSize: 12, lineHeight: 1.35 }}>
-                      <strong>alex.creates</strong>{' '}
-                      <span style={{ overflowWrap: 'break-word' }}>{triggerText}</span>
-                    </div>
-                    <div style={{ fontSize: 10, color: mutedText, marginTop: 2 }}>
-                      1m · Reply
-                    </div>
-                  </div>
-                  <Heart size={12} strokeWidth={1.6} style={{ color: mutedText, marginTop: 4 }} />
-                </div>
-
-                {/* Creator Public Reply */}
-                <div
-                  style={{
-                    display: 'flex',
-                    alignItems: 'flex-start',
-                    gap: 8,
-                    paddingLeft: 28,
-                  }}
-                >
-                  <CreatorAvatar
-                    profilePicUrl={profilePicUrl}
-                    initials={initials}
-                    size={22}
-                    bgColor={surfaceBg}
-                  />
-                  <div style={{ flex: 1, minWidth: 0 }}>
-                    <div style={{ fontSize: 12, lineHeight: 1.35 }}>
-                      <strong>{cleanHandle}</strong>{' '}
-                      <span style={{ overflowWrap: 'break-word' }}>
-                        {publicReply.trim() || 'Sent. Check your DM'}
-                      </span>
-                    </div>
-                    <div style={{ fontSize: 10, color: mutedText, marginTop: 2 }}>
-                      Just now · Creator
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </>
-          ) : (
-            <>
-              {/* Instagram DM Header */}
-              <div
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  padding: '6px 12px 9px',
-                  borderBottom: `1px solid ${hairline}`,
-                }}
-              >
-                <div
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: 8,
-                    minWidth: 0,
-                  }}
-                >
-                  <ChevronLeft size={18} strokeWidth={2} aria-hidden="true" />
-                  <CreatorAvatar
-                    profilePicUrl={profilePicUrl}
-                    initials={initials}
-                    size={28}
-                    bgColor={surfaceBg}
-                  />
-                  <div style={{ minWidth: 0, textAlign: 'left' }}>
-                    <div
-                      style={{
-                        fontSize: 12.5,
-                        fontWeight: 600,
-                        lineHeight: 1.15,
-                        overflow: 'hidden',
-                        textOverflow: 'ellipsis',
-                        whiteSpace: 'nowrap',
-                      }}
-                    >
-                      {cleanHandle}
-                    </div>
-                    <div style={{ fontSize: 10, color: mutedText, lineHeight: 1.2 }}>
-                      @{cleanHandle}
-                    </div>
-                  </div>
-                </div>
-
-                <div
-                  aria-hidden="true"
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: 12,
-                    color: screenText,
-                    opacity: 0.85,
-                    flexShrink: 0,
-                  }}
-                >
-                  <Phone size={15} strokeWidth={1.7} />
-                  <Video size={17} strokeWidth={1.7} />
-                </div>
-              </div>
-
-              {/* Conversation Body: Real IG Profile Intro + Thread */}
-              <div
-                style={{
-                  padding: '16px 12px 14px',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: 12,
-                  minHeight: 374,
-                  justifyContent: 'space-between',
-                }}
-              >
-                {/* Authentic Instagram Profile Intro at top of DM thread */}
-                <div
-                  style={{
-                    display: 'flex',
-                    flexDirection: 'column',
-                    alignItems: 'center',
-                    gap: 5,
-                    paddingBottom: 6,
-                  }}
-                >
-                  <CreatorAvatar
-                    profilePicUrl={profilePicUrl}
-                    initials={initials}
-                    size={52}
-                    bgColor={surfaceBg}
-                  />
-                  <div
+                  <input
+                    type="text"
+                    aria-label={
+                      showPostView
+                        ? 'Test comment to simulate rule'
+                        : 'Test message to simulate rule'
+                    }
+                    placeholder={
+                      showPostView ? 'Test a comment...' : 'Test a message...'
+                    }
+                    value={testInput}
+                    onChange={(e) => setTestInput(e.target.value)}
                     style={{
-                      fontSize: 13.5,
-                      fontWeight: 600,
-                      letterSpacing: '-0.01em',
-                      marginTop: 2,
-                    }}
-                  >
-                    @{cleanHandle}
-                  </div>
-                  <div style={{ fontSize: 11, color: mutedText }}>
-                    {accountLabel} · Instagram
-                  </div>
-                  <span
-                    aria-hidden="true"
-                    style={{
-                      marginTop: 4,
-                      padding: '4px 12px',
-                      borderRadius: 8,
-                      backgroundColor: incomingBg,
+                      flex: 1,
+                      minWidth: 0,
+                      border: 0,
+                      outline: 'none',
+                      backgroundColor: 'transparent',
                       color: screenText,
-                      fontSize: 11,
-                      fontWeight: 600,
+                      fontSize: 12,
                     }}
-                  >
-                    View profile
-                  </span>
-                </div>
-
-                {/* Messages Flow */}
-                <div
-                  style={{
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: 10,
-                  }}
-                >
-                  <div
-                    style={{
-                      fontSize: 10,
-                      color: mutedText,
-                      textAlign: 'center',
-                    }}
-                  >
-                    Today 9:41 AM
-                  </div>
-
-                  {/* Follower Action (Right side) */}
-                  {triggerType === 'comment' && (
-                    <div
+                  />
+                  {testInput.trim() ? (
+                    <button
+                      type="submit"
                       style={{
-                        alignSelf: 'flex-end',
-                        maxWidth: '84%',
-                        display: 'flex',
-                        flexDirection: 'column',
-                        alignItems: 'flex-end',
-                        gap: 3,
+                        border: 0,
+                        background: 'transparent',
+                        color: igActionBlue,
+                        fontSize: 11.5,
+                        fontWeight: 600,
+                        padding: '2px 6px',
+                        cursor: 'pointer',
                       }}
                     >
-                      <div
-                        style={{
-                          fontSize: 10,
-                          color: mutedText,
-                          paddingRight: 4,
-                        }}
-                      >
-                        Commented on your {selectedMediaUrl ? 'post' : 'Reel'}
-                      </div>
-                      <div
-                        style={{
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: 8,
-                          padding: '7px 10px',
-                          borderRadius: 16,
-                          backgroundColor: surfaceBg,
-                          border: `1px solid ${hairline}`,
-                          textAlign: 'left',
-                        }}
-                      >
-                        {selectedMediaUrl ? (
-                          <img
-                            src={selectedMediaUrl}
-                            alt=""
-                            style={{
-                              width: 32,
-                              height: 32,
-                              borderRadius: 7,
-                              objectFit: 'cover',
-                              flexShrink: 0,
-                            }}
-                          />
-                        ) : (
-                          <span
-                            aria-hidden="true"
-                            style={{
-                              width: 32,
-                              height: 32,
-                              borderRadius: 7,
-                              backgroundColor: cardBg,
-                              color: mutedText,
-                              display: 'flex',
-                              alignItems: 'center',
-                              justifyContent: 'center',
-                              flexShrink: 0,
-                            }}
-                          >
-                            <Film size={14} strokeWidth={1.6} />
-                          </span>
-                        )}
-                        <div style={{ minWidth: 0 }}>
-                          <div
-                            style={{
-                              fontSize: 12,
-                              color: screenText,
-                              fontWeight: 500,
-                              overflowWrap: 'break-word',
-                            }}
-                          >
-                            “{triggerText}”
-                          </div>
-                          {publicReply.trim() && (
-                            <div
-                              style={{
-                                fontSize: 10,
-                                color: mutedText,
-                                marginTop: 1,
-                                overflowWrap: 'break-word',
-                              }}
-                            >
-                              Reply: {publicReply.trim()}
-                            </div>
-                          )}
-                        </div>
-                      </div>
-                    </div>
-                  )}
-
-                  {triggerType === 'story_reply' && (
+                      Send
+                    </button>
+                  ) : (
                     <div
+                      aria-hidden="true"
                       style={{
-                        alignSelf: 'flex-end',
-                        maxWidth: '80%',
                         display: 'flex',
-                        flexDirection: 'column',
-                        alignItems: 'flex-end',
-                        gap: 4,
+                        alignItems: 'center',
+                        gap: 8,
+                        color: screenText,
+                        opacity: 0.72,
+                        paddingRight: 2,
                       }}
                     >
-                      <div
-                        style={{
-                          fontSize: 10,
-                          color: mutedText,
-                          paddingRight: 4,
-                        }}
-                      >
-                        Replied to your story
-                      </div>
-                      <div
-                        aria-hidden="true"
-                        style={{
-                          width: 62,
-                          height: 88,
-                          borderRadius: 12,
-                          background: isDark
-                            ? 'linear-gradient(160deg, #27272A 0%, #18181B 100%)'
-                            : 'linear-gradient(160deg, #E4E4E7 0%, #D4D4D8 100%)',
-                          border: `1px solid ${hairline}`,
-                          padding: 6,
-                          display: 'flex',
-                          flexDirection: 'column',
-                          justifyContent: 'space-between',
-                        }}
-                      >
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-                          <CreatorAvatar
-                            profilePicUrl={profilePicUrl}
-                            initials={initials}
-                            size={14}
-                            bgColor={surfaceBg}
-                          />
-                          <span
-                            style={{
-                              fontSize: 8.5,
-                              fontWeight: 600,
-                              color: screenText,
-                              overflow: 'hidden',
-                              textOverflow: 'ellipsis',
-                              whiteSpace: 'nowrap',
-                            }}
-                          >
-                            {cleanHandle}
-                          </span>
-                        </div>
-                        <div
-                          style={{
-                            fontSize: 8.5,
-                            color: mutedText,
-                            textAlign: 'left',
-                          }}
-                        >
-                          Story
-                        </div>
-                      </div>
-                      <div
-                        style={{
-                          padding: '7px 12px',
-                          borderRadius: '18px 18px 4px 18px',
-                          backgroundColor: igOutgoingBlue,
-                          color: '#FFFFFF',
-                          fontSize: 12.5,
-                          lineHeight: 1.35,
-                          overflowWrap: 'break-word',
-                        }}
-                      >
-                        {triggerText}
-                      </div>
+                      <ImageIcon size={14} strokeWidth={1.8} />
+                      <Heart size={14} strokeWidth={1.8} />
                     </div>
                   )}
-
-                  {triggerType === 'dm_keyword' && (
-                    <div style={{ alignSelf: 'flex-end', maxWidth: '78%' }}>
-                      <div
-                        style={{
-                          padding: '7px 12px',
-                          borderRadius: '18px 18px 4px 18px',
-                          backgroundColor: igOutgoingBlue,
-                          color: '#FFFFFF',
-                          fontSize: 12.5,
-                          lineHeight: 1.35,
-                          overflowWrap: 'break-word',
-                        }}
-                      >
-                        {triggerText}
-                      </div>
-                    </div>
-                  )}
-
-                  {/* Optional Follow-Gate Step (Left side, from Creator) */}
-                  {requireFollowGate && (
-                    <>
-                      <div
-                        style={{
-                          display: 'flex',
-                          alignItems: 'flex-end',
-                          gap: 6,
-                          maxWidth: '88%',
-                        }}
-                      >
-                        <CreatorAvatar
-                          profilePicUrl={profilePicUrl}
-                          initials={initials}
-                          size={22}
-                          bgColor={surfaceBg}
-                        />
-                        <div
-                          style={{
-                            flex: 1,
-                            borderRadius: 16,
-                            overflow: 'hidden',
-                            backgroundColor: cardBg,
-                            border: `1px solid ${hairline}`,
-                            textAlign: 'left',
-                          }}
-                        >
-                          <div
-                            style={{
-                              padding: '8px 11px',
-                              fontSize: 11.5,
-                              lineHeight: 1.35,
-                              color: screenText,
-                            }}
-                          >
-                            Tap below to verify you follow @{cleanHandle} and unlock
-                            your link.
-                          </div>
-                          <div
-                            style={{
-                              borderTop: `1px solid ${hairline}`,
-                              padding: '7px 11px',
-                              textAlign: 'center',
-                              fontSize: 11.5,
-                              fontWeight: 600,
-                              color: igActionBlue,
-                            }}
-                          >
-                            Verify &amp; Unlock
-                          </div>
-                        </div>
-                      </div>
-                      <div
-                        style={{
-                          fontSize: 9.5,
-                          color: mutedText,
-                          textAlign: 'center',
-                        }}
-                      >
-                        Follow verified
-                      </div>
-                    </>
-                  )}
-
-                  {/* Creator's Automated DM Reply (Left side with creator avatar) */}
-                  <div
-                    style={{
-                      display: 'flex',
-                      alignItems: 'flex-end',
-                      gap: 6,
-                      maxWidth: '88%',
-                    }}
-                  >
-                    <CreatorAvatar
-                      profilePicUrl={profilePicUrl}
-                      initials={initials}
-                      size={22}
-                      bgColor={surfaceBg}
-                    />
-
-                    {usesGenericCard ? (
-                      <div
-                        style={{
-                          flex: 1,
-                          borderRadius: 18,
-                          overflow: 'hidden',
-                          backgroundColor: cardBg,
-                          border: `1px solid ${hairline}`,
-                          textAlign: 'left',
-                        }}
-                      >
-                        <div
-                          style={{
-                            padding: '9px 12px',
-                            fontSize: 12.5,
-                            lineHeight: 1.4,
-                            color: dmText.trim() ? screenText : mutedText,
-                            whiteSpace: 'pre-wrap',
-                            overflowWrap: 'break-word',
-                          }}
-                        >
-                          {bodyText}
-                          {isFreePlan && (
-                            <div
-                              style={{
-                                marginTop: 6,
-                                fontSize: 10,
-                                color: mutedText,
-                              }}
-                            >
-                              Sent via SprintDM
-                            </div>
-                          )}
-                        </div>
-                        <div
-                          style={{
-                            borderTop: `1px solid ${hairline}`,
-                            padding: '8px 12px',
-                            textAlign: 'center',
-                            fontSize: 12.5,
-                            fontWeight: 600,
-                            color: igActionBlue,
-                          }}
-                        >
-                          {btnTitle.trim()}
-                        </div>
-                      </div>
-                    ) : (
-                      <div
-                        style={{
-                          borderRadius: '18px 18px 18px 4px',
-                          padding: '9px 12px',
-                          backgroundColor: incomingBg,
-                          color: dmText.trim() ? screenText : mutedText,
-                          fontSize: 12.5,
-                          lineHeight: 1.4,
-                          textAlign: 'left',
-                          whiteSpace: 'pre-wrap',
-                          overflowWrap: 'break-word',
-                        }}
-                      >
-                        <div>{bodyText}</div>
-                        {isFreePlan && (
-                          <div
-                            style={{
-                              marginTop: 6,
-                              fontSize: 10,
-                              color: mutedText,
-                            }}
-                          >
-                            Sent via SprintDM
-                          </div>
-                        )}
-                        {hasButton && (
-                          <div
-                            style={{
-                              marginTop: 7,
-                              paddingTop: 6,
-                              borderTop: `1px solid ${hairline}`,
-                              fontSize: 11.5,
-                              fontWeight: 600,
-                              color: igActionBlue,
-                            }}
-                          >
-                            {btnTitle.trim()} &rarr;
-                          </div>
-                        )}
-                      </div>
-                    )}
-                  </div>
                 </div>
-              </div>
-            </>
-          )}
+              </form>
 
-          {/* Instagram Composer Bar */}
-          <div style={{ padding: '4px 10px 6px' }}>
-            <div
-              aria-hidden="true"
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                gap: 8,
-                borderRadius: 999,
-                padding: '5px 12px 5px 5px',
-                backgroundColor: surfaceBg,
-                border: `1px solid ${hairline}`,
-              }}
-            >
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              {/* iOS Home Indicator */}
+              <div
+                aria-hidden="true"
+                style={{
+                  display: 'flex',
+                  justifyContent: 'center',
+                  padding: '3px 0 7px',
+                  flexShrink: 0,
+                }}
+              >
                 <span
                   style={{
-                    width: 24,
-                    height: 24,
+                    width: 108,
+                    height: 4,
                     borderRadius: 999,
-                    backgroundColor: igOutgoingBlue,
-                    color: '#FFFFFF',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
+                    backgroundColor: isDark
+                      ? 'rgba(255,255,255,0.36)'
+                      : 'rgba(0,0,0,0.28)',
                   }}
-                >
-                  <Camera size={13} strokeWidth={2} />
-                </span>
-                <span style={{ fontSize: 12, color: mutedText }}>
-                  {showPostView ? `Comment as alex.creates...` : 'Message...'}
-                </span>
+                />
               </div>
-              {!showPostView && (
-                <div
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: 9,
-                    color: screenText,
-                    opacity: 0.78,
-                  }}
-                >
-                  <Mic size={14} strokeWidth={1.8} />
-                  <ImageIcon size={14} strokeWidth={1.8} />
-                  <Heart size={14} strokeWidth={1.8} />
-                </div>
-              )}
             </div>
-          </div>
-
-          {/* iOS Home Indicator */}
-          <div
-            aria-hidden="true"
-            style={{
-              display: 'flex',
-              justifyContent: 'center',
-              padding: '3px 0 7px',
-            }}
-          >
-            <span
-              style={{
-                width: 108,
-                height: 4,
-                borderRadius: 999,
-                backgroundColor: isDark
-                  ? 'rgba(255,255,255,0.34)'
-                  : 'rgba(0,0,0,0.26)',
-              }}
-            />
           </div>
         </div>
       </div>
+
+      {/* Live simulation reset control when user tested custom text */}
+      {submittedText !== null && (
+        <Button
+          variant="ghost"
+          size="sm"
+          icon={<RotateCcw size={13} strokeWidth={1.5} />}
+          label="Reset test"
+          onClick={handleResetSimulation}
+        />
+      )}
     </div>
   );
 }

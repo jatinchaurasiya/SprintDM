@@ -141,3 +141,19 @@ export const DOMAIN_CONFIG = {
   apiUrl: 'https://api.sprintdm.site',
   mediaUrl: 'https://media.sprintdm.site',
 } as const;
+
+export function matchesRuleText(
+  text: string,
+  matchType: 'exact' | 'contains' | 'any',
+  keywords: string[],
+): boolean {
+  const normalized = text.trim().toLowerCase();
+  if (!normalized && matchType !== 'any') return false;
+  if (matchType === 'any') return true;
+  if (keywords.length === 0) return false;
+
+  if (matchType === 'exact') {
+    return keywords.some((kw) => normalized === kw.trim().toLowerCase());
+  }
+  return keywords.some((kw) => normalized.includes(kw.trim().toLowerCase()));
+}

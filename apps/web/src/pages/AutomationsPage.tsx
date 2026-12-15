@@ -138,7 +138,7 @@ export function AutomationsPage({
       apiFetch<{ media: MediaItem[] }>(
         `/api/ig/accounts/${encodeURIComponent(selectedAccountId)}/media`,
       ),
-    enabled: Boolean(selectedAccountId) && showBuilder && triggerType === 'comment',
+    enabled: Boolean(selectedAccountId) && showBuilder,
   });
 
   const createMutation = useMutation({
@@ -558,7 +558,7 @@ export function AutomationsPage({
                     Instagram preview
                   </Text>
                   <Text type="supporting" color="secondary">
-                    Follower view
+                    Type in the phone to test this rule
                   </Text>
                 </VStack>
                 {triggerType === 'comment' && (
@@ -575,13 +575,14 @@ export function AutomationsPage({
               </HStack>
 
               <InstagramDmPreview
-                username={activeAccount?.username ?? 'creator'}
+                accountName={me.user.name || activeAccount?.username || ''}
+                username={activeAccount?.username ?? ''}
                 accountType={activeAccount?.accountType ?? 'CREATOR'}
                 profilePicUrl={activeAccount?.profilePicUrl ?? null}
                 triggerType={triggerType}
                 matchType={matchType}
-                sampleKeyword={parsedKeywords[0] ?? 'guide'}
-                publicReply={parsedReplies[0] ?? ''}
+                keywords={parsedKeywords}
+                publicReplies={parsedReplies}
                 dmText={dmText}
                 btnTitle={btnTitle}
                 btnUrl={btnUrl}
@@ -590,6 +591,7 @@ export function AutomationsPage({
                 selectedMediaUrl={selectedMediaUrl}
                 selectedMediaCaption={selectedMedia?.caption}
                 view={previewTab}
+                onViewChange={setPreviewTab}
               />
 
               <HStack gap={2} align="center" justify="center">
@@ -600,7 +602,7 @@ export function AutomationsPage({
                 )}
                 <Text type="supporting" color="secondary">
                   {requireFollowGate
-                    ? 'Follow-Gate checks the follow before sending'
+                    ? 'Tap Verify & Unlock inside the phone to test Follow-Gate'
                     : 'Replies automatically when matched'}
                 </Text>
               </HStack>
