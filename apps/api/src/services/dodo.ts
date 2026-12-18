@@ -1,5 +1,6 @@
 import { Webhook } from 'standardwebhooks';
-import { eq, and, isNull } from 'drizzle-orm';
+import { eq, and } from 'drizzle-orm';
+import { PLAN_POLICIES } from '@sprintdm/shared';
 import type { AppConfig, RuntimeAdapters } from '../adapters/types.js';
 import type { AppDb } from '../db/index.js';
 import {
@@ -151,12 +152,17 @@ export async function handleDodoWebhook(
           .set({ requireFollowGate: 0, updatedAt: now })
           .where(eq(automationRules.userId, userId));
 
-        await db
-          .update(automationRules)
-          .set({ isEnabled: 0, updatedAt: now })
-          .where(
-            and(eq(automationRules.userId, userId), isNull(automationRules.mediaId)),
-          );
+        if (!PLAN_POLICIES.free.allowGlobalRule) {
+          await db
+            .update(automationRules)
+            .set({ isEnabled: 0, updatedAt: now })
+            .where(
+              and(
+                eq(automationRules.userId, userId),
+                eq(automationRules.targetScope, 'all_media'),
+              ),
+            );
+        }
       }
     }
   } else {

@@ -13,7 +13,7 @@ import {
   Send,
   Video,
 } from 'lucide-react';
-import { matchesRuleText } from '@sprintdm/shared';
+import { matchesRuleText, type RuleTargetScope } from '@sprintdm/shared';
 import { Button } from '@astryxdesign/core/Button';
 import { useThemeMode } from '../contexts/ThemeModeContext';
 import { IphoneMockup } from './IphoneMockup';
@@ -32,6 +32,7 @@ export interface InstagramDmPreviewProps {
   btnUrl: string;
   requireFollowGate: boolean;
   isFreePlan: boolean;
+  targetScope?: RuleTargetScope;
   selectedMediaUrl?: string;
   selectedMediaCaption?: string;
   view?: 'dm' | 'post';
@@ -121,6 +122,7 @@ export function InstagramDmPreview({
   btnUrl,
   requireFollowGate,
   isFreePlan,
+  targetScope = 'specific_media',
   selectedMediaUrl,
   selectedMediaCaption,
   view = 'dm',
@@ -256,7 +258,7 @@ export function InstagramDmPreview({
                       flexShrink: 0,
                     }}
                   >
-                    {selectedMediaUrl ? (
+                    {targetScope === 'specific_media' && selectedMediaUrl ? (
                       <img
                         src={selectedMediaUrl}
                         alt=""
@@ -280,7 +282,11 @@ export function InstagramDmPreview({
                       >
                         <Film size={24} strokeWidth={1.5} aria-hidden="true" />
                         <span style={{ fontSize: 11.5, fontWeight: 500 }}>
-                          Any post or Reel on @{cleanHandle}
+                          {targetScope === 'next_media'
+                            ? `Next post or Reel on @${cleanHandle}`
+                            : targetScope === 'all_media'
+                              ? `Every post, Story & Reel on @${cleanHandle}`
+                              : `Pick a post or Reel for @${cleanHandle}`}
                         </span>
                       </div>
                     )}

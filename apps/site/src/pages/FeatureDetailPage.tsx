@@ -25,7 +25,7 @@ const FEATURE_DATA: Record<FeatureSlug, FeatureDetailData> = {
     lead: 'Turn comments on Reels and Instagram posts into automated public replies and instant DMs containing your link.',
     highlights: [
       'Match keywords using exact match, contains, or any comment',
-      'Target an individual post/Reel or run globally across all posts (Creator Unlimited)',
+      'Target a specific post/Reel, auto-bind to your next upload, or run globally across every post, Story & Reel',
       `Rotate up to ${PLAN_POLICIES.free.maxPublicReplies} public reply variations free (up to ${PLAN_POLICIES.lifetime.maxPublicReplies} on Creator Unlimited)`,
       'Enforces Meta private-reply and public-reply hourly safety pacing automatically',
     ],

@@ -18,17 +18,17 @@ const FREE_FEATURES = [
   '1 Instagram account',
   '2,500 automated DMs a month',
   '15 scheduled posts a month',
-  'Comment, story and DM keyword rules',
-  'Basic Link-in-Bio page',
+  'Specific, Next upload, & Every post, Story and Reel rules',
+  'All Link-in-Bio templates',
 ];
 
 const UNLIMITED_FEATURES = [
   'Up to 3 Instagram accounts',
   'Unlimited DMs and scheduled posts',
   'Follow-Gate check before a link is sent',
-  'Rules across all posts and Reels',
+  'Up to 10 public reply variations',
   'Custom Link-in-Bio colours',
-  'No SprintDm footer on DMs or your bio page',
+  'No SprintDm footer on DMs',
   '30-day and 90-day analytics views',
 ];
 

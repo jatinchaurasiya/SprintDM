@@ -221,6 +221,19 @@ export async function fetchCreatorMedia(
   return res.data ?? [];
 }
 
+export async function fetchMediaDetails(
+  mediaId: string,
+  accessToken: string,
+  version = META_GRAPH_VERSION,
+  graphBaseUrl = 'https://graph.instagram.com',
+): Promise<IgMediaItem | null> {
+  const url =
+    `${graphBaseUrl}/${version}/${encodeURIComponent(mediaId)}` +
+    `?fields=id,caption,media_type,media_url,thumbnail_url,permalink,timestamp` +
+    `&access_token=${encodeURIComponent(accessToken)}`;
+  return metaFetch<IgMediaItem>(url);
+}
+
 export async function createMediaContainer(
   igUserId: string,
   params: Record<string, unknown>,

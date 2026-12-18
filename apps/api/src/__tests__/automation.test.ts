@@ -4,7 +4,9 @@ import Database from 'better-sqlite3';
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { createSqliteDb, schema } from '../db/index.js';
 import type { AppConfig, QueueJob, RuntimeAdapters } from '../adapters/types.js';
+import { createApp } from '../app.js';
 import { encryptSecret } from '../lib/crypto.js';
+import { signJwt } from '../lib/jwt.js';
 import {
   processCommentEvent,
   processFollowGatePostback,
@@ -100,8 +102,12 @@ describe('automation engine integration', () => {
     plan: 'free' | 'lifetime';
     requireFollowGate?: boolean;
     triggerType?: 'comment' | 'story_reply' | 'dm_keyword';
+    targetScope?: 'specific_media' | 'next_media' | 'all_media';
+    includeStories?: boolean;
+    mediaId?: string | null;
+    createdAt?: number;
   }) {
-    const now = Date.now();
+    const now = opts.createdAt ?? Date.now();
     await db.insert(schema.users).values({
       id: 'user_1',
       email: 'creator@sprintdm.site',
@@ -123,13 +129,21 @@ describe('automation engine integration', () => {
       isActive: 1,
       createdAt: now,
     });
+    const triggerType = opts.triggerType ?? 'comment';
+    const targetScope = opts.targetScope ?? 'specific_media';
+    const defaultMediaId =
+      triggerType === 'comment' && targetScope === 'specific_media'
+        ? 'media_1'
+        : null;
     await db.insert(schema.automationRules).values({
       id: 'rule_1',
       userId: 'user_1',
       igAccountId: 'acct_1',
       name: 'Send Guide',
-      triggerType: opts.triggerType ?? 'comment',
-      mediaId: opts.triggerType === 'comment' || !opts.triggerType ? 'media_1' : null,
+      triggerType,
+      targetScope,
+      includeStories: opts.includeStories ? 1 : 0,
+      mediaId: opts.mediaId !== undefined ? opts.mediaId : defaultMediaId,
       matchType: 'contains',
       keywordsJson: JSON.stringify(['guide', 'link']),
       publicRepliesJson: JSON.stringify(['Sent! Check DM 👇']),
@@ -396,5 +410,211 @@ describe('automation engine integration', () => {
     const [log] = await db.select().from(schema.recentActivityLogs);
     expect(log?.status).toBe('failed');
     expect(log?.errorDetail).toContain('Allow access to messages');
+  });
+
+  it('auto-binds Next post or Reel only to media published after rule creation', async () => {
+    const ruleCreatedAt = Date.now();
+    await seedUserAndRule({
+      plan: 'free',
+      triggerType: 'comment',
+      targetScope: 'next_media',
+      mediaId: null,
+      createdAt: ruleCreatedAt,
+    });
+
+    const oldIso = new Date(ruleCreatedAt - 120_000).toISOString();
+    const newIso = new Date(ruleCreatedAt + 15_000).toISOString();
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      // 1. Metadata lookup for old post -> ignored
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({ id: 'old_post', media_type: 'VIDEO', timestamp: oldIso }),
+          { status: 200 },
+        ),
+      )
+      // 2. Metadata lookup for new Reel -> matches & claims
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            id: 'new_reel',
+            media_type: 'VIDEO',
+            timestamp: newIso,
+            thumbnail_url: 'https://media.sprintdm.site/reel.jpg',
+            caption: 'New reel guide',
+          }),
+          { status: 200 },
+        ),
+      )
+      // 3. Public reply + 4. Private DM for c_new_1
+      .mockResolvedValueOnce(new Response(JSON.stringify({ id: 'pub_next_1' }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ message_id: 'dm_next_1' }), { status: 200 }))
+      // 5. Metadata lookup for second newer Reel -> ignored because rule already locked onto new_reel
+      .mockResolvedValueOnce(new Response(JSON.stringify({ id: 'pub_next_2' }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ message_id: 'dm_next_2' }), { status: 200 }));
+
+    // Comment on older post before rule -> ignored, stays unbound
+    await processCommentEvent(db, config, adapters, {
+      igUserId: 'ig_999',
+      commentId: 'c_old_1',
+      mediaId: 'old_post',
+      commenterId: 'fan_1',
+      text: 'guide',
+    });
+
+    let [ruleRow] = await db
+      .select()
+      .from(schema.automationRules)
+      .where(eq(schema.automationRules.id, 'rule_1'));
+    expect(ruleRow?.mediaId).toBeNull();
+
+    // Comment on newly uploaded Reel -> binds rule to new_reel and sends DM
+    await processCommentEvent(db, config, adapters, {
+      igUserId: 'ig_999',
+      commentId: 'c_new_1',
+      mediaId: 'new_reel',
+      commenterId: 'fan_2',
+      text: 'guide please',
+    });
+
+    [ruleRow] = await db
+      .select()
+      .from(schema.automationRules)
+      .where(eq(schema.automationRules.id, 'rule_1'));
+    expect(ruleRow?.mediaId).toBe('new_reel');
+    expect(ruleRow?.mediaCaptionPreview).toBe('New reel guide');
+
+    // Subsequent comment on bound new_reel works directly without another media metadata fetch
+    await processCommentEvent(db, config, adapters, {
+      igUserId: 'ig_999',
+      commentId: 'c_new_2',
+      mediaId: 'new_reel',
+      commenterId: 'fan_3',
+      text: 'link',
+    });
+
+    // Comment on another post after binding -> must not fire because rule is locked to new_reel
+    await processCommentEvent(db, config, adapters, {
+      igUserId: 'ig_999',
+      commentId: 'c_other_3',
+      mediaId: 'second_reel',
+      commenterId: 'fan_4',
+      text: 'guide',
+    });
+
+    expect(fetchSpy).toHaveBeenCalledTimes(6);
+  });
+
+  it('fires Every post, Story & Reel rules across both feed comments and Story replies', async () => {
+    await seedUserAndRule({
+      plan: 'free',
+      triggerType: 'comment',
+      targetScope: 'all_media',
+      includeStories: true,
+      mediaId: null,
+    });
+
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(new Response(JSON.stringify({ id: 'pub_all_1' }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ message_id: 'dm_all_1' }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ message_id: 'story_all_1' }), { status: 200 }));
+
+    // Any post/Reel comment matches
+    await processCommentEvent(db, config, adapters, {
+      igUserId: 'ig_999',
+      commentId: 'c_any_reel',
+      mediaId: 'random_reel_99',
+      commenterId: 'fan_reel',
+      text: 'guide',
+    });
+
+    // Any Story reaction or reply matches the same rule when includeStories=true
+    await processMessagingTextEvent(db, config, adapters, {
+      igUserId: 'ig_999',
+      senderIgsid: 'igsid_story_every',
+      mid: 'mid_story_every',
+      text: 'link please',
+      isStoryReply: true,
+    });
+
+    expect(fetchSpy).toHaveBeenCalledTimes(3);
+    const logs = await db.select().from(schema.recentActivityLogs);
+    expect(logs.map((l) => l.eventType).sort()).toEqual(['comment_dm', 'story_dm']);
+  });
+
+  it('validates & creates specific_media, next_media, and all_media rules via POST /api/rules on Free Starter', async () => {
+    await seedUserAndRule({ plan: 'free' });
+    const app = createApp(() => ({
+      getDb: () => db,
+      getConfig: () => config,
+      getAdapters: () => adapters,
+    }));
+    const token = await signJwt('user_1', config.jwtSecret);
+    const cookie = `sprintdm_session=${token}`;
+
+    // specific_media without mediaId fails 400
+    const badSpecific = await app.request('/api/rules', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookie },
+      body: JSON.stringify({
+        igAccountId: 'acct_1',
+        name: 'Missing target post',
+        triggerType: 'comment',
+        targetScope: 'specific_media',
+        mediaId: null,
+        matchType: 'contains',
+        keywords: ['guide'],
+        dmText: 'Here you go',
+      }),
+    });
+    expect(badSpecific.status).toBe(400);
+
+    // next_media succeeds on Free Starter with mediaId=null
+    const nextRes = await app.request('/api/rules', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookie },
+      body: JSON.stringify({
+        igAccountId: 'acct_1',
+        name: 'Next Reel Drop',
+        triggerType: 'comment',
+        targetScope: 'next_media',
+        mediaId: null,
+        matchType: 'contains',
+        keywords: ['reel'],
+        dmText: 'Sent for my new reel!',
+      }),
+    });
+    expect(nextRes.status).toBe(201);
+    const nextJson = (await nextRes.json()) as {
+      rule: { targetScope: string; includeStories: boolean; mediaId: string | null };
+    };
+    expect(nextJson.rule.targetScope).toBe('next_media');
+    expect(nextJson.rule.includeStories).toBe(false);
+    expect(nextJson.rule.mediaId).toBeNull();
+
+    // all_media with includeStories=true succeeds on Free Starter
+    const allRes = await app.request('/api/rules', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookie },
+      body: JSON.stringify({
+        igAccountId: 'acct_1',
+        name: 'Every Content',
+        triggerType: 'comment',
+        targetScope: 'all_media',
+        includeStories: true,
+        mediaId: null,
+        matchType: 'contains',
+        keywords: ['link'],
+        dmText: 'Link from anywhere!',
+      }),
+    });
+    expect(allRes.status).toBe(201);
+    const allJson = (await allRes.json()) as {
+      rule: { targetScope: string; includeStories: boolean; mediaId: string | null };
+    };
+    expect(allJson.rule.targetScope).toBe('all_media');
+    expect(allJson.rule.includeStories).toBe(true);
+    expect(allJson.rule.mediaId).toBeNull();
   });
 });

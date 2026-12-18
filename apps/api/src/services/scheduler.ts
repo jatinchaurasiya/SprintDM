@@ -1,4 +1,4 @@
-import { eq, and, lt, lte } from 'drizzle-orm';
+import { eq, and, lt, lte, isNull } from 'drizzle-orm';
 import type { AppConfig, RuntimeAdapters } from '../adapters/types.js';
 import type { AppDb } from '../db/index.js';
 import { automationRules, igAccounts, scheduledPosts } from '../db/schema.js';
@@ -260,11 +260,16 @@ export async function runDueScheduledPosts(
         })
         .where(eq(scheduledPosts.id, claimed.id));
 
-      if (claimed.autoAttachRuleId) {
-        try {
+      try {
+        const attachNow = Date.now();
+        if (claimed.autoAttachRuleId) {
           await db
             .update(automationRules)
-            .set({ mediaId: pubRes.id, updatedAt: Date.now() })
+            .set({
+              mediaId: pubRes.id,
+              mediaCaptionPreview: claimed.caption ? claimed.caption.slice(0, 180) : null,
+              updatedAt: attachNow,
+            })
             .where(
               and(
                 eq(automationRules.id, claimed.autoAttachRuleId),
@@ -272,10 +277,30 @@ export async function runDueScheduledPosts(
                 eq(automationRules.igAccountId, claimed.igAccountId),
               ),
             );
-          await invalidateAccountCache(adapters, acct.igUserId);
-        } catch (attachErr) {
-          console.warn('Scheduled post auto-attach failed:', attachErr);
         }
+
+        // Also bind any armed "Next post or Reel" rules waiting for the next upload
+        await db
+          .update(automationRules)
+          .set({
+            mediaId: pubRes.id,
+            mediaCaptionPreview: claimed.caption ? claimed.caption.slice(0, 180) : null,
+            updatedAt: attachNow,
+          })
+          .where(
+            and(
+              eq(automationRules.igAccountId, claimed.igAccountId),
+              eq(automationRules.userId, claimed.userId),
+              eq(automationRules.targetScope, 'next_media'),
+              eq(automationRules.isEnabled, 1),
+              isNull(automationRules.mediaId),
+              lte(automationRules.createdAt, attachNow),
+            ),
+          );
+
+        await invalidateAccountCache(adapters, acct.igUserId);
+      } catch (attachErr) {
+        console.warn('Scheduled post auto-attach failed:', attachErr);
       }
 
       await deleteR2Objects(config, r2Keys).catch(() => {});

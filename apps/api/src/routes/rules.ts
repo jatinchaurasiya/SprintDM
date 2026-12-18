@@ -22,6 +22,8 @@ function serializeRule(r: typeof automationRules.$inferSelect) {
     igAccountId: r.igAccountId,
     name: r.name,
     triggerType: r.triggerType,
+    targetScope: r.targetScope,
+    includeStories: r.includeStories === 1,
     mediaId: r.mediaId,
     mediaThumbnailUrl: r.mediaThumbnailUrl,
     mediaCaptionPreview: r.mediaCaptionPreview,
@@ -103,13 +105,36 @@ ruleRoutes.post('/', zValidator('json', createRuleSchema), async (c) => {
       403,
     );
   }
+  const targetScope =
+    input.triggerType !== 'comment'
+      ? ('specific_media' as const)
+      : (input.targetScope ?? (input.mediaId ? 'specific_media' : 'all_media'));
+  const includeStories =
+    input.triggerType === 'comment' && targetScope === 'all_media'
+      ? input.includeStories !== false
+      : false;
+  const resolvedMediaId =
+    input.triggerType === 'comment' && targetScope === 'specific_media'
+      ? input.mediaId?.trim() || null
+      : null;
+
   if (
     input.triggerType === 'comment' &&
-    input.mediaId === null &&
+    targetScope === 'specific_media' &&
+    !resolvedMediaId
+  ) {
+    return c.json(
+      { error: 'Pick a post or Reel or enter a Media ID.' },
+      400,
+    );
+  }
+  if (
+    input.triggerType === 'comment' &&
+    targetScope === 'all_media' &&
     !policy.allowGlobalRule
   ) {
     return c.json(
-      { error: 'Any-Post global triggers require the Creator Unlimited ($29) plan.' },
+      { error: 'Every-Post global triggers require the Creator Unlimited ($29) plan.' },
       403,
     );
   }
@@ -124,9 +149,13 @@ ruleRoutes.post('/', zValidator('json', createRuleSchema), async (c) => {
     igAccountId: input.igAccountId,
     name: input.name,
     triggerType: input.triggerType,
-    mediaId: input.mediaId,
-    mediaThumbnailUrl: input.mediaThumbnailUrl ?? null,
-    mediaCaptionPreview: input.mediaCaptionPreview ?? null,
+    targetScope,
+    includeStories: includeStories ? 1 : 0,
+    mediaId: resolvedMediaId,
+    mediaThumbnailUrl:
+      targetScope === 'specific_media' ? (input.mediaThumbnailUrl ?? null) : null,
+    mediaCaptionPreview:
+      targetScope === 'specific_media' ? (input.mediaCaptionPreview ?? null) : null,
     matchType: input.matchType,
     keywordsJson: JSON.stringify(input.keywords),
     publicRepliesJson: JSON.stringify(cappedReplies),
@@ -178,9 +207,52 @@ ruleRoutes.patch('/:id', zValidator('json', updateRuleSchema), async (c) => {
       403,
     );
   }
-  if (input.mediaId === null && !policy.allowGlobalRule) {
+  const nextTriggerType = input.triggerType ?? existing.triggerType;
+  const nextTargetScope =
+    nextTriggerType !== 'comment'
+      ? ('specific_media' as const)
+      : (input.targetScope ??
+          (input.mediaId === null
+            ? 'all_media'
+            : input.mediaId !== undefined
+              ? 'specific_media'
+              : existing.targetScope));
+  const nextMediaId =
+    nextTriggerType !== 'comment' ||
+    nextTargetScope === 'all_media' ||
+    nextTargetScope === 'next_media'
+      ? input.targetScope === 'next_media' || nextTargetScope === 'all_media'
+        ? null
+        : existing.mediaId
+      : input.mediaId !== undefined
+        ? input.mediaId
+        : existing.mediaId;
+  const nextIncludeStories =
+    nextTriggerType === 'comment' && nextTargetScope === 'all_media'
+      ? input.includeStories !== undefined
+        ? input.includeStories
+        : existing.targetScope === 'all_media'
+          ? existing.includeStories === 1
+          : true
+      : false;
+
+  if (
+    nextTriggerType === 'comment' &&
+    nextTargetScope === 'specific_media' &&
+    !nextMediaId
+  ) {
     return c.json(
-      { error: 'Any-Post global triggers require the Creator Unlimited ($29) plan.' },
+      { error: 'Pick a post or Reel or enter a Media ID.' },
+      400,
+    );
+  }
+  if (
+    nextTriggerType === 'comment' &&
+    nextTargetScope === 'all_media' &&
+    !policy.allowGlobalRule
+  ) {
+    return c.json(
+      { error: 'Every-Post global triggers require the Creator Unlimited ($29) plan.' },
       403,
     );
   }
@@ -189,10 +261,10 @@ ruleRoutes.patch('/:id', zValidator('json', updateRuleSchema), async (c) => {
     .update(automationRules)
     .set({
       ...(input.name !== undefined ? { name: input.name } : {}),
-      ...(input.triggerType !== undefined
-        ? { triggerType: input.triggerType }
-        : {}),
-      ...(input.mediaId !== undefined ? { mediaId: input.mediaId } : {}),
+      triggerType: nextTriggerType,
+      targetScope: nextTargetScope,
+      includeStories: nextIncludeStories ? 1 : 0,
+      mediaId: nextMediaId,
       ...(input.mediaThumbnailUrl !== undefined
         ? { mediaThumbnailUrl: input.mediaThumbnailUrl }
         : {}),

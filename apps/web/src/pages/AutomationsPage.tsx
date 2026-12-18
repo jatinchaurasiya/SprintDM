@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router-dom';
-import { Plus, Trash2, Lock, Send } from 'lucide-react';
+import { Plus, Trash2, Lock, Send, Check } from 'lucide-react';
+import type { RuleTargetScope } from '@sprintdm/shared';
 import { Card } from '@astryxdesign/core/Card';
 import { Heading } from '@astryxdesign/core/Heading';
 import { Text } from '@astryxdesign/core/Text';
@@ -15,6 +16,8 @@ import {
   SegmentedControl,
   SegmentedControlItem,
 } from '@astryxdesign/core/SegmentedControl';
+import { SelectableCardGroup } from '@astryxdesign/core/SelectableCardGroup';
+import { SelectableCard } from '@astryxdesign/core/SelectableCard';
 import { Banner } from '@astryxdesign/core/Banner';
 import { Badge } from '@astryxdesign/core/Badge';
 import { Token } from '@astryxdesign/core/Token';
@@ -37,6 +40,8 @@ interface RuleItem {
   id: string;
   name: string;
   triggerType: 'comment' | 'story_reply' | 'dm_keyword';
+  targetScope: RuleTargetScope;
+  includeStories: boolean;
   mediaId: string | null;
   matchType: 'exact' | 'contains' | 'any';
   keywords: string[];
@@ -56,10 +61,47 @@ interface MediaItem {
 }
 
 const TRIGGER_LABELS: Record<RuleItem['triggerType'], string> = {
-  comment: 'Comment on Post or Reel',
+  comment: 'Post, Reel or All Content',
   story_reply: 'Story reaction or reply',
   dm_keyword: 'DM keyword reply',
 };
+
+const TARGET_SCOPE_OPTIONS: Array<{
+  value: RuleTargetScope;
+  title: string;
+  description: string;
+}> = [
+  {
+    value: 'specific_media',
+    title: 'Specific post or Reel',
+    description: 'Pick one existing post or Reel',
+  },
+  {
+    value: 'next_media',
+    title: 'Next post or Reel',
+    description: 'Auto-attaches to your next upload',
+  },
+  {
+    value: 'all_media',
+    title: 'Every post, Story & Reel',
+    description: 'All existing & future content',
+  },
+];
+
+function formatRuleTargetSummary(rule: RuleItem): string {
+  if (rule.triggerType !== 'comment') return 'account-wide';
+  if (rule.targetScope === 'all_media') {
+    return rule.includeStories
+      ? 'every post, Story & Reel'
+      : 'every post & Reel';
+  }
+  if (rule.targetScope === 'next_media') {
+    return rule.mediaId
+      ? 'next post or Reel (bound)'
+      : 'next post or Reel (waiting)';
+  }
+  return 'one post or Reel';
+}
 
 const MATCH_LABELS: Record<RuleItem['matchType'], string> = {
   contains: 'Contains keyword',
@@ -97,6 +139,8 @@ export function AutomationsPage({
   const [triggerType, setTriggerType] = useState<
     'comment' | 'story_reply' | 'dm_keyword'
   >('comment');
+  const [targetScope, setTargetScope] =
+    useState<RuleTargetScope>('specific_media');
   const [mediaId, setMediaId] = useState<string>('');
   const [matchType, setMatchType] = useState<'exact' | 'contains' | 'any'>(
     'contains',
@@ -149,8 +193,12 @@ export function AutomationsPage({
           igAccountId: selectedAccountId,
           name,
           triggerType,
+          targetScope:
+            triggerType === 'comment' ? targetScope : 'specific_media',
+          includeStories:
+            triggerType === 'comment' && targetScope === 'all_media',
           mediaId:
-            triggerType === 'comment'
+            triggerType === 'comment' && targetScope === 'specific_media'
               ? mediaId.trim() || null
               : null,
           matchType,
@@ -264,9 +312,14 @@ export function AutomationsPage({
       return true;
     }
   })();
+  const missingMediaTarget =
+    triggerType === 'comment' &&
+    targetScope === 'specific_media' &&
+    mediaId.trim().length === 0;
   const canSave =
     name.trim().length > 0 &&
     dmText.trim().length > 0 &&
+    !missingMediaTarget &&
     !missingKeywords &&
     !tooManyKeywords &&
     !keywordTooLong &&
@@ -274,7 +327,9 @@ export function AutomationsPage({
     !replyTooLong &&
     !buttonIncomplete &&
     !buttonUrlInvalid;
-  const saveHint = missingKeywords
+  const saveHint = missingMediaTarget
+    ? 'Pick a post or Reel below or paste a Media ID.'
+    : missingKeywords
     ? 'Add at least one keyword for this match mode.'
     : tooManyKeywords
       ? 'Maximum 25 keywords per rule.'
@@ -377,7 +432,7 @@ export function AutomationsPage({
                         }
                       }}
                       options={[
-                        { value: 'comment', label: 'Comment on Post or Reel' },
+                        { value: 'comment', label: 'Post, Reel or All Content' },
                         { value: 'story_reply', label: 'Story reaction or reply' },
                         { value: 'dm_keyword', label: 'DM keyword reply' },
                       ]}
@@ -386,48 +441,105 @@ export function AutomationsPage({
                   </Grid>
 
                   {triggerType === 'comment' && (
-                    <VStack gap={2}>
-                      <TextInput
-                        label="Target post or Reel"
-                        description="Leave blank for any post (Creator Unlimited plan)"
-                        placeholder="Paste a Media ID or pick a post below"
-                        value={mediaId}
-                        onChange={(val) => setMediaId(val)}
-                        width="100%"
-                      />
-                      {mediaError && (
-                        <Banner
-                          status="warning"
-                          title="Could not load recent posts"
-                          description="You can still paste a Media ID manually or target any post."
-                        />
+                    <VStack gap={3}>
+                      <SelectableCardGroup
+                        label="Target content"
+                        type="single"
+                        value={targetScope}
+                        onChange={(val) => {
+                          if (
+                            val === 'specific_media' ||
+                            val === 'next_media' ||
+                            val === 'all_media'
+                          ) {
+                            setTargetScope(val);
+                          }
+                        }}
+                        controlClassName="grid grid-cols-1 sm:grid-cols-3 gap-3 w-full"
+                      >
+                        {TARGET_SCOPE_OPTIONS.map((opt) => {
+                          const selected = targetScope === opt.value;
+                          return (
+                            <SelectableCard
+                              key={opt.value}
+                              value={opt.value}
+                              label={`${opt.title} — ${opt.description}`}
+                              padding={3}
+                              width="100%"
+                            >
+                              <VStack gap={1} width="100%">
+                                <HStack justify="between" align="center" gap={2}>
+                                  <Text type="label" weight="medium">
+                                    {opt.title}
+                                  </Text>
+                                  {selected && <Check size={14} strokeWidth={2} />}
+                                </HStack>
+                                <Text type="supporting" color="secondary">
+                                  {opt.description}
+                                </Text>
+                              </VStack>
+                            </SelectableCard>
+                          );
+                        })}
+                      </SelectableCardGroup>
+
+                      {targetScope === 'specific_media' && (
+                        <VStack gap={2}>
+                          <TextInput
+                            label="Target post or Reel"
+                            description="Pick a recent post or Reel below, or paste its Media ID"
+                            placeholder="Paste a Media ID or pick a post below"
+                            value={mediaId}
+                            onChange={(val) => setMediaId(val)}
+                            width="100%"
+                          />
+                          {mediaError && (
+                            <Banner
+                              status="warning"
+                              title="Could not load recent posts"
+                              description="You can still paste a Media ID manually or switch to Next / Every content."
+                            />
+                          )}
+                          {mediaWithImages.length > 0 && (
+                            <HStack gap={2} isScrollable>
+                              {mediaWithImages.slice(0, 8).map((m) => {
+                                const selected = mediaId === m.id;
+                                const caption = m.caption?.slice(0, 32) || m.id;
+                                return (
+                                  <Thumbnail
+                                    key={m.id}
+                                    src={m.thumbnail_url || m.media_url}
+                                    alt={m.caption || 'Instagram media'}
+                                    label={
+                                      selected
+                                        ? `Selected post: ${caption}`
+                                        : `Select post: ${caption}`
+                                    }
+                                    onClick={() => setMediaId(m.id)}
+                                    style={{
+                                      outline: selected
+                                        ? '2px solid var(--color-accent)'
+                                        : '2px solid transparent',
+                                      outlineOffset: 2,
+                                    }}
+                                  />
+                                );
+                              })}
+                            </HStack>
+                          )}
+                        </VStack>
                       )}
-                      {mediaWithImages.length > 0 && (
-                        <HStack gap={2} isScrollable>
-                          {mediaWithImages.slice(0, 8).map((m) => {
-                            const selected = mediaId === m.id;
-                            const caption = m.caption?.slice(0, 32) || m.id;
-                            return (
-                              <Thumbnail
-                                key={m.id}
-                                src={m.thumbnail_url || m.media_url}
-                                alt={m.caption || 'Instagram media'}
-                                label={
-                                  selected
-                                    ? `Selected post: ${caption}`
-                                    : `Select post: ${caption}`
-                                }
-                                onClick={() => setMediaId(m.id)}
-                                style={{
-                                  outline: selected
-                                    ? '2px solid var(--color-accent)'
-                                    : '2px solid transparent',
-                                  outlineOffset: 2,
-                                }}
-                              />
-                            );
-                          })}
-                        </HStack>
+
+                      {targetScope === 'next_media' && (
+                        <Text type="supporting" color="secondary">
+                          Armed for your next upload. The moment you publish a new Reel or post on Instagram or from SprintDM Scheduler, this automation automatically binds to that post and ignores older posts.
+                        </Text>
+                      )}
+
+                      {targetScope === 'all_media' && (
+                        <Text type="supporting" color="secondary">
+                          Runs automatically across comments on every existing and future Post and Reel, plus reactions and replies on your Stories.
+                        </Text>
                       )}
                     </VStack>
                   )}
@@ -588,6 +700,7 @@ export function AutomationsPage({
                 btnUrl={btnUrl}
                 requireFollowGate={requireFollowGate}
                 isFreePlan={me.user.plan === 'free'}
+                targetScope={targetScope}
                 selectedMediaUrl={selectedMediaUrl}
                 selectedMediaCaption={selectedMedia?.caption}
                 view={previewTab}
@@ -656,8 +769,7 @@ export function AutomationsPage({
                         {TRIGGER_LABELS[rule.triggerType]}
                       </Text>
                       <Text type="supporting" color="secondary">
-                        {MATCH_LABELS[rule.matchType]}
-                        {rule.mediaId ? ', one post' : ', any post'}
+                        {MATCH_LABELS[rule.matchType]}, {formatRuleTargetSummary(rule)}
                       </Text>
                     </VStack>
                     <Switch

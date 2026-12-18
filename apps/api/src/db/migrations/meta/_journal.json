@@ -36,6 +36,13 @@
       "when": 1797360160104,
       "tag": "0004_curious_miss_america",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "6",
+      "when": 1797620799333,
+      "tag": "0005_tan_alice",
+      "breakpoints": true
     }
   ]
 }

@@ -7,6 +7,11 @@ import {
 } from './constants.js';
 
 export const triggerTypeSchema = z.enum(['comment', 'story_reply', 'dm_keyword']);
+export const targetScopeSchema = z.enum([
+  'specific_media',
+  'next_media',
+  'all_media',
+]);
 export const matchTypeSchema = z.enum(['exact', 'contains', 'any']);
 export const mediaTypeSchema = z.enum(['IMAGE', 'REELS', 'CAROUSEL']);
 
@@ -15,25 +20,57 @@ export const dmButtonSchema = z.object({
   url: z.string().trim().url().max(500),
 });
 
-export const createRuleSchema = z.object({
-  igAccountId: z.string().min(1),
-  name: z.string().trim().min(1).max(80),
-  triggerType: triggerTypeSchema,
-  mediaId: z.string().trim().min(1).nullable().default(null),
+export const createRuleSchema = z
+  .object({
+    igAccountId: z.string().min(1),
+    name: z.string().trim().min(1).max(80),
+    triggerType: triggerTypeSchema,
+    targetScope: targetScopeSchema.optional(),
+    includeStories: z.boolean().optional(),
+    mediaId: z.string().trim().min(1).nullable().default(null),
+    mediaThumbnailUrl: z.string().trim().url().nullable().optional(),
+    mediaCaptionPreview: z.string().trim().max(200).nullable().optional(),
+    matchType: matchTypeSchema.default('contains'),
+    keywords: z.array(z.string().trim().min(1).max(60)).max(25).default([]),
+    publicReplies: z.array(z.string().trim().min(1).max(200)).max(10).default([]),
+    dmText: z.string().trim().min(1).max(950),
+    dmButtons: z.array(dmButtonSchema).max(3).default([]),
+    requireFollowGate: z.boolean().default(false),
+    followGatePrompt: z.string().trim().max(400).optional(),
+    notFollowingMessage: z.string().trim().max(400).optional(),
+    isEnabled: z.boolean().default(true),
+  })
+  .superRefine((data, ctx) => {
+    if (data.triggerType !== 'comment') return;
+    const effectiveScope =
+      data.targetScope ?? (data.mediaId ? 'specific_media' : 'all_media');
+    if (effectiveScope === 'specific_media' && !data.mediaId?.trim()) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['mediaId'],
+        message: 'Pick a post or Reel or enter a Media ID.',
+      });
+    }
+  });
+
+export const updateRuleSchema = z.object({
+  name: z.string().trim().min(1).max(80).optional(),
+  triggerType: triggerTypeSchema.optional(),
+  targetScope: targetScopeSchema.optional(),
+  includeStories: z.boolean().optional(),
+  mediaId: z.string().trim().min(1).nullable().optional(),
   mediaThumbnailUrl: z.string().trim().url().nullable().optional(),
   mediaCaptionPreview: z.string().trim().max(200).nullable().optional(),
-  matchType: matchTypeSchema.default('contains'),
-  keywords: z.array(z.string().trim().min(1).max(60)).max(25).default([]),
-  publicReplies: z.array(z.string().trim().min(1).max(200)).max(10).default([]),
-  dmText: z.string().trim().min(1).max(950),
-  dmButtons: z.array(dmButtonSchema).max(3).default([]),
-  requireFollowGate: z.boolean().default(false),
+  matchType: matchTypeSchema.optional(),
+  keywords: z.array(z.string().trim().min(1).max(60)).max(25).optional(),
+  publicReplies: z.array(z.string().trim().min(1).max(200)).max(10).optional(),
+  dmText: z.string().trim().min(1).max(950).optional(),
+  dmButtons: z.array(dmButtonSchema).max(3).optional(),
+  requireFollowGate: z.boolean().optional(),
   followGatePrompt: z.string().trim().max(400).optional(),
   notFollowingMessage: z.string().trim().max(400).optional(),
-  isEnabled: z.boolean().default(true),
+  isEnabled: z.boolean().optional(),
 });
-
-export const updateRuleSchema = createRuleSchema.partial().omit({ igAccountId: true });
 
 export const requestUploadUrlSchema = z.object({
   igAccountId: z.string().min(1),
@@ -126,6 +163,7 @@ export const updateBioSchema = z.object({
   socials: z.array(bioSocialItemSchema).max(8).default([]),
 });
 
+export type RuleTargetScope = z.infer<typeof targetScopeSchema>;
 export type CreateRuleInput = z.infer<typeof createRuleSchema>;
 export type UpdateRuleInput = z.infer<typeof updateRuleSchema>;
 export type CreateScheduledPostInput = z.infer<typeof createScheduledPostSchema>;

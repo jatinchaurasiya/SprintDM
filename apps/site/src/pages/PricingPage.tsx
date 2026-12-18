@@ -35,9 +35,9 @@ export function PricingPage() {
       unlimited: 'Included',
     },
     {
-      feature: 'Any-Post global comment triggers',
-      free: 'Post-specific rules',
-      unlimited: 'Included across all posts & Reels',
+      feature: 'Target scope (Next & Every Post, Story & Reel)',
+      free: 'Specific, Next upload & Every post/Story/Reel',
+      unlimited: 'Included',
     },
     {
       feature: 'Link-in-Bio on sprintdm.site/@username',
@@ -96,7 +96,7 @@ export function PricingPage() {
                 </li>
                 <li className="flex items-center gap-2">
                   <Check size={15} className="shrink-0 text-primary" aria-hidden="true" />
-                  <span>Comment, Story reply, and DM keyword triggers</span>
+                  <span>Specific, Next upload, and Every Post, Story &amp; Reel rules</span>
                 </li>
                 <li className="flex items-center gap-2">
                   <Check size={15} className="shrink-0 text-primary" aria-hidden="true" />
@@ -141,7 +141,7 @@ export function PricingPage() {
                 </li>
                 <li className="flex items-center gap-2">
                   <Check size={15} className="shrink-0 text-[var(--color-text-accent)]" aria-hidden="true" />
-                  <span>Any-Post global rules &amp; up to {unlimited.maxPublicReplies} reply variations</span>
+                  <span>Up to {unlimited.maxPublicReplies} public reply variations &amp; Follow-Gate</span>
                 </li>
                 <li className="flex items-center gap-2">
                   <Check size={15} className="shrink-0 text-[var(--color-text-accent)]" aria-hidden="true" />

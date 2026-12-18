@@ -33,7 +33,7 @@ export const PLAN_POLICIES: Record<PlanTier, PlanPolicy> = {
     monthlyPostLimit: 15,
     maxPublicReplies: 2,
     allowFollowGate: false,
-    allowGlobalRule: false,
+    allowGlobalRule: true,
     allowCustomBioTheme: false,
     analyticsMaxDays: 7,
     dmBrandingFooter: '\n\nSent via SprintDM',

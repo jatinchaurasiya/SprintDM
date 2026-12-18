@@ -29,7 +29,7 @@ export const HOME_FAQS = [
   {
     question: 'How does the $29 Creator Unlimited plan work?',
     answer:
-      'Creator Unlimited is a one-time $29 payment with no recurring monthly subscription. It raises limits to 3 Instagram accounts, unlimited DMs and scheduled posts, Follow-Gate verification, Any-Post global rules, custom Link-in-Bio accent colors, 365-day analytics, and removes SprintDM DM footer branding.',
+      'Creator Unlimited is a one-time $29 payment with no recurring monthly subscription. It raises limits to 3 Instagram accounts, unlimited DMs and scheduled posts, Follow-Gate verification, up to 10 reply variations, custom Link-in-Bio accent colors, 365-day analytics, and removes SprintDM DM footer branding.',
   },
   {
     question: 'How does Instagram Follow-Gate verification work?',

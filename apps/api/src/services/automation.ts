@@ -1,4 +1,4 @@
-import { eq, and, lt, sql } from 'drizzle-orm';
+import { eq, and, lt, isNull, sql } from 'drizzle-orm';
 import {
   PLAN_POLICIES,
   META_PUBLIC_REPLY_HOURLY_SAFE_LIMIT,
@@ -6,6 +6,7 @@ import {
   matchesRuleText,
   type DmButton,
   type PlanTier,
+  type RuleTargetScope,
 } from '@sprintdm/shared';
 import type { AppConfig, RuntimeAdapters } from '../adapters/types.js';
 import type { AppDb } from '../db/index.js';
@@ -22,6 +23,7 @@ import { decryptSecret } from '../lib/crypto.js';
 import {
   buildDmMessagePayload,
   checkUserFollowsCreator,
+  fetchMediaDetails,
   MetaApiError,
   resolveGraphBaseUrl,
   sendDirectMessage,
@@ -40,6 +42,8 @@ interface CachedAccountContext {
   rules: Array<{
     id: string;
     triggerType: 'comment' | 'story_reply' | 'dm_keyword';
+    targetScope: RuleTargetScope;
+    includeStories: boolean;
     mediaId: string | null;
     matchType: 'exact' | 'contains' | 'any';
     keywords: string[];
@@ -49,6 +53,7 @@ interface CachedAccountContext {
     requireFollowGate: boolean;
     followGatePrompt: string;
     notFollowingMessage: string;
+    createdAt: number;
   }>;
 }
 
@@ -130,6 +135,8 @@ async function getAccountContext(
       parsedRules.push({
         id: r.id,
         triggerType: r.triggerType,
+        targetScope: r.targetScope,
+        includeStories: r.includeStories === 1,
         mediaId: r.mediaId,
         matchType: r.matchType,
         keywords: keywords as string[],
@@ -143,6 +150,7 @@ async function getAccountContext(
         notFollowingMessage:
           r.notFollowingMessage ||
           `Looks like you haven't followed @${acct.username} yet! Follow first and tap below to try again.`,
+        createdAt: r.createdAt,
       });
     } catch (err) {
       console.warn(`[automation] Skipping rule ${r.id} due to corrupt JSON:`, err);
@@ -347,23 +355,116 @@ export async function processCommentEvent(
   const ctx = await getAccountContext(db, adapters, event.igUserId);
   if (!ctx) return;
 
-  // Prefer post-specific rules before global (mediaId === null) rules
+  const graphBaseUrl = resolveGraphBaseUrl(config, ctx.tokenMode);
+  let cachedToken: string | null = null;
+  const ensureToken = async (): Promise<string> => {
+    if (cachedToken) return cachedToken;
+    cachedToken = await decryptSecret(
+      ctx.accessTokenEncrypted,
+      config.tokenEncryptionKey,
+    );
+    return cachedToken;
+  };
+
+  // 1. Prefer post-specific (or already-bound next_media) rules matching event.mediaId
   const commentRules = ctx.rules.filter((r) => r.triggerType === 'comment');
   const specificMatch = commentRules.find(
     (r) =>
       r.mediaId === event.mediaId &&
       matchesRuleText(event.text, r.matchType, r.keywords),
   );
+
+  // 2. Check armed "Next post or Reel" rules if mediaId was published after rule creation
+  let nextMatch: CachedAccountContext['rules'][number] | undefined;
+  if (!specificMatch && event.mediaId) {
+    const nextCandidates = commentRules.filter(
+      (r) =>
+        r.targetScope === 'next_media' &&
+        r.mediaId === null &&
+        matchesRuleText(event.text, r.matchType, r.keywords),
+    );
+    if (nextCandidates.length > 0) {
+      const mediaCacheKey = `media_meta:${event.mediaId}`;
+      let mediaMeta = await adapters.cacheGet<{
+        timestampMs: number | null;
+        thumbnailUrl: string | null;
+        caption: string | null;
+      }>(mediaCacheKey);
+
+      if (!mediaMeta) {
+        try {
+          const decrypted = await ensureToken();
+          const details = await fetchMediaDetails(
+            event.mediaId,
+            decrypted,
+            config.metaGraphVersion,
+            graphBaseUrl,
+          );
+          const parsedTs = details?.timestamp ? Date.parse(details.timestamp) : NaN;
+          mediaMeta = {
+            timestampMs: Number.isFinite(parsedTs) ? parsedTs : null,
+            thumbnailUrl: details?.thumbnail_url ?? details?.media_url ?? null,
+            caption: details?.caption ? details.caption.slice(0, 180) : null,
+          };
+          await adapters.cacheSet(mediaCacheKey, mediaMeta, 300);
+        } catch (err) {
+          if (err instanceof MetaApiError && err.isTokenInvalid) {
+            await handleMetaFailure(db, adapters, ctx, err);
+            return;
+          }
+          console.warn(
+            `[automation] Failed to verify media timestamp for next_media (${event.mediaId}):`,
+            err,
+          );
+          mediaMeta = { timestampMs: null, thumbnailUrl: null, caption: null };
+        }
+      }
+
+      if (mediaMeta.timestampMs !== null) {
+        for (const candidate of nextCandidates) {
+          if (mediaMeta.timestampMs < candidate.createdAt - 10_000) continue;
+          const claimedRows = await db
+            .update(automationRules)
+            .set({
+              mediaId: event.mediaId,
+              mediaThumbnailUrl: mediaMeta.thumbnailUrl,
+              mediaCaptionPreview: mediaMeta.caption,
+              updatedAt: Date.now(),
+            })
+            .where(
+              and(
+                eq(automationRules.id, candidate.id),
+                eq(automationRules.targetScope, 'next_media'),
+                isNull(automationRules.mediaId),
+              ),
+            )
+            .returning({ id: automationRules.id });
+
+          if (claimedRows.length === 1) {
+            candidate.mediaId = event.mediaId;
+            await invalidateAccountCache(adapters, ctx.igUserId);
+            nextMatch = candidate;
+            break;
+          }
+          // Lost claim race against another upload — invalidate stale context cache
+          await invalidateAccountCache(adapters, ctx.igUserId);
+        }
+      }
+    }
+  }
+
+  // 3. Fallback to global ("Every post, Story & Reel" / legacy global) rules
   const globalMatch =
     PLAN_POLICIES[ctx.plan].allowGlobalRule
       ? commentRules.find(
           (r) =>
+            r.targetScope === 'all_media' &&
             r.mediaId === null &&
             matchesRuleText(event.text, r.matchType, r.keywords),
         )
       : undefined;
 
-  const rule = specificMatch ?? globalMatch;
+  const rule = specificMatch ?? nextMatch ?? globalMatch;
   // Drop non-matching comments immediately without DB writes
   if (!rule) return;
 
@@ -371,10 +472,7 @@ export async function processCommentEvent(
   // idempotency key (the event would be lost with no retry possible).
   let token: string;
   try {
-    token = await decryptSecret(
-      ctx.accessTokenEncrypted,
-      config.tokenEncryptionKey,
-    );
+    token = await ensureToken();
   } catch (err) {
     await logActivity(db, {
       userId: ctx.userId,
@@ -408,8 +506,6 @@ export async function processCommentEvent(
     });
     return;
   }
-
-  const graphBaseUrl = resolveGraphBaseUrl(config, ctx.tokenMode);
 
   // Guard hourly private reply cap (700/hr safe buffer below Meta's 750/hr).
   // On excess: release quota + dedup claim so the delayed retry can deliver.
@@ -760,12 +856,26 @@ export async function processMessagingTextEvent(
   const ctx = await getAccountContext(db, adapters, event.igUserId);
   if (!ctx) return;
 
-  const targetTrigger = event.isStoryReply ? 'story_reply' : 'dm_keyword';
-  const rule = ctx.rules.find(
-    (r) =>
-      r.triggerType === targetTrigger &&
-      matchesRuleText(event.text, r.matchType, r.keywords),
-  );
+  const rule = event.isStoryReply
+    ? (ctx.rules.find(
+        (r) =>
+          r.triggerType === 'story_reply' &&
+          matchesRuleText(event.text, r.matchType, r.keywords),
+      ) ??
+      (PLAN_POLICIES[ctx.plan].allowGlobalRule
+        ? ctx.rules.find(
+            (r) =>
+              r.triggerType === 'comment' &&
+              r.targetScope === 'all_media' &&
+              r.includeStories &&
+              matchesRuleText(event.text, r.matchType, r.keywords),
+          )
+        : undefined))
+    : ctx.rules.find(
+        (r) =>
+          r.triggerType === 'dm_keyword' &&
+          matchesRuleText(event.text, r.matchType, r.keywords),
+      );
   if (!rule) return;
 
   let token: string;

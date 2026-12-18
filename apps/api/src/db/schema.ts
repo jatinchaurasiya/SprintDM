@@ -63,6 +63,12 @@ export const automationRules = sqliteTable(
     triggerType: text('trigger_type', {
       enum: ['comment', 'story_reply', 'dm_keyword'],
     }).notNull(),
+    targetScope: text('target_scope', {
+      enum: ['specific_media', 'next_media', 'all_media'],
+    })
+      .notNull()
+      .default('specific_media'),
+    includeStories: integer('include_stories').notNull().default(0),
     mediaId: text('media_id'),
     mediaThumbnailUrl: text('media_thumbnail_url'),
     mediaCaptionPreview: text('media_caption_preview'),
