@@ -420,6 +420,8 @@ function bioShell(opts: {
   headingFont: string;
   bodyFont: string;
   scheme: 'dark' | 'light';
+  layoutStyle: string;
+  accentText: string;
   mainHtml: string;
   footerHtml: string;
 }): string {
@@ -456,6 +458,10 @@ function bioShell(opts: {
   <style>
     *{box-sizing:border-box}
     body{margin:0;min-height:100vh;background:${opts.bg};color:${opts.text};font-family:${opts.bodyFont};display:flex;flex-direction:column;align-items:center;padding:48px 16px 32px}
+    body[data-layout="portrait"],body[data-layout="vinyl"]{padding-top:0}
+    body[data-layout="signature"]{background-image:radial-gradient(rgba(42,36,32,0.055) 1px,transparent 0);background-size:8px 8px}
+    body[data-layout="window"]{background-image:linear-gradient(180deg,#91A8C3 0%,#C6D3E1 46%,#839AB4 100%)}
+    body[data-layout="zine"]{background-image:repeating-linear-gradient(0deg,rgba(20,20,20,0.03) 0px,rgba(20,20,20,0.03) 1px,transparent 1px,transparent 4px)}
     .wrap{width:100%;max-width:480px;flex:1 0 auto;text-align:center}
     .avatar,.avatar-fallback{width:96px;height:96px;border-radius:${opts.avatarRadius};border:3px solid ${opts.accent};outline:1px solid color-mix(in srgb, ${opts.accent} 40%, transparent);outline-offset:4px;margin:0 auto 18px;background:${opts.card}}
     .avatar{object-fit:cover;display:block}
@@ -463,6 +469,7 @@ function bioShell(opts: {
     h1{font-family:${opts.headingFont};font-size:1.5rem;font-weight:600;letter-spacing:-0.01em;margin:0 0 8px;overflow-wrap:break-word}
     .bio{opacity:.78;margin:0 0 24px;font-size:.98rem;line-height:1.55;overflow-wrap:break-word}
     .socials{display:flex;flex-wrap:wrap;justify-content:center;gap:10px;margin:0 0 24px}
+    .socials-bottom{margin:20px 0 0}
     .social-btn{width:42px;height:42px;border-radius:${opts.socialRadius};background:${opts.footerBg};color:${opts.footerText};border:1px solid color-mix(in srgb, ${opts.text} 14%, transparent);display:inline-flex;align-items:center;justify-content:center;text-decoration:none;transition:transform .12s ease,border-color .12s ease}
     .social-btn:hover{transform:translateY(-1px);border-color:${opts.accent}}
     .social-btn:focus-visible{outline:3px solid ${opts.accent};outline-offset:3px}
@@ -471,6 +478,60 @@ function bioShell(opts: {
     .btn:hover{transform:translateY(-1px);border-color:${opts.accent}}
     .btn:focus-visible{outline:3px solid ${opts.accent};outline-offset:3px}
     .empty{border:1px dashed color-mix(in srgb, ${opts.text} 28%, transparent);border-radius:${opts.radius}px;padding:20px;opacity:.75;font-size:.95rem;margin:0 0 12px}
+    .portrait-hero{position:relative;min-height:244px;border-radius:0 0 24px 24px;overflow:hidden;background:linear-gradient(155deg,#4B382D 0%,#1E1612 100%);padding:24px 20px 20px;display:flex;flex-direction:column;justify-content:space-between;text-align:left;margin-bottom:20px}
+    .portrait-hero img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+    .portrait-scrim{position:absolute;inset:0;background:linear-gradient(180deg,rgba(20,16,13,.52) 0%,rgba(20,16,13,.18) 46%,rgba(20,16,13,.72) 100%)}
+    .portrait-layer{position:relative;z-index:1}
+    .portrait-first{font-family:${opts.headingFont};font-size:2.15rem;font-weight:600;line-height:.98;letter-spacing:-0.02em;color:#FFFFFF;margin:0;overflow-wrap:break-word}
+    .portrait-arrow{display:inline-flex;margin-top:8px;color:#FFFFFF}
+    .portrait-bio{max-width:65%;font-size:.88rem;line-height:1.4;color:#F5EFEA;margin:6px 0 0;overflow-wrap:break-word}
+    .portrait-bottom{position:relative;z-index:1;display:flex;align-items:flex-end;justify-content:space-between;gap:12px;margin-top:16px}
+    .portrait-handle{padding:5px 11px;border-radius:999px;background:rgba(255,255,255,.92);color:#2A211C;font-size:.78rem;font-weight:600}
+    .portrait-rest{font-family:${opts.headingFont};font-size:1.75rem;font-weight:600;line-height:1;color:#FFFFFF;text-align:right;overflow-wrap:break-word}
+    .btn-center{justify-content:center;text-align:center}
+    .btn-lead{background:${opts.accent};color:${opts.accentText};border-color:${opts.accent}}
+    .btn-portrait-outline{background:${opts.card};color:${opts.text};border:1.5px solid ${opts.accent}}
+    body[data-layout="signature"] .avatar,body[data-layout="signature"] .avatar-fallback{width:88px;height:88px;border:1.5px solid ${opts.accent};outline:none}
+    body[data-layout="signature"] h1{font-style:italic;font-weight:400;font-size:1.95rem}
+    body[data-layout="signature"] .bio{font-size:.78rem;letter-spacing:.14em;text-transform:uppercase}
+    body[data-layout="signature"] .btn{justify-content:center;text-align:center;border:1px solid color-mix(in srgb,${opts.text} 55%,transparent);font-size:.9rem;letter-spacing:.06em;text-transform:uppercase;font-weight:500}
+    body[data-layout="signature"] .social-btn{border-color:color-mix(in srgb,${opts.text} 35%,transparent)}
+    .vinyl-banner{height:112px;position:relative;overflow:hidden;background:linear-gradient(135deg,${opts.accent} 0%,#2B1B10 62%,#140E0A 100%)}
+    .vinyl-banner img{width:100%;height:100%;object-fit:cover;opacity:.35;filter:blur(4px);transform:scale(1.1)}
+    .vinyl-inner{padding:0 4px}
+    body[data-layout="vinyl"] .avatar,body[data-layout="vinyl"] .avatar-fallback{position:relative;width:88px;height:88px;border:4px solid ${opts.bg};outline:none;margin:-44px auto 12px}
+    .btn-vinyl{border-radius:999px;padding:8px 16px 8px 8px;border-color:rgba(255,255,255,.08)}
+    .vinyl-badge{width:34px;height:34px;border-radius:999px;background:${opts.accent};color:${opts.accentText};display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto}
+    .vinyl-title{flex:1;min-width:0;text-align:center;overflow-wrap:break-word}
+    .vinyl-num{font-variant-numeric:tabular-nums;font-size:.95rem;opacity:.82;flex:0 0 auto}
+    .os-window{background:#DEDAD4;border:1.5px solid #14161A;box-shadow:4px 4px 0 #14161A;border-radius:2px;overflow:hidden;text-align:left;margin-bottom:16px}
+    .os-bar{background:${opts.accent};color:${opts.accentText};border-bottom:1.5px solid #14161A;padding:6px 10px;display:flex;align-items:center;justify-content:space-between;font-size:.78rem;font-weight:700}
+    .os-close{width:16px;height:16px;background:#DEDAD4;color:#14161A;border:1px solid #14161A;display:inline-flex;align-items:center;justify-content:center;font-size:11px;line-height:1}
+    .os-body{padding:14px;display:flex;align-items:center;gap:14px}
+    .os-avatar,.os-avatar-fallback{width:68px;height:68px;border-radius:4px;border:1.5px solid #14161A;flex:0 0 auto;background:#FFFFFF}
+    .os-avatar{object-fit:cover;display:block}
+    .os-avatar-fallback{display:flex;align-items:center;justify-content:center;font-family:${opts.headingFont};font-size:1.25rem;font-weight:700;color:#14161A}
+    body[data-layout="window"] h1{font-size:1.25rem;font-weight:700;margin:0 0 4px;color:#14161A}
+    .os-handle{font-size:.8rem;color:#2E3238}
+    body[data-layout="window"] .bio{color:#14161A;opacity:.92;font-weight:500}
+    body[data-layout="window"] .btn{justify-content:center;text-align:center;background:rgba(255,255,255,.84);color:#14161A;border:1.5px solid #14161A;box-shadow:2px 2px 0 #14161A;font-weight:500}
+    body[data-layout="window"] .social-btn,body[data-layout="window"] .brand-pill{border:1.5px solid #14161A}
+    .lilac-frame{background:${opts.card};border-radius:20px;padding:22px 20px 54px}
+    .lilac-handle{font-size:.78rem;color:${opts.text};opacity:.72;margin-bottom:6px}
+    body[data-layout="lilac"] .lilac-frame h1{font-size:1.85rem;line-height:1.05;margin:0}
+    body[data-layout="lilac"] .avatar,body[data-layout="lilac"] .avatar-fallback{width:84px;height:84px;border:4px solid ${opts.bg};outline:2px solid ${opts.card};outline-offset:0;margin:-42px auto 12px}
+    .zine-card{width:156px;margin:0 auto 14px;background:${opts.accent};border:2px solid #141414;box-shadow:4px 4px 0 #141414;border-radius:4px;padding:8px}
+    .zine-photo,.zine-photo-fallback{width:100%;height:112px;border-radius:2px;border:1.5px solid #141414;display:block}
+    .zine-photo{object-fit:cover}
+    .zine-photo-fallback{display:flex;align-items:center;justify-content:center;background:${opts.card};color:${opts.buttonText};font-size:1.6rem;font-weight:800}
+    .zine-scrub{margin-top:7px;display:flex;align-items:center;gap:6px;font-size:.72rem;font-weight:700;color:${opts.accentText}}
+    .zine-line{flex:1;height:2px;background:currentColor;opacity:.72}
+    body[data-layout="zine"] h1{color:${opts.card};font-size:1.8rem;font-weight:800;letter-spacing:-0.02em}
+    body[data-layout="zine"] .bio{color:#141414;opacity:1;font-weight:600;margin-bottom:16px}
+    .zine-stage{background:${opts.accent};border:2px solid #141414;box-shadow:5px 5px 0 #141414;border-radius:4px;padding:16px 14px}
+    body[data-layout="zine"] .btn{justify-content:center;text-align:center;border:1.5px solid #141414;box-shadow:3px 3px 0 #141414;font-weight:700}
+    body[data-layout="zine"] .social-btn{background:transparent;color:#141414;border:1.5px solid #141414}
+    body[data-layout="zine"] .brand-pill{border:1.5px solid #141414}
     .brand-footer{width:100%;max-width:480px;margin-top:36px;display:flex;justify-content:center}
     .brand-pill{display:inline-flex;align-items:center;gap:8px;padding:8px 14px;border-radius:${opts.socialRadius};background:${opts.footerBg};color:${opts.footerText};border:1px solid color-mix(in srgb, ${opts.text} 14%, transparent);text-decoration:none;font-size:.78rem;font-weight:500;transition:transform .12s ease,border-color .12s ease}
     .brand-pill:hover{transform:translateY(-1px);border-color:${opts.accent}}
@@ -483,7 +544,7 @@ function bioShell(opts: {
     }
   </style>
 </head>
-<body>
+<body data-layout="${escapeHtml(opts.layoutStyle)}">
   <main class="wrap">
     ${opts.mainHtml}
   </main>
@@ -563,6 +624,8 @@ async function renderBioPageBySlug(c: BioContext, rawSlugParam: string) {
         headingFont: tokens.headingFont,
         bodyFont: tokens.bodyFont,
         scheme: tokens.colorScheme,
+        layoutStyle: tokens.layoutStyle,
+        accentText: tokens.accentText,
         mainHtml:
           '<h1>Creator page not found</h1><p class="bio">Check the link and try again.</p>',
         footerHtml: buildBrandFooterHtml(siteBase),
@@ -620,8 +683,9 @@ async function renderBioPageBySlug(c: BioContext, rawSlugParam: string) {
       ? `${siteBase}/@${encodeURIComponent(rawSlug)}`
       : `${apiBase}/u/${encodeURIComponent(rawSlug)}`;
 
+  const layout = tokens.layoutStyle;
   const socialsHtml = socials.length
-    ? `<nav class="socials" aria-label="Social links">${socials
+    ? `<nav class="socials${layout === 'portrait' || layout === 'signature' || layout === 'window' || layout === 'zine' ? ' socials-bottom' : ''}" aria-label="Social links">${socials
         .map((s) => {
           const href = safeHref(s.url);
           const relAttrs =
@@ -633,10 +697,29 @@ async function renderBioPageBySlug(c: BioContext, rawSlugParam: string) {
 
   const linkButtonsHtml = links.length
     ? links
-        .map(
-          (l) =>
-            `<a class="btn" href="${escapeHtml(`${clickOrigin}/click/${encodeURIComponent(l.id)}`)}"><span>${escapeHtml(l.title)}</span>${LINK_ARROW_SVG}</a>`,
-        )
+        .map((l, idx) => {
+          const clickHref = escapeHtml(
+            `${clickOrigin}/click/${encodeURIComponent(l.id)}`,
+          );
+          const safeTitle = escapeHtml(l.title);
+          if (layout === 'vinyl') {
+            return `<a class="btn btn-vinyl" href="${clickHref}"><span class="vinyl-badge" aria-hidden="true">${LINK_ARROW_SVG}</span><span class="vinyl-title">${safeTitle}</span><span class="vinyl-num">${String(idx + 1).padStart(2, '0')}</span></a>`;
+          }
+          if (layout === 'portrait') {
+            return `<a class="btn btn-center ${idx === 0 ? 'btn-lead' : 'btn-portrait-outline'}" href="${clickHref}"><span>${safeTitle}</span></a>`;
+          }
+          if (layout === 'lilac') {
+            return `<a class="btn btn-center ${idx === 0 ? 'btn-lead' : ''}" href="${clickHref}"><span>${safeTitle}</span></a>`;
+          }
+          if (
+            layout === 'signature' ||
+            layout === 'window' ||
+            layout === 'zine'
+          ) {
+            return `<a class="btn btn-center" href="${clickHref}"><span>${safeTitle}</span></a>`;
+          }
+          return `<a class="btn" href="${clickHref}"><span>${safeTitle}</span>${LINK_ARROW_SVG}</a>`;
+        })
         .join('\n')
     : '<p class="empty">No links yet.</p>';
 
@@ -652,6 +735,52 @@ async function renderBioPageBySlug(c: BioContext, rawSlugParam: string) {
   const bioHtml = page.bioText
     ? `<p class="bio">${escapeHtml(page.bioText)}</p>`
     : '';
+  const downRightArrowSvg = `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 7l10 10M17 7v10H7" /></svg>`;
+
+  const mainHtml = (() => {
+    if (layout === 'portrait') {
+      const words = page.displayName.trim().split(/\s+/).filter(Boolean);
+      const firstWord = words[0] ?? page.displayName;
+      const restWords = words.slice(1).join(' ');
+      const heroImg = hasAvatar
+        ? `<img src="${escapeHtml(safeAvatarUrl)}" alt="${escapeHtml(page.displayName)}" />`
+        : '';
+      const heroBio = page.bioText.trim() || `@${rawSlug}`;
+      return `<header class="portrait-hero">${heroImg}<div class="portrait-scrim" aria-hidden="true"></div><div class="portrait-layer"><h1 class="portrait-first">${escapeHtml(firstWord)}</h1><span class="portrait-arrow">${downRightArrowSvg}</span><p class="portrait-bio">${escapeHtml(heroBio)}</p></div><div class="portrait-bottom"><span class="portrait-handle">@${escapeHtml(rawSlug)}</span>${restWords ? `<span class="portrait-rest">${escapeHtml(restWords)}</span>` : ''}</div></header><section>${linkButtonsHtml}</section>${socialsHtml}`;
+    }
+
+    if (layout === 'vinyl') {
+      const bannerImg = hasAvatar
+        ? `<img src="${escapeHtml(safeAvatarUrl)}" alt="" aria-hidden="true" />`
+        : '';
+      return `<div class="vinyl-banner">${bannerImg}</div><div class="vinyl-inner">${avatarHtml}<h1>${escapeHtml(page.displayName)}</h1>${bioHtml}${socialsHtml}<section>${linkButtonsHtml}</section></div>`;
+    }
+
+    if (layout === 'window') {
+      const osAvatar = hasAvatar
+        ? `<img class="os-avatar" src="${escapeHtml(safeAvatarUrl)}" alt="${escapeHtml(page.displayName)}" />`
+        : `<div class="os-avatar-fallback" aria-hidden="true">${escapeHtml(initials)}</div>`;
+      return `<header class="os-window"><div class="os-bar"><span>@${escapeHtml(rawSlug)}</span><span class="os-close" aria-hidden="true">×</span></div><div class="os-body">${osAvatar}<div><h1>${escapeHtml(page.displayName)}</h1><div class="os-handle">@${escapeHtml(rawSlug)}</div></div></div></header>${bioHtml}<section>${linkButtonsHtml}</section>${socialsHtml}`;
+    }
+
+    if (layout === 'lilac') {
+      return `<div class="lilac-frame"><div class="lilac-handle">@${escapeHtml(rawSlug)}</div><h1>${escapeHtml(page.displayName)}</h1></div>${avatarHtml}${bioHtml}${socialsHtml}<section>${linkButtonsHtml}</section>`;
+    }
+
+    if (layout === 'zine') {
+      const zinePhoto = hasAvatar
+        ? `<img class="zine-photo" src="${escapeHtml(safeAvatarUrl)}" alt="${escapeHtml(page.displayName)}" />`
+        : `<div class="zine-photo-fallback" aria-hidden="true">${escapeHtml(initials)}</div>`;
+      return `<div class="zine-card">${zinePhoto}<div class="zine-scrub"><span class="zine-line" aria-hidden="true"></span><span>@${escapeHtml(rawSlug)}</span></div></div><h1>${escapeHtml(page.displayName)}</h1>${bioHtml}<section class="zine-stage">${linkButtonsHtml}${socialsHtml}</section>`;
+    }
+
+    if (layout === 'signature') {
+      const subText = page.bioText.trim() || `@${rawSlug}`;
+      return `${avatarHtml}<h1>${escapeHtml(page.displayName)}</h1><p class="bio">${escapeHtml(subText)}</p><section>${linkButtonsHtml}</section>${socialsHtml}`;
+    }
+
+    return `${avatarHtml}<h1>${escapeHtml(page.displayName)}</h1>${bioHtml}${socialsHtml}<section>${linkButtonsHtml}</section>`;
+  })();
 
   const isIndexable =
     links.length > 0 || socials.length > 0 || Boolean(page.bioText.trim());
@@ -710,7 +839,9 @@ async function renderBioPageBySlug(c: BioContext, rawSlugParam: string) {
       headingFont: tokens.headingFont,
       bodyFont: tokens.bodyFont,
       scheme: tokens.colorScheme,
-      mainHtml: `${avatarHtml}<h1>${escapeHtml(page.displayName)}</h1>${bioHtml}${socialsHtml}<section>${linkButtonsHtml}</section>`,
+      layoutStyle: tokens.layoutStyle,
+      accentText: tokens.accentText,
+      mainHtml,
       footerHtml,
     }),
   );

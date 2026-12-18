@@ -82,7 +82,20 @@ export const bioLinkItemSchema = z.object({
 
 export const bioThemeSchema = z.object({
   preset: z
-    .enum(['ink', 'paper', 'editorial', 'dusk', 'forest', 'mono'])
+    .enum([
+      'ink',
+      'paper',
+      'editorial',
+      'dusk',
+      'forest',
+      'mono',
+      'portrait',
+      'signature',
+      'vinyl',
+      'window',
+      'lilac',
+      'zine',
+    ])
     .default('ink'),
   bgColor: z.string().regex(/^#[0-9a-fA-F]{6}$/).default('#0A0A0C'),
   cardColor: z.string().regex(/^#[0-9a-fA-F]{6}$/).default('#17171B'),

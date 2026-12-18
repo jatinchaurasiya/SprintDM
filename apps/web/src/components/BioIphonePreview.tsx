@@ -1,14 +1,14 @@
-import { useEffect, useState } from 'react';
-import { Lock } from 'lucide-react';
+import { useEffect, useState, type CSSProperties } from 'react';
+import { ArrowDownRight, Lock } from 'lucide-react';
 import {
   BIO_SOCIAL_PLATFORMS,
-  DOMAIN_CONFIG,
   normalizeBioSocialUrl,
   resolveBioRenderTokens,
   type BioSocialItem,
   type BioSocialPlatform,
   type BioThemePresetId,
 } from '@sprintdm/shared';
+import { SITE_BASE } from '../lib/api';
 import { IphoneMockup } from './IphoneMockup';
 
 export function BioSocialIcon({
@@ -102,6 +102,34 @@ function SpeedMarkMini() {
   );
 }
 
+function LinkArrowSvg() {
+  return (
+    <svg
+      width="14"
+      height="14"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.9"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      style={{ flexShrink: 0, opacity: 0.78 }}
+    >
+      <path d="M7 17L17 7M9 7h8v8" />
+    </svg>
+  );
+}
+
+function getSafeLinkHref(rawUrl: string): string | null {
+  try {
+    const u = new URL(rawUrl);
+    return u.protocol === 'https:' || u.protocol === 'http:' ? u.toString() : null;
+  } catch {
+    return null;
+  }
+}
+
 export interface BioIphonePreviewProps {
   slug: string;
   urlHost: string;
@@ -118,7 +146,7 @@ export interface BioIphonePreviewProps {
 
 /**
  * Exact 1:1 mobile iPhone 16 Pro preview of the creator's published Link-in-Bio page
- * served at sprintdm.site/@slug, sharing tokens via resolveBioRenderTokens.
+ * served by /@:handle, sharing tokens via resolveBioRenderTokens across all 12 themes.
  */
 export function BioIphonePreview({
   slug,
@@ -143,15 +171,19 @@ export function BioIphonePreview({
     preset: presetId,
     ...(allowCustomAccent ? { accentColor } : {}),
   });
+  const layout = tokens.layoutStyle;
 
   const cleanHandle = username.replace(/^@/, '').trim();
+  const displaySlugHandle = slug.replace(/^@/, '').trim() || cleanHandle;
   const titleText =
-    displayName.trim() || (cleanHandle ? `@${cleanHandle}` : 'Creator Name');
+    displayName.trim() ||
+    (displaySlugHandle ? `@${displaySlugHandle}` : 'Creator Name');
   const initials =
     titleText.replace(/^@/, '').slice(0, 2).toUpperCase() || 'SD';
   const showHandleSubtitle =
-    Boolean(cleanHandle) &&
-    titleText.toLowerCase() !== `@${cleanHandle.toLowerCase()}`;
+    Boolean(displaySlugHandle) &&
+    titleText.toLowerCase() !== `@${displaySlugHandle.toLowerCase()}`;
+  const hasAvatar = Boolean(profilePicUrl && !avatarFailed);
 
   const activeSocials = socials
     .filter((s) => s.isActive)
@@ -178,7 +210,329 @@ export function BioIphonePreview({
   const cleanSlug = slug.trim() || 'username';
   const displayPath = urlHost.startsWith('localhost')
     ? `${urlHost}/@${cleanSlug}`
-    : `${DOMAIN_CONFIG.root}/@${cleanSlug}`;
+    : `${SITE_BASE.replace(/^https?:\/\//, '')}/@${cleanSlug}`;
+
+  const canvasStyle: CSSProperties = (() => {
+    const base: CSSProperties = {
+      flex: 1,
+      minHeight: 0,
+      overflowY: 'auto',
+      colorScheme: tokens.colorScheme,
+      scrollbarWidth: 'thin',
+      scrollbarColor:
+        tokens.colorScheme === 'dark'
+          ? 'rgba(255,255,255,0.22) transparent'
+          : 'rgba(0,0,0,0.22) transparent',
+      display: 'flex',
+      flexDirection: 'column',
+      padding: layout === 'portrait' || layout === 'vinyl' ? '0 0 14px' : '20px 16px 14px',
+      fontFamily: tokens.bodyFont,
+      color: tokens.text,
+      backgroundColor: tokens.bg,
+    };
+
+    if (layout === 'signature') {
+      return {
+        ...base,
+        backgroundImage:
+          'radial-gradient(rgba(42,36,32,0.055) 1px, transparent 0)',
+        backgroundSize: '8px 8px',
+      };
+    }
+    if (layout === 'window') {
+      return {
+        ...base,
+        backgroundImage:
+          'linear-gradient(180deg, #91A8C3 0%, #C6D3E1 46%, #839AB4 100%)',
+      };
+    }
+    if (layout === 'zine') {
+      return {
+        ...base,
+        backgroundImage:
+          'repeating-linear-gradient(0deg, rgba(20,20,20,0.03) 0px, rgba(20,20,20,0.03) 1px, transparent 1px, transparent 4px)',
+      };
+    }
+    return base;
+  })();
+
+  function renderSocialsRow(extraStyle?: CSSProperties) {
+    if (activeSocials.length === 0) return null;
+    const isWindow = layout === 'window';
+    const isZine = layout === 'zine';
+    return (
+      <div
+        style={{
+          display: 'flex',
+          flexWrap: 'wrap',
+          justifyContent: 'center',
+          gap: 8,
+          ...extraStyle,
+        }}
+      >
+        {activeSocials.map((s, idx) => {
+          const label = BIO_SOCIAL_PLATFORMS[s.platform].label;
+          const sharedStyle: CSSProperties = {
+            width: 34,
+            height: 34,
+            borderRadius: tokens.socialRadius,
+            backgroundColor: isZine ? 'transparent' : tokens.footerBg,
+            color: isZine ? '#141414' : tokens.footerText,
+            border: isWindow || isZine
+              ? '1.5px solid #14161A'
+              : layout === 'signature'
+                ? `1px solid ${tokens.text}55`
+                : `1px solid ${hairline}`,
+            display: 'inline-flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            textDecoration: 'none',
+          };
+          if (s.resolvedUrl) {
+            return (
+              <a
+                key={s.id ?? `${s.platform}-${idx}`}
+                href={s.resolvedUrl}
+                target={s.platform === 'email' ? undefined : '_blank'}
+                rel={s.platform === 'email' ? undefined : 'noopener noreferrer'}
+                aria-label={label}
+                style={sharedStyle}
+              >
+                <BioSocialIcon platform={s.platform} size={15} />
+              </a>
+            );
+          }
+          return (
+            <span
+              key={s.id ?? `${s.platform}-${idx}`}
+              aria-label={label}
+              style={{ ...sharedStyle, opacity: 0.55 }}
+            >
+              <BioSocialIcon platform={s.platform} size={15} />
+            </span>
+          );
+        })}
+      </div>
+    );
+  }
+
+  function renderActionLink(
+    link: { id?: string; title: string; url: string },
+    idx: number,
+  ) {
+    const validHref = getSafeLinkHref(link.url);
+    const titleLabel = link.title.trim() || 'Untitled link';
+
+    const linkStyle: CSSProperties = (() => {
+      const common: CSSProperties = {
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        gap: 10,
+        minHeight: 44,
+        padding: '10px 14px',
+        textDecoration: 'none',
+        overflowWrap: 'break-word',
+        fontSize: 13,
+        fontWeight: 600,
+        textAlign: 'left',
+      };
+
+      if (layout === 'portrait') {
+        const isLead = idx === 0;
+        return {
+          ...common,
+          borderRadius: 999,
+          justifyContent: 'center',
+          textAlign: 'center',
+          backgroundColor: isLead ? tokens.accent : tokens.card,
+          color: isLead ? tokens.accentText : tokens.text,
+          border: `1.5px solid ${tokens.accent}`,
+        };
+      }
+      if (layout === 'signature') {
+        return {
+          ...common,
+          borderRadius: 999,
+          justifyContent: 'center',
+          textAlign: 'center',
+          backgroundColor: tokens.card,
+          color: tokens.text,
+          border: `1px solid ${tokens.text}88`,
+          fontSize: 12,
+          letterSpacing: '0.06em',
+          textTransform: 'uppercase',
+          fontWeight: 500,
+        };
+      }
+      if (layout === 'vinyl') {
+        return {
+          ...common,
+          borderRadius: 999,
+          padding: '7px 14px 7px 7px',
+          backgroundColor: tokens.card,
+          color: tokens.buttonText,
+          border: '1px solid rgba(255,255,255,0.08)',
+        };
+      }
+      if (layout === 'window') {
+        return {
+          ...common,
+          borderRadius: 4,
+          justifyContent: 'center',
+          textAlign: 'center',
+          backgroundColor: 'rgba(255,255,255,0.82)',
+          color: '#14161A',
+          border: '1.5px solid #14161A',
+          boxShadow: '2px 2px 0 #14161A',
+          fontWeight: 500,
+        };
+      }
+      if (layout === 'lilac') {
+        const isLead = idx === 0;
+        return {
+          ...common,
+          borderRadius: 999,
+          justifyContent: 'center',
+          textAlign: 'center',
+          backgroundColor: isLead ? tokens.accent : tokens.card,
+          color: isLead ? tokens.accentText : tokens.text,
+          border: `1px solid ${tokens.text}1F`,
+        };
+      }
+      if (layout === 'zine') {
+        return {
+          ...common,
+          borderRadius: 10,
+          justifyContent: 'center',
+          textAlign: 'center',
+          backgroundColor: tokens.card,
+          color: tokens.buttonText,
+          border: '1.5px solid #141414',
+          boxShadow: '3px 3px 0 #141414',
+          fontWeight: 700,
+        };
+      }
+      return {
+        ...common,
+        minHeight: 46,
+        padding: '11px 14px',
+        borderRadius: tokens.radius,
+        backgroundColor: tokens.card,
+        color: tokens.buttonText,
+        border: `1px solid ${hairline}`,
+      };
+    })();
+
+    const content =
+      layout === 'vinyl' ? (
+        <>
+          <span
+            aria-hidden="true"
+            style={{
+              width: 28,
+              height: 28,
+              borderRadius: 999,
+              backgroundColor: tokens.accent,
+              color: tokens.accentText,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              flexShrink: 0,
+            }}
+          >
+            <LinkArrowSvg />
+          </span>
+          <span
+            style={{
+              flex: 1,
+              minWidth: 0,
+              textAlign: 'center',
+              overflowWrap: 'break-word',
+            }}
+          >
+            {titleLabel}
+          </span>
+          <span
+            style={{
+              fontVariantNumeric: 'tabular-nums',
+              fontSize: 12.5,
+              fontWeight: 600,
+              opacity: 0.82,
+              flexShrink: 0,
+            }}
+          >
+            {String(idx + 1).padStart(2, '0')}
+          </span>
+        </>
+      ) : layout === 'minimal' ? (
+        <>
+          <span style={{ minWidth: 0, overflowWrap: 'break-word' }}>
+            {titleLabel}
+          </span>
+          <LinkArrowSvg />
+        </>
+      ) : (
+        <span style={{ minWidth: 0, overflowWrap: 'break-word' }}>
+          {titleLabel}
+        </span>
+      );
+
+    return validHref ? (
+      <a
+        key={link.id ?? idx}
+        href={validHref}
+        target="_blank"
+        rel="noopener noreferrer"
+        style={linkStyle}
+      >
+        {content}
+      </a>
+    ) : (
+      <div key={link.id ?? idx} style={linkStyle}>
+        {content}
+      </div>
+    );
+  }
+
+  function renderLinksStack(extraTopMargin = 16) {
+    return (
+      <div
+        style={{
+          marginTop: extraTopMargin,
+          display: 'flex',
+          flexDirection: 'column',
+          gap: 9,
+        }}
+      >
+        {activeLinks.length > 0 ? (
+          activeLinks.map((link, idx) => renderActionLink(link, idx))
+        ) : (
+          <div
+            style={{
+              color: tokens.text,
+              opacity: 0.72,
+              fontSize: 12.5,
+              border:
+                layout === 'window' || layout === 'zine'
+                  ? '1.5px dashed #14161A'
+                  : `1px dashed ${hairline}`,
+              borderRadius: layout === 'window' ? 4 : layout === 'zine' ? 8 : tokens.radius,
+              backgroundColor:
+                layout === 'zine' ? 'rgba(255,255,255,0.65)' : undefined,
+              padding: 14,
+            }}
+          >
+            Your action links appear here
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  const nameParts = titleText.split(/\s+/).filter(Boolean);
+  const firstWord = nameParts[0] ?? titleText;
+  const restWords = nameParts.slice(1).join(' ');
 
   return (
     <IphoneMockup
@@ -211,7 +565,12 @@ export function BioIphonePreview({
             overflow: 'hidden',
           }}
         >
-          <Lock size={10} strokeWidth={2} style={{ opacity: 0.65, flexShrink: 0 }} aria-hidden="true" />
+          <Lock
+            size={10}
+            strokeWidth={2}
+            style={{ opacity: 0.65, flexShrink: 0 }}
+            aria-hidden="true"
+          />
           <span
             style={{
               overflow: 'hidden',
@@ -225,262 +584,759 @@ export function BioIphonePreview({
       </div>
 
       {/* Public Bio Canvas */}
-      <div
-        style={{
-          flex: 1,
-          minHeight: 0,
-          overflowY: 'auto',
-          colorScheme: tokens.colorScheme,
-          scrollbarWidth: 'thin',
-          scrollbarColor:
-            tokens.colorScheme === 'dark'
-              ? 'rgba(255,255,255,0.22) transparent'
-              : 'rgba(0,0,0,0.22) transparent',
-          display: 'flex',
-          flexDirection: 'column',
-          padding: '22px 16px 14px',
-          fontFamily: tokens.bodyFont,
-          color: tokens.text,
-        }}
-      >
-        <div style={{ flex: '1 0 auto', textAlign: 'center' }}>
-          {profilePicUrl && !avatarFailed ? (
-            <img
-              src={profilePicUrl}
-              alt=""
-              onError={() => setAvatarFailed(true)}
+      <div style={canvasStyle}>
+        {/* 1. Editorial Portrait Layout */}
+        {layout === 'portrait' && (
+          <div style={{ flex: '1 0 auto', textAlign: 'center' }}>
+            <div
               style={{
-                width: 72,
-                height: 72,
-                borderRadius: tokens.avatarRadius,
-                objectFit: 'cover',
-                border: `3px solid ${tokens.accent}`,
-                outline: `1px solid ${tokens.accent}66`,
-                outlineOffset: 4,
-                display: 'block',
-                margin: '0 auto 14px',
-                backgroundColor: tokens.card,
-              }}
-            />
-          ) : (
-            <span
-              aria-hidden="true"
-              style={{
+                position: 'relative',
+                minHeight: 196,
+                borderRadius: '0 0 22px 22px',
+                overflow: 'hidden',
+                background: 'linear-gradient(155deg, #4B382D 0%, #1E1612 100%)',
+                padding: '18px 16px 16px',
                 display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                width: 72,
-                height: 72,
-                borderRadius: tokens.avatarRadius,
-                border: `3px solid ${tokens.accent}`,
-                outline: `1px solid ${tokens.accent}66`,
-                outlineOffset: 4,
-                margin: '0 auto 14px',
-                backgroundColor: tokens.card,
-                color: tokens.buttonText,
-                fontFamily: tokens.headingFont,
-                fontSize: 21,
-                fontWeight: 600,
+                flexDirection: 'column',
+                justifyContent: 'space-between',
+                textAlign: 'left',
               }}
             >
-              {initials}
-            </span>
-          )}
-
-          <div
-            style={{
-              fontFamily: tokens.headingFont,
-              color: tokens.text,
-              fontSize: 19,
-              fontWeight: 600,
-              letterSpacing: '-0.01em',
-              overflowWrap: 'break-word',
-            }}
-          >
-            {titleText}
-          </div>
-
-          {showHandleSubtitle && (
-            <div
-              style={{
-                color: tokens.text,
-                opacity: 0.65,
-                fontSize: 11.5,
-                marginTop: 2,
-              }}
-            >
-              @{cleanHandle}
+              {hasAvatar && (
+                <img
+                  src={profilePicUrl!}
+                  alt=""
+                  onError={() => setAvatarFailed(true)}
+                  style={{
+                    position: 'absolute',
+                    inset: 0,
+                    width: '100%',
+                    height: '100%',
+                    objectFit: 'cover',
+                  }}
+                />
+              )}
+              <div
+                aria-hidden="true"
+                style={{
+                  position: 'absolute',
+                  inset: 0,
+                  background:
+                    'linear-gradient(180deg, rgba(20,16,13,0.52) 0%, rgba(20,16,13,0.18) 46%, rgba(20,16,13,0.72) 100%)',
+                }}
+              />
+              <div style={{ position: 'relative', zIndex: 1 }}>
+                <div
+                  style={{
+                    fontFamily: tokens.headingFont,
+                    fontSize: 28,
+                    fontWeight: 600,
+                    lineHeight: 0.98,
+                    letterSpacing: '-0.02em',
+                    color: '#FFFFFF',
+                    overflowWrap: 'break-word',
+                  }}
+                >
+                  {firstWord}
+                </div>
+                <ArrowDownRight
+                  size={18}
+                  strokeWidth={2}
+                  color="#FFFFFF"
+                  style={{ marginTop: 6 }}
+                  aria-hidden="true"
+                />
+                {(bioText.trim() || showHandleSubtitle) && (
+                  <div
+                    style={{
+                      marginTop: 6,
+                      maxWidth: '64%',
+                      fontSize: 11.5,
+                      lineHeight: 1.35,
+                      color: '#F5EFEA',
+                      overflowWrap: 'break-word',
+                    }}
+                  >
+                    {bioText.trim() || (displaySlugHandle ? `@${displaySlugHandle}` : '')}
+                  </div>
+                )}
+              </div>
+              <div
+                style={{
+                  position: 'relative',
+                  zIndex: 1,
+                  display: 'flex',
+                  alignItems: 'flex-end',
+                  justifyContent: 'space-between',
+                  gap: 8,
+                  marginTop: 14,
+                }}
+              >
+                {displaySlugHandle && (
+                  <span
+                    style={{
+                      padding: '4px 9px',
+                      borderRadius: 999,
+                      backgroundColor: 'rgba(255,255,255,0.9)',
+                      color: '#2A211C',
+                      fontSize: 10.5,
+                      fontWeight: 600,
+                    }}
+                  >
+                    @{displaySlugHandle}
+                  </span>
+                )}
+                {restWords && (
+                  <div
+                    style={{
+                      fontFamily: tokens.headingFont,
+                      fontSize: 24,
+                      fontWeight: 600,
+                      lineHeight: 1,
+                      color: '#FFFFFF',
+                      textAlign: 'right',
+                    }}
+                  >
+                    {restWords}
+                  </div>
+                )}
+              </div>
             </div>
-          )}
 
-          {bioText.trim() && (
+            <div style={{ padding: '16px 16px 0' }}>
+              {renderLinksStack(0)}
+              {renderSocialsRow({ marginTop: 16 })}
+            </div>
+          </div>
+        )}
+
+        {/* 2. Signature Paper Layout */}
+        {layout === 'signature' && (
+          <div style={{ flex: '1 0 auto', textAlign: 'center' }}>
+            {hasAvatar ? (
+              <img
+                src={profilePicUrl!}
+                alt=""
+                onError={() => setAvatarFailed(true)}
+                style={{
+                  width: 76,
+                  height: 76,
+                  borderRadius: 999,
+                  objectFit: 'cover',
+                  border: `1.5px solid ${tokens.accent}`,
+                  display: 'block',
+                  margin: '0 auto 12px',
+                  backgroundColor: tokens.card,
+                }}
+              />
+            ) : (
+              <span
+                aria-hidden="true"
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  width: 76,
+                  height: 76,
+                  borderRadius: 999,
+                  border: `1.5px solid ${tokens.accent}`,
+                  margin: '0 auto 12px',
+                  backgroundColor: tokens.card,
+                  color: tokens.text,
+                  fontFamily: tokens.headingFont,
+                  fontStyle: 'italic',
+                  fontSize: 22,
+                }}
+              >
+                {initials}
+              </span>
+            )}
             <div
               style={{
+                fontFamily: tokens.headingFont,
+                fontStyle: 'italic',
+                fontSize: 24,
+                fontWeight: 400,
                 color: tokens.text,
-                opacity: 0.78,
-                fontSize: 12.5,
-                lineHeight: 1.5,
-                marginTop: 6,
+                lineHeight: 1.15,
                 overflowWrap: 'break-word',
               }}
             >
-              {bioText.trim()}
+              {titleText}
             </div>
-          )}
+            {(bioText.trim() || showHandleSubtitle) && (
+              <div
+                style={{
+                  fontSize: 10.5,
+                  letterSpacing: '0.14em',
+                  textTransform: 'uppercase',
+                  color: tokens.text,
+                  opacity: 0.78,
+                  marginTop: 6,
+                  lineHeight: 1.45,
+                  overflowWrap: 'break-word',
+                }}
+              >
+                {bioText.trim() || (displaySlugHandle ? `@${displaySlugHandle}` : '')}
+              </div>
+            )}
+            {renderLinksStack(18)}
+            {renderSocialsRow({ marginTop: 18 })}
+          </div>
+        )}
 
-          {activeSocials.length > 0 && (
+        {/* 3. Vinyl Ledger Layout */}
+        {layout === 'vinyl' && (
+          <div style={{ flex: '1 0 auto', textAlign: 'center' }}>
             <div
               style={{
-                marginTop: 14,
-                display: 'flex',
-                flexWrap: 'wrap',
-                justifyContent: 'center',
-                gap: 8,
+                height: 82,
+                position: 'relative',
+                overflow: 'hidden',
+                background: `linear-gradient(135deg, ${tokens.accent} 0%, #2B1B10 62%, #140E0A 100%)`,
               }}
             >
-              {activeSocials.map((s, idx) => {
-                const label = BIO_SOCIAL_PLATFORMS[s.platform].label;
-                const sharedStyle = {
-                  width: 34,
-                  height: 34,
-                  borderRadius: tokens.socialRadius,
-                  backgroundColor: tokens.footerBg,
-                  color: tokens.footerText,
-                  border: `1px solid ${hairline}`,
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  textDecoration: 'none',
-                } as const;
-                if (s.resolvedUrl) {
-                  return (
-                    <a
-                      key={s.id ?? `${s.platform}-${idx}`}
-                      href={s.resolvedUrl}
-                      target={s.platform === 'email' ? undefined : '_blank'}
-                      rel={s.platform === 'email' ? undefined : 'noopener noreferrer'}
-                      aria-label={label}
-                      style={sharedStyle}
-                    >
-                      <BioSocialIcon platform={s.platform} size={15} />
-                    </a>
-                  );
-                }
-                return (
-                  <span
-                    key={s.id ?? `${s.platform}-${idx}`}
-                    aria-label={label}
-                    style={{ ...sharedStyle, opacity: 0.55 }}
-                  >
-                    <BioSocialIcon platform={s.platform} size={15} />
-                  </span>
-                );
-              })}
+              {hasAvatar && (
+                <img
+                  src={profilePicUrl!}
+                  alt=""
+                  onError={() => setAvatarFailed(true)}
+                  style={{
+                    width: '100%',
+                    height: '100%',
+                    objectFit: 'cover',
+                    opacity: 0.35,
+                    filter: 'blur(4px)',
+                    transform: 'scale(1.1)',
+                  }}
+                />
+              )}
             </div>
-          )}
+            <div style={{ padding: '0 16px' }}>
+              {hasAvatar ? (
+                <img
+                  src={profilePicUrl!}
+                  alt=""
+                  onError={() => setAvatarFailed(true)}
+                  style={{
+                    position: 'relative',
+                    width: 74,
+                    height: 74,
+                    borderRadius: 999,
+                    objectFit: 'cover',
+                    border: `4px solid ${tokens.bg}`,
+                    display: 'block',
+                    margin: '-38px auto 10px',
+                    backgroundColor: tokens.card,
+                  }}
+                />
+              ) : (
+                <span
+                  aria-hidden="true"
+                  style={{
+                    position: 'relative',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    width: 74,
+                    height: 74,
+                    borderRadius: 999,
+                    border: `4px solid ${tokens.bg}`,
+                    margin: '-38px auto 10px',
+                    backgroundColor: tokens.card,
+                    color: tokens.buttonText,
+                    fontSize: 20,
+                    fontWeight: 600,
+                  }}
+                >
+                  {initials}
+                </span>
+              )}
+              <div
+                style={{
+                  fontFamily: tokens.headingFont,
+                  color: tokens.text,
+                  fontSize: 19,
+                  fontWeight: 600,
+                  overflowWrap: 'break-word',
+                }}
+              >
+                {titleText}
+              </div>
+              {bioText.trim() && (
+                <div
+                  style={{
+                    color: tokens.text,
+                    opacity: 0.78,
+                    fontSize: 12,
+                    lineHeight: 1.45,
+                    marginTop: 4,
+                    overflowWrap: 'break-word',
+                  }}
+                >
+                  {bioText.trim()}
+                </div>
+              )}
+              {renderSocialsRow({ marginTop: 12 })}
+              {renderLinksStack(16)}
+            </div>
+          </div>
+        )}
 
-          <div
-            style={{
-              marginTop: 18,
-              display: 'flex',
-              flexDirection: 'column',
-              gap: 9,
-            }}
-          >
-            {activeLinks.length > 0 ? (
-              activeLinks.map((link, idx) => {
-                let validHref: string | null = null;
-                try {
-                  const u = new URL(link.url);
-                  if (u.protocol === 'https:' || u.protocol === 'http:') {
-                    validHref = u.toString();
-                  }
-                } catch {
-                  validHref = null;
-                }
-                const linkStyle = {
+        {/* 4. Cloud Window Layout */}
+        {layout === 'window' && (
+          <div style={{ flex: '1 0 auto', textAlign: 'center' }}>
+            <div
+              style={{
+                backgroundColor: '#DEDAD4',
+                border: '1.5px solid #14161A',
+                boxShadow: '4px 4px 0 #14161A',
+                borderRadius: 2,
+                overflow: 'hidden',
+                textAlign: 'left',
+              }}
+            >
+              <div
+                style={{
+                  backgroundColor: tokens.accent,
+                  color: tokens.accentText,
+                  borderBottom: '1.5px solid #14161A',
+                  padding: '4px 8px',
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'space-between',
-                  gap: 10,
-                  minHeight: 46,
-                  padding: '11px 14px',
-                  borderRadius: tokens.radius,
+                  fontSize: 10.5,
+                  fontWeight: 700,
+                }}
+              >
+                <span>{displaySlugHandle ? `@${displaySlugHandle}` : 'Creator.exe'}</span>
+                <span
+                  aria-hidden="true"
+                  style={{
+                    width: 14,
+                    height: 14,
+                    backgroundColor: '#DEDAD4',
+                    color: '#14161A',
+                    border: '1px solid #14161A',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    fontSize: 10,
+                    lineHeight: 1,
+                  }}
+                >
+                  ×
+                </span>
+              </div>
+              <div
+                style={{
+                  padding: 12,
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 12,
+                }}
+              >
+                {hasAvatar ? (
+                  <img
+                    src={profilePicUrl!}
+                    alt=""
+                    onError={() => setAvatarFailed(true)}
+                    style={{
+                      width: 58,
+                      height: 58,
+                      borderRadius: 4,
+                      objectFit: 'cover',
+                      border: '1.5px solid #14161A',
+                      flexShrink: 0,
+                      backgroundColor: '#FFFFFF',
+                    }}
+                  />
+                ) : (
+                  <span
+                    aria-hidden="true"
+                    style={{
+                      width: 58,
+                      height: 58,
+                      borderRadius: 4,
+                      border: '1.5px solid #14161A',
+                      backgroundColor: '#FFFFFF',
+                      color: '#14161A',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      fontFamily: tokens.headingFont,
+                      fontSize: 18,
+                      fontWeight: 700,
+                      flexShrink: 0,
+                    }}
+                  >
+                    {initials}
+                  </span>
+                )}
+                <div style={{ minWidth: 0 }}>
+                  <div
+                    style={{
+                      fontFamily: tokens.headingFont,
+                      fontSize: 16,
+                      fontWeight: 700,
+                      color: '#14161A',
+                      lineHeight: 1.15,
+                      overflowWrap: 'break-word',
+                    }}
+                  >
+                    {titleText}
+                  </div>
+                  {showHandleSubtitle && (
+                    <div
+                      style={{
+                        fontSize: 10.5,
+                        color: '#2E3238',
+                        marginTop: 3,
+                      }}
+                    >
+                      @{displaySlugHandle}
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            {bioText.trim() && (
+              <div
+                style={{
+                  color: '#14161A',
+                  fontSize: 12,
+                  lineHeight: 1.45,
+                  fontWeight: 500,
+                  marginTop: 14,
+                  overflowWrap: 'break-word',
+                }}
+              >
+                {bioText.trim()}
+              </div>
+            )}
+
+            {renderLinksStack(14)}
+            {renderSocialsRow({ marginTop: 16 })}
+          </div>
+        )}
+
+        {/* 5. Lilac Atrium Layout */}
+        {layout === 'lilac' && (
+          <div style={{ flex: '1 0 auto', textAlign: 'center' }}>
+            <div
+              style={{
+                backgroundColor: tokens.card,
+                borderRadius: 18,
+                padding: '14px 14px 44px',
+              }}
+            >
+              {displaySlugHandle && (
+                <div
+                  style={{
+                    fontSize: 10.5,
+                    color: tokens.text,
+                    opacity: 0.72,
+                    marginBottom: 4,
+                  }}
+                >
+                  @{displaySlugHandle}
+                </div>
+              )}
+              <div
+                style={{
+                  fontFamily: tokens.headingFont,
+                  color: tokens.text,
+                  fontSize: 25,
+                  fontWeight: 600,
+                  lineHeight: 1.05,
+                  letterSpacing: '-0.02em',
+                  overflowWrap: 'break-word',
+                }}
+              >
+                {titleText}
+              </div>
+            </div>
+
+            {hasAvatar ? (
+              <img
+                src={profilePicUrl!}
+                alt=""
+                onError={() => setAvatarFailed(true)}
+                style={{
+                  width: 72,
+                  height: 72,
+                  borderRadius: 999,
+                  objectFit: 'cover',
+                  border: `4px solid ${tokens.bg}`,
+                  outline: `2px solid ${tokens.card}`,
+                  display: 'block',
+                  margin: '-36px auto 10px',
+                  backgroundColor: tokens.card,
+                }}
+              />
+            ) : (
+              <span
+                aria-hidden="true"
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  width: 72,
+                  height: 72,
+                  borderRadius: 999,
+                  border: `4px solid ${tokens.bg}`,
+                  outline: `2px solid ${tokens.card}`,
+                  margin: '-36px auto 10px',
+                  backgroundColor: tokens.accent,
+                  color: tokens.accentText,
+                  fontFamily: tokens.headingFont,
+                  fontSize: 20,
+                  fontWeight: 600,
+                }}
+              >
+                {initials}
+              </span>
+            )}
+
+            {bioText.trim() && (
+              <div
+                style={{
+                  color: tokens.text,
+                  opacity: 0.9,
+                  fontSize: 12.5,
+                  lineHeight: 1.45,
+                  overflowWrap: 'break-word',
+                }}
+              >
+                {bioText.trim()}
+              </div>
+            )}
+            {renderSocialsRow({ marginTop: 12 })}
+            {renderLinksStack(14)}
+          </div>
+        )}
+
+        {/* 6. Poster Zine Layout */}
+        {layout === 'zine' && (
+          <div style={{ flex: '1 0 auto', textAlign: 'center' }}>
+            <div
+              style={{
+                width: 124,
+                margin: '0 auto 12px',
+                backgroundColor: tokens.accent,
+                border: '2px solid #141414',
+                boxShadow: '4px 4px 0 #141414',
+                borderRadius: 4,
+                padding: 7,
+              }}
+            >
+              {hasAvatar ? (
+                <img
+                  src={profilePicUrl!}
+                  alt=""
+                  onError={() => setAvatarFailed(true)}
+                  style={{
+                    width: '100%',
+                    height: 92,
+                    borderRadius: 2,
+                    objectFit: 'cover',
+                    border: '1.5px solid #141414',
+                    display: 'block',
+                  }}
+                />
+              ) : (
+                <div
+                  aria-hidden="true"
+                  style={{
+                    width: '100%',
+                    height: 92,
+                    borderRadius: 2,
+                    border: '1.5px solid #141414',
+                    backgroundColor: tokens.card,
+                    color: tokens.buttonText,
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    fontSize: 24,
+                    fontWeight: 800,
+                  }}
+                >
+                  {initials}
+                </div>
+              )}
+              <div
+                style={{
+                  marginTop: 6,
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 6,
+                  fontSize: 9.5,
+                  fontWeight: 700,
+                  color: tokens.accentText,
+                }}
+              >
+                <span
+                  aria-hidden="true"
+                  style={{
+                    flex: 1,
+                    height: 2,
+                    backgroundColor: tokens.accentText,
+                    opacity: 0.7,
+                  }}
+                />
+                <span>@{displaySlugHandle || 'creator'}</span>
+              </div>
+            </div>
+
+            <div
+              style={{
+                fontFamily: tokens.headingFont,
+                color: tokens.card,
+                fontSize: 22,
+                fontWeight: 800,
+                letterSpacing: '-0.02em',
+                lineHeight: 1.05,
+                overflowWrap: 'break-word',
+              }}
+            >
+              {titleText}
+            </div>
+            {bioText.trim() && (
+              <div
+                style={{
+                  color: '#141414',
+                  fontSize: 11.5,
+                  fontWeight: 600,
+                  lineHeight: 1.4,
+                  marginTop: 5,
+                  overflowWrap: 'break-word',
+                }}
+              >
+                {bioText.trim()}
+              </div>
+            )}
+
+            <div
+              style={{
+                marginTop: 14,
+                backgroundColor: tokens.accent,
+                border: '2px solid #141414',
+                boxShadow: '5px 5px 0 #141414',
+                borderRadius: 4,
+                padding: '12px 11px',
+              }}
+            >
+              {renderLinksStack(0)}
+              {renderSocialsRow({ marginTop: 12 })}
+            </div>
+          </div>
+        )}
+
+        {/* 7. Minimal Solid Themes */}
+        {layout === 'minimal' && (
+          <div style={{ flex: '1 0 auto', textAlign: 'center' }}>
+            {hasAvatar ? (
+              <img
+                src={profilePicUrl!}
+                alt=""
+                onError={() => setAvatarFailed(true)}
+                style={{
+                  width: 72,
+                  height: 72,
+                  borderRadius: tokens.avatarRadius,
+                  objectFit: 'cover',
+                  border: `3px solid ${tokens.accent}`,
+                  outline: `1px solid ${tokens.accent}66`,
+                  outlineOffset: 4,
+                  display: 'block',
+                  margin: '0 auto 14px',
+                  backgroundColor: tokens.card,
+                }}
+              />
+            ) : (
+              <span
+                aria-hidden="true"
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  width: 72,
+                  height: 72,
+                  borderRadius: tokens.avatarRadius,
+                  border: `3px solid ${tokens.accent}`,
+                  outline: `1px solid ${tokens.accent}66`,
+                  outlineOffset: 4,
+                  margin: '0 auto 14px',
                   backgroundColor: tokens.card,
                   color: tokens.buttonText,
+                  fontFamily: tokens.headingFont,
+                  fontSize: 21,
                   fontWeight: 600,
-                  fontSize: 13,
-                  textAlign: 'left' as const,
-                  textDecoration: 'none',
-                  border: `1px solid ${hairline}`,
-                  overflowWrap: 'break-word' as const,
-                };
-                const inner = (
-                  <>
-                    <span style={{ minWidth: 0, overflowWrap: 'break-word' }}>
-                      {link.title.trim() || 'Untitled link'}
-                    </span>
-                    <svg
-                      width="14"
-                      height="14"
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="1.9"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                      aria-hidden="true"
-                      style={{ flexShrink: 0, opacity: 0.78 }}
-                    >
-                      <path d="M7 17L17 7M9 7h8v8" />
-                    </svg>
-                  </>
-                );
-                return validHref ? (
-                  <a
-                    key={link.id ?? idx}
-                    href={validHref}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    style={linkStyle}
-                  >
-                    {inner}
-                  </a>
-                ) : (
-                  <div key={link.id ?? idx} style={linkStyle}>
-                    {inner}
-                  </div>
-                );
-              })
-            ) : (
+                }}
+              >
+                {initials}
+              </span>
+            )}
+
+            <div
+              style={{
+                fontFamily: tokens.headingFont,
+                color: tokens.text,
+                fontSize: 19,
+                fontWeight: 600,
+                letterSpacing: '-0.01em',
+                overflowWrap: 'break-word',
+              }}
+            >
+              {titleText}
+            </div>
+
+            {showHandleSubtitle && (
               <div
                 style={{
                   color: tokens.text,
                   opacity: 0.65,
-                  fontSize: 12.5,
-                  border: `1px dashed ${hairline}`,
-                  borderRadius: tokens.radius,
-                  padding: 16,
+                  fontSize: 11.5,
+                  marginTop: 2,
                 }}
               >
-                Your action links appear here
+                @{displaySlugHandle}
               </div>
             )}
+
+            {bioText.trim() && (
+              <div
+                style={{
+                  color: tokens.text,
+                  opacity: 0.78,
+                  fontSize: 12.5,
+                  lineHeight: 1.5,
+                  marginTop: 6,
+                  overflowWrap: 'break-word',
+                }}
+              >
+                {bioText.trim()}
+              </div>
+            )}
+
+            {renderSocialsRow({ marginTop: 14 })}
+            {renderLinksStack(18)}
           </div>
-        </div>
+        )}
 
         {/* SprintDM branding footer (rendered across every theme) */}
         <footer
           style={{
             marginTop: 22,
-            paddingTop: 6,
+            padding: '6px 12px 0',
             display: 'flex',
             justifyContent: 'center',
             flexShrink: 0,
           }}
         >
           <a
-            href={DOMAIN_CONFIG.siteUrl}
+            href={SITE_BASE}
             target="_blank"
             rel="noopener noreferrer"
             style={{
@@ -491,7 +1347,10 @@ export function BioIphonePreview({
               borderRadius: tokens.socialRadius,
               backgroundColor: tokens.footerBg,
               color: tokens.footerText,
-              border: `1px solid ${hairline}`,
+              border:
+                layout === 'window' || layout === 'zine'
+                  ? '1.5px solid #14161A'
+                  : `1px solid ${hairline}`,
               textDecoration: 'none',
               fontSize: 10.5,
               fontWeight: 500,

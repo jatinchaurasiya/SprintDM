@@ -467,5 +467,40 @@ describe('Dodo billing webhook & Link-in-Bio public routes', () => {
     expect(publicHtml).toContain('href="https://sprintdm.site"');
     expect(publicHtml).toContain('aria-label="Instagram"');
     expect(publicHtml).toContain('https://sprintdm.site/@maya.studio');
+
+    // Verify all 6 bespoke creator templates save and render their distinct layout + sprintdm.site footer
+    const templateMarkers: Array<[string, string]> = [
+      ['portrait', 'portrait-hero'],
+      ['signature', 'data-layout="signature"'],
+      ['vinyl', 'vinyl-num'],
+      ['window', 'os-window'],
+      ['lilac', 'lilac-frame'],
+      ['zine', 'zine-stage'],
+    ];
+
+    for (const [preset, marker] of templateMarkers) {
+      const tSave = await app.request('/api/bio', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', Cookie: cookie },
+        body: JSON.stringify({
+          igAccountId: 'acct_pro',
+          slug: 'maya.studio',
+          displayName: 'Maya Studio',
+          bioText: 'Creator workflows and templates',
+          theme: { preset },
+          links: [{ title: 'Starter Kit', url: 'https://maya.studio/kit', isActive: true }],
+          socials: [{ platform: 'instagram', url: '@maya.studio', isActive: true }],
+        }),
+      });
+      expect(tSave.status).toBe(200);
+
+      const tHtmlRes = await app.request('/@maya.studio');
+      expect(tHtmlRes.status).toBe(200);
+      const tHtml = await tHtmlRes.text();
+      expect(tHtml).toContain(marker);
+      expect(tHtml).toContain('Starter Kit');
+      expect(tHtml).toContain('Powered by SprintDM');
+      expect(tHtml).toContain('sprintdm.site');
+    }
   });
 });

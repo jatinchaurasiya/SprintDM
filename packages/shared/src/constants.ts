@@ -61,9 +61,89 @@ export const PLAN_POLICIES: Record<PlanTier, PlanPolicy> = {
  * Creator Unlimited feature (see PLAN_POLICIES.allowCustomBioTheme).
  */
 export const BIO_THEME_PRESETS = {
+  portrait: {
+    label: 'Portrait',
+    description: 'Editorial portrait header, warm mocha pills',
+    category: 'template',
+    layoutStyle: 'portrait',
+    bgColor: '#F8F6F3',
+    cardColor: '#FFFFFF',
+    accentColor: '#875A3E',
+    textColor: '#2A211C',
+    radius: 999,
+    headingFont: 'serif',
+    colorScheme: 'light',
+  },
+  signature: {
+    label: 'Signature',
+    description: 'Linen paper grain, italic serif and outline pills',
+    category: 'template',
+    layoutStyle: 'signature',
+    bgColor: '#F3EFE9',
+    cardColor: '#F8F5F0',
+    accentColor: '#52473E',
+    textColor: '#2A2420',
+    radius: 999,
+    headingFont: 'serif',
+    colorScheme: 'light',
+  },
+  vinyl: {
+    label: 'Vinyl',
+    description: 'Warm cream canvas, obsidian numbered pills',
+    category: 'template',
+    layoutStyle: 'vinyl',
+    bgColor: '#F3F0E1',
+    cardColor: '#111111',
+    accentColor: '#8B5E34',
+    textColor: '#241C16',
+    radius: 999,
+    headingFont: 'sans',
+    colorScheme: 'light',
+  },
+  window: {
+    label: 'Window',
+    description: 'Overcast sky gradient, classic desktop frame',
+    category: 'template',
+    layoutStyle: 'window',
+    bgColor: '#AFC0D4',
+    cardColor: '#E6E9EE',
+    accentColor: '#D9468F',
+    textColor: '#14161A',
+    radius: 4,
+    headingFont: 'mono',
+    colorScheme: 'light',
+  },
+  lilac: {
+    label: 'Lilac',
+    description: 'Lavender backdrop, cream inset frame and plum pills',
+    category: 'template',
+    layoutStyle: 'lilac',
+    bgColor: '#D8CEEC',
+    cardColor: '#FCF9F1',
+    accentColor: '#382040',
+    textColor: '#382040',
+    radius: 999,
+    headingFont: 'serif',
+    colorScheme: 'light',
+  },
+  zine: {
+    label: 'Zine',
+    description: 'Textured paper, olive-lime poster stage and cobalt links',
+    category: 'template',
+    layoutStyle: 'zine',
+    bgColor: '#EFEADF',
+    cardColor: '#2F6AB0',
+    accentColor: '#B7C441',
+    textColor: '#141414',
+    radius: 10,
+    headingFont: 'sans',
+    colorScheme: 'light',
+  },
   ink: {
     label: 'Ink',
     description: 'Graphite black, violet accent',
+    category: 'minimal',
+    layoutStyle: 'minimal',
     bgColor: '#0A0A0C',
     cardColor: '#17171B',
     accentColor: '#612DF5',
@@ -75,6 +155,8 @@ export const BIO_THEME_PRESETS = {
   paper: {
     label: 'Paper',
     description: 'Cool white paper, cobalt accent',
+    category: 'minimal',
+    layoutStyle: 'minimal',
     bgColor: '#F4F5F7',
     cardColor: '#FFFFFF',
     accentColor: '#2B4BD8',
@@ -86,6 +168,8 @@ export const BIO_THEME_PRESETS = {
   editorial: {
     label: 'Editorial',
     description: 'Warm stock, serif headlines, green accent',
+    category: 'minimal',
+    layoutStyle: 'minimal',
     bgColor: '#FAF8F3',
     cardColor: '#FFFFFF',
     accentColor: '#1E7A55',
@@ -97,6 +181,8 @@ export const BIO_THEME_PRESETS = {
   dusk: {
     label: 'Dusk',
     description: 'Slate navy, violet-blue accent',
+    category: 'minimal',
+    layoutStyle: 'minimal',
     bgColor: '#101623',
     cardColor: '#1A2338',
     accentColor: '#8B7CF6',
@@ -108,6 +194,8 @@ export const BIO_THEME_PRESETS = {
   forest: {
     label: 'Forest',
     description: 'Deep green, soft leaf accent',
+    category: 'minimal',
+    layoutStyle: 'minimal',
     bgColor: '#0D140F',
     cardColor: '#17221B',
     accentColor: '#8FB573',
@@ -119,6 +207,8 @@ export const BIO_THEME_PRESETS = {
   mono: {
     label: 'Mono',
     description: 'Black on white, sharp corners, monospace',
+    category: 'minimal',
+    layoutStyle: 'minimal',
     bgColor: '#FFFFFF',
     cardColor: '#111111',
     accentColor: '#111111',
@@ -130,9 +220,20 @@ export const BIO_THEME_PRESETS = {
 } as const;
 
 export type BioThemePresetId = keyof typeof BIO_THEME_PRESETS;
+export type BioThemeCategory = (typeof BIO_THEME_PRESETS)[BioThemePresetId]['category'];
+export type BioThemeLayoutStyle =
+  (typeof BIO_THEME_PRESETS)[BioThemePresetId]['layoutStyle'];
 
 export const BIO_THEME_PRESET_IDS = Object.keys(
   BIO_THEME_PRESETS,
+) as BioThemePresetId[];
+
+export const BIO_TEMPLATE_PRESET_IDS = BIO_THEME_PRESET_IDS.filter(
+  (id) => BIO_THEME_PRESETS[id].category === 'template',
+) as BioThemePresetId[];
+
+export const BIO_MINIMAL_PRESET_IDS = BIO_THEME_PRESET_IDS.filter(
+  (id) => BIO_THEME_PRESETS[id].category === 'minimal',
 ) as BioThemePresetId[];
 
 export const BIO_SLUG_REGEX = /^[a-z0-9._]{2,40}$/;
@@ -351,14 +452,29 @@ function sanitizeBioHex(value: string | undefined, fallback: string): string {
   return value && /^#[0-9a-fA-F]{6}$/.test(value) ? value : fallback;
 }
 
+export function getContrastTextColor(hex: string): '#FFFFFF' | '#111111' {
+  const clean = hex.replace('#', '');
+  if (clean.length !== 6) return '#111111';
+  const r = parseInt(clean.slice(0, 2), 16) / 255;
+  const g = parseInt(clean.slice(2, 4), 16) / 255;
+  const b = parseInt(clean.slice(4, 6), 16) / 255;
+  const lin = (c: number) =>
+    c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  const luminance = 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
+  return luminance > 0.36 ? '#111111' : '#FFFFFF';
+}
+
 export interface BioRenderTokens {
   presetId: BioThemePresetId;
   presetLabel: string;
+  category: BioThemeCategory;
+  layoutStyle: BioThemeLayoutStyle;
   bg: string;
   card: string;
   accent: string;
   text: string;
   buttonText: string;
+  accentText: string;
   footerBg: string;
   footerText: string;
   radius: number;
@@ -387,23 +503,53 @@ export function resolveBioRenderTokens(theme: {
   const card = sanitizeBioHex(theme.cardColor, preset.cardColor);
   const accent = sanitizeBioHex(theme.accentColor, preset.accentColor);
   const text = sanitizeBioHex(theme.textColor, preset.textColor);
-  const buttonText = presetId === 'mono' ? bg : text;
+  const layoutStyle = preset.layoutStyle;
+
+  let buttonText = text;
+  if (presetId === 'mono') buttonText = bg;
+  else if (layoutStyle === 'vinyl') buttonText = '#F7F5EE';
+  else if (layoutStyle === 'zine') buttonText = '#FFFFFF';
+
+  let footerBg = card;
+  if (presetId === 'mono') footerBg = '#F4F4F5';
+  else if (layoutStyle === 'signature') footerBg = '#EAE4DC';
+  else if (layoutStyle === 'vinyl') footerBg = '#E9E5D1';
+  else if (layoutStyle === 'window') footerBg = '#DEDAD4';
+  else if (layoutStyle === 'zine') footerBg = '#FFFFFF';
+
   const headingFontKey = preset.headingFont;
   const bodyFontKey = headingFontKey === 'mono' ? 'mono' : 'sans';
 
   return {
     presetId,
     presetLabel: preset.label,
+    category: preset.category,
+    layoutStyle,
     bg,
     card,
     accent,
     text,
     buttonText,
-    footerBg: presetId === 'mono' ? '#F4F4F5' : card,
+    accentText: getContrastTextColor(accent),
+    footerBg,
     footerText: text,
     radius: preset.radius,
-    avatarRadius: preset.radius <= 4 ? '10px' : '9999px',
-    socialRadius: preset.radius <= 4 ? '4px' : '9999px',
+    avatarRadius:
+      layoutStyle === 'window'
+        ? '6px'
+        : layoutStyle === 'zine'
+          ? '10px'
+          : preset.radius <= 4
+            ? '10px'
+            : '9999px',
+    socialRadius:
+      layoutStyle === 'window'
+        ? '4px'
+        : layoutStyle === 'zine'
+          ? '8px'
+          : preset.radius <= 4
+            ? '4px'
+            : '9999px',
     headingFontKey,
     bodyFontKey,
     headingFont: BIO_FONT_STACKS[headingFontKey],

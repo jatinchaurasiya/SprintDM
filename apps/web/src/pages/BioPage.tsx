@@ -22,6 +22,10 @@ import { TextInput } from '@astryxdesign/core/TextInput';
 import { TextArea } from '@astryxdesign/core/TextArea';
 import { InputGroup, InputGroupText } from '@astryxdesign/core/InputGroup';
 import { Selector } from '@astryxdesign/core/Selector';
+import {
+  SegmentedControl,
+  SegmentedControlItem,
+} from '@astryxdesign/core/SegmentedControl';
 import { SelectableCardGroup } from '@astryxdesign/core/SelectableCardGroup';
 import { SelectableCard } from '@astryxdesign/core/SelectableCard';
 import { Switch } from '@astryxdesign/core/Switch';
@@ -41,6 +45,8 @@ import {
   BIO_SLUG_REGEX,
   BIO_SOCIAL_PLATFORM_IDS,
   BIO_SOCIAL_PLATFORMS,
+  BIO_MINIMAL_PRESET_IDS,
+  BIO_TEMPLATE_PRESET_IDS,
   BIO_THEME_PRESETS,
   BIO_THEME_PRESET_IDS,
   buildPublicBioUrl,
@@ -123,6 +129,7 @@ export function BioPage({
   const [displayName, setDisplayName] = useState('');
   const [bioText, setBioText] = useState('');
   const [presetId, setPresetId] = useState<BioThemePresetId>('ink');
+  const [themeFilter, setThemeFilter] = useState<'all' | 'template' | 'minimal'>('all');
   const [accentColor, setAccentColor] = useState<string>(
     BIO_THEME_PRESETS.ink.accentColor,
   );
@@ -775,12 +782,26 @@ export function BioPage({
 
               {activeStep === 1 && (
                 <VStack gap={5}>
-                  <VStack gap={1}>
-                    <Heading level={2}>2. Select your theme</Heading>
-                    <Text type="supporting" color="secondary">
-                      Every theme includes the SprintDM footer branding for sprintdm.site and syncs with the iPhone preview.
-                    </Text>
-                  </VStack>
+                  <HStack justify="between" align="end" wrap="wrap" gap={3}>
+                    <VStack gap={1}>
+                      <Heading level={2}>2. Select your theme</Heading>
+                      <Text type="supporting" color="secondary">
+                        Every theme includes the SprintDM footer branding for sprintdm.site and syncs with the iPhone preview.
+                      </Text>
+                    </VStack>
+                    <SegmentedControl
+                      label="Filter bio themes"
+                      size="sm"
+                      value={themeFilter}
+                      onChange={(val) =>
+                        setThemeFilter(val as 'all' | 'template' | 'minimal')
+                      }
+                    >
+                      <SegmentedControlItem value="all" label="All (12)" />
+                      <SegmentedControlItem value="template" label="Templates (6)" />
+                      <SegmentedControlItem value="minimal" label="Minimal (6)" />
+                    </SegmentedControl>
+                  </HStack>
 
                   <SelectableCardGroup
                     label="Bio page theme"
@@ -796,7 +817,12 @@ export function BioPage({
                     }}
                     controlClassName="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3 w-full"
                   >
-                    {BIO_THEME_PRESET_IDS.map((id) => {
+                    {(themeFilter === 'template'
+                      ? BIO_TEMPLATE_PRESET_IDS
+                      : themeFilter === 'minimal'
+                        ? BIO_MINIMAL_PRESET_IDS
+                        : BIO_THEME_PRESET_IDS
+                    ).map((id) => {
                       const item = BIO_THEME_PRESETS[id];
                       const selected = presetId === id;
                       return (
@@ -862,7 +888,7 @@ export function BioPage({
                     </HStack>
                   ) : (
                     <Text type="supporting" color="secondary">
-                      All 6 surface themes are included. Custom accent color picking unlocks on Creator Unlimited.
+                      All creator templates and minimal themes are included. Custom accent color picking unlocks on Creator Unlimited.
                     </Text>
                   )}
 
