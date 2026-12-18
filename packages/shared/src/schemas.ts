@@ -68,7 +68,9 @@ export const bioSocialItemSchema = z
         message:
           item.platform === 'email'
             ? 'Enter a valid email address'
-            : 'Enter a valid handle or https:// URL',
+            : item.platform === 'whatsapp'
+              ? 'Enter a phone number, username, or https://wa.me/ URL'
+              : 'Enter a valid handle or https:// URL',
       });
     }
   });

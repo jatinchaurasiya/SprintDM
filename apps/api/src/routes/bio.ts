@@ -7,6 +7,7 @@ import {
   BIO_SOCIAL_PLATFORMS,
   BIO_THEME_PRESETS,
   PLAN_POLICIES,
+  buildBioSocialIconSvg,
   buildPublicBioUrl,
   normalizeBioSlug,
   normalizeBioSocialUrl,
@@ -373,17 +374,6 @@ const SPEED_BADGE_SVG = `<svg width="24" height="16" viewBox="0 0 54 36" fill="n
 
 const LINK_ARROW_SVG = `<svg class="arrow" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17L17 7M9 7h8v8" /></svg>`;
 
-const SOCIAL_ICON_SVGS: Record<BioSocialPlatform, string> = {
-  instagram: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="2" width="20" height="20" rx="5" /><circle cx="12" cy="12" r="4" /><circle cx="17.5" cy="6.5" r="1" fill="currentColor" stroke="none" /></svg>`,
-  youtube: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="4" /><polygon points="10 9 16 12 10 15" fill="currentColor" stroke="none" /></svg>`,
-  tiktok: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 4v10.5a3.5 3.5 0 1 1-2.5-3.35" /><path d="M14 4c1 2.5 3 4 5.5 4.2" /></svg>`,
-  x: `<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 4l16 16" /><path d="M20 4L4 20" /></svg>`,
-  linkedin: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3" /><line x1="8" y1="11" x2="8" y2="16" /><circle cx="8" cy="8" r="0.8" fill="currentColor" /><path d="M12 16v-3a2 2 0 0 1 4 0v3" /></svg>`,
-  threads: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12a7 7 0 1 0-3.2 5.9" /><path d="M12 8.5c2 0 3.2 1.2 3.2 3.2 0 2.1-1.3 3.3-3 3.3s-2.7-1.1-2.7-2.4c0-1.4 1.1-2.3 2.8-2.3 1.9 0 3.3.9 3.6 2.8" /></svg>`,
-  email: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2.5" /><path d="m3 7 9 6 9-6" /></svg>`,
-  website: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9" /><line x1="3" y1="12" x2="21" y2="12" /><path d="M12 3a13.5 13.5 0 0 1 0 18 13.5 13.5 0 0 1 0-18Z" /></svg>`,
-};
-
 function buildBrandFooterHtml(siteUrl: string): string {
   const cleanSiteUrl = siteUrl.replace(/\/$/, '');
   return `<footer class="brand-footer"><a class="brand-pill" href="${escapeHtml(cleanSiteUrl)}" target="_blank" rel="noopener noreferrer">${SPEED_BADGE_SVG}<span>Powered by SprintDM</span><span class="brand-sep" aria-hidden="true"></span><span class="brand-domain">sprintdm.site</span></a></footer>`;
@@ -471,6 +461,7 @@ function bioShell(opts: {
     .socials{display:flex;flex-wrap:wrap;justify-content:center;gap:10px;margin:0 0 24px}
     .socials-bottom{margin:20px 0 0}
     .social-btn{width:42px;height:42px;border-radius:${opts.socialRadius};background:${opts.footerBg};color:${opts.footerText};border:1px solid color-mix(in srgb, ${opts.text} 14%, transparent);display:inline-flex;align-items:center;justify-content:center;text-decoration:none;transition:transform .12s ease,border-color .12s ease}
+    .social-btn svg{display:block}
     .social-btn:hover{transform:translateY(-1px);border-color:${opts.accent}}
     .social-btn:focus-visible{outline:3px solid ${opts.accent};outline-offset:3px}
     .btn{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:56px;width:100%;padding:16px 20px;margin-bottom:12px;border-radius:${opts.radius}px;background:${opts.card};color:${opts.buttonText};text-decoration:none;font-weight:600;font-size:1rem;text-align:left;border:1px solid color-mix(in srgb, ${opts.text} 12%, transparent);transition:transform .12s ease,border-color .12s ease}
@@ -690,7 +681,7 @@ async function renderBioPageBySlug(c: BioContext, rawSlugParam: string) {
           const href = safeHref(s.url);
           const relAttrs =
             s.platform === 'email' ? '' : ' target="_blank" rel="noopener noreferrer"';
-          return `<a class="social-btn" href="${escapeHtml(href)}" aria-label="${escapeHtml(BIO_SOCIAL_PLATFORMS[s.platform].label)}"${relAttrs}>${SOCIAL_ICON_SVGS[s.platform]}</a>`;
+          return `<a class="social-btn" href="${escapeHtml(href)}" aria-label="${escapeHtml(BIO_SOCIAL_PLATFORMS[s.platform].label)}"${relAttrs}>${buildBioSocialIconSvg(s.platform, 18)}</a>`;
         })
         .join('')}</nav>`
     : '';

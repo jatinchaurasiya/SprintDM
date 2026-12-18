@@ -502,5 +502,44 @@ describe('Dodo billing webhook & Link-in-Bio public routes', () => {
       expect(tHtml).toContain('Powered by SprintDM');
       expect(tHtml).toContain('sprintdm.site');
     }
+
+    // Verify expanded social platforms (Facebook, WhatsApp phone, Pinterest, Snapchat, Vimeo, X, LinkedIn, Threads) normalize & render exact brand icons
+    const expandedSocialsRes = await app.request('/api/bio', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', Cookie: cookie },
+      body: JSON.stringify({
+        igAccountId: 'acct_pro',
+        slug: 'maya.studio',
+        displayName: 'Maya Studio',
+        bioText: 'All creator channels',
+        theme: { preset: 'signature' },
+        links: [{ title: 'Booking', url: 'https://maya.studio/book', isActive: true }],
+        socials: [
+          { platform: 'facebook', url: 'maya.studio', isActive: true },
+          { platform: 'whatsapp', url: '+1 555 123 4567', isActive: true },
+          { platform: 'pinterest', url: '@mayastudio', isActive: true },
+          { platform: 'snapchat', url: 'mayastudio', isActive: true },
+          { platform: 'vimeo', url: 'mayastudio', isActive: true },
+          { platform: 'x', url: '@mayastudio', isActive: true },
+          { platform: 'linkedin', url: 'mayastudio', isActive: true },
+          { platform: 'threads', url: '@mayastudio', isActive: true },
+        ],
+      }),
+    });
+    expect(expandedSocialsRes.status).toBe(200);
+
+    const expandedHtmlRes = await app.request('/@maya.studio');
+    expect(expandedHtmlRes.status).toBe(200);
+    const expandedHtml = await expandedHtmlRes.text();
+    expect(expandedHtml).toContain('https://facebook.com/maya.studio');
+    expect(expandedHtml).toContain('https://wa.me/15551234567');
+    expect(expandedHtml).toContain('https://pinterest.com/mayastudio');
+    expect(expandedHtml).toContain('https://snapchat.com/add/mayastudio');
+    expect(expandedHtml).toContain('https://vimeo.com/mayastudio');
+    expect(expandedHtml).toContain('aria-label="WhatsApp"');
+    expect(expandedHtml).toContain('aria-label="Pinterest"');
+    expect(expandedHtml).toContain('aria-label="Snapchat"');
+    expect(expandedHtml).toContain('aria-label="Vimeo"');
+    expect(expandedHtml).toContain('M4 4l11.733 16h4.267l-11.733-16z');
   });
 });

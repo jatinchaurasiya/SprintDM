@@ -7,7 +7,6 @@ import {
   Check,
   Copy,
   ExternalLink,
-  Instagram,
   Link2,
   Plus,
   RotateCcw,
@@ -422,7 +421,9 @@ export function BioPage({
       setNewSocialError(
         newSocialPlatform === 'email'
           ? 'Enter a valid email address.'
-          : 'Enter a valid @handle or https:// URL.',
+          : newSocialPlatform === 'whatsapp'
+            ? 'Enter a phone number, username, or wa.me/ link.'
+            : 'Enter a valid @handle or https:// URL.',
       );
       return;
     }
@@ -512,7 +513,11 @@ export function BioPage({
         setSavedBanner({
           kind: 'error',
           text: `${BIO_SOCIAL_PLATFORMS[s.platform].label} needs a valid ${
-            s.platform === 'email' ? 'email address' : 'handle or https:// URL'
+            s.platform === 'email'
+              ? 'email address'
+              : s.platform === 'whatsapp'
+                ? 'phone number, username, or wa.me/ link'
+                : 'handle or https:// URL'
           }.`,
         });
         return;
@@ -948,7 +953,7 @@ export function BioPage({
                           <Button
                             variant="secondary"
                             size="sm"
-                            icon={<Instagram size={14} strokeWidth={1.5} />}
+                            icon={<BioSocialIcon platform="instagram" size={14} />}
                             label={`Add @${activeAccount.username}`}
                             onClick={handleQuickAddInstagram}
                           />

@@ -1,6 +1,7 @@
 import { useEffect, useState, type CSSProperties } from 'react';
 import { ArrowDownRight, Lock } from 'lucide-react';
 import {
+  BIO_SOCIAL_ICON_ELEMENTS,
   BIO_SOCIAL_PLATFORMS,
   normalizeBioSocialUrl,
   resolveBioRenderTokens,
@@ -18,68 +19,56 @@ export function BioSocialIcon({
   platform: BioSocialPlatform;
   size?: number;
 }) {
-  switch (platform) {
-    case 'instagram':
-      return (
-        <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-          <rect x="2" y="2" width="20" height="20" rx="5" />
-          <circle cx="12" cy="12" r="4" />
-          <circle cx="17.5" cy="6.5" r="1" fill="currentColor" stroke="none" />
-        </svg>
-      );
-    case 'youtube':
-      return (
-        <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-          <rect x="2" y="5" width="20" height="14" rx="4" />
-          <polygon points="10 9 16 12 10 15" fill="currentColor" stroke="none" />
-        </svg>
-      );
-    case 'tiktok':
-      return (
-        <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-          <path d="M14 4v10.5a3.5 3.5 0 1 1-2.5-3.35" />
-          <path d="M14 4c1 2.5 3 4 5.5 4.2" />
-        </svg>
-      );
-    case 'x':
-      return (
-        <svg width={size - 1} height={size - 1} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-          <path d="M4 4l16 16" />
-          <path d="M20 4L4 20" />
-        </svg>
-      );
-    case 'linkedin':
-      return (
-        <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-          <rect x="3" y="3" width="18" height="18" rx="3" />
-          <line x1="8" y1="11" x2="8" y2="16" />
-          <circle cx="8" cy="8" r="0.8" fill="currentColor" />
-          <path d="M12 16v-3a2 2 0 0 1 4 0v3" />
-        </svg>
-      );
-    case 'threads':
-      return (
-        <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-          <path d="M19 12a7 7 0 1 0-3.2 5.9" />
-          <path d="M12 8.5c2 0 3.2 1.2 3.2 3.2 0 2.1-1.3 3.3-3 3.3s-2.7-1.1-2.7-2.4c0-1.4 1.1-2.3 2.8-2.3 1.9 0 3.3.9 3.6 2.8" />
-        </svg>
-      );
-    case 'email':
-      return (
-        <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-          <rect x="3" y="5" width="18" height="14" rx="2.5" />
-          <path d="m3 7 9 6 9-6" />
-        </svg>
-      );
-    case 'website':
-      return (
-        <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-          <circle cx="12" cy="12" r="9" />
-          <line x1="3" y1="12" x2="21" y2="12" />
-          <path d="M12 3a13.5 13.5 0 0 1 0 18 13.5 13.5 0 0 1 0-18Z" />
-        </svg>
-      );
-  }
+  const elements = BIO_SOCIAL_ICON_ELEMENTS[platform] ?? BIO_SOCIAL_ICON_ELEMENTS.website;
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.65"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      style={{ display: 'block', flexShrink: 0 }}
+    >
+      {elements.map((el, idx) => {
+        if (el.tag === 'path') {
+          return (
+            <path
+              key={idx}
+              d={el.d}
+              fill={el.fillCurrent ? 'currentColor' : undefined}
+              stroke={el.fillCurrent ? 'none' : undefined}
+            />
+          );
+        }
+        if (el.tag === 'rect') {
+          return (
+            <rect
+              key={idx}
+              x={el.x}
+              y={el.y}
+              width={el.width}
+              height={el.height}
+              rx={el.rx}
+            />
+          );
+        }
+        return (
+          <circle
+            key={idx}
+            cx={el.cx}
+            cy={el.cy}
+            r={el.r}
+            fill={el.fillCurrent ? 'currentColor' : undefined}
+            stroke={el.fillCurrent ? 'none' : undefined}
+          />
+        );
+      })}
+    </svg>
+  );
 }
 
 function SpeedMarkMini() {
@@ -298,7 +287,7 @@ export function BioIphonePreview({
                 aria-label={label}
                 style={sharedStyle}
               >
-                <BioSocialIcon platform={s.platform} size={15} />
+                <BioSocialIcon platform={s.platform} size={16} />
               </a>
             );
           }
@@ -308,7 +297,7 @@ export function BioIphonePreview({
               aria-label={label}
               style={{ ...sharedStyle, opacity: 0.55 }}
             >
-              <BioSocialIcon platform={s.platform} size={15} />
+              <BioSocialIcon platform={s.platform} size={16} />
             </span>
           );
         })}

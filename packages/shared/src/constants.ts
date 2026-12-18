@@ -307,11 +307,16 @@ export function normalizeBioSlug(raw: string): string {
 
 export const BIO_SOCIAL_PLATFORM_IDS = [
   'instagram',
-  'youtube',
-  'tiktok',
+  'facebook',
   'x',
   'linkedin',
+  'youtube',
+  'tiktok',
   'threads',
+  'whatsapp',
+  'pinterest',
+  'snapchat',
+  'vimeo',
   'email',
   'website',
 ] as const;
@@ -333,17 +338,11 @@ export const BIO_SOCIAL_PLATFORMS: Record<
     prefixUrl: 'https://instagram.com/',
     hostHint: 'instagram.com/',
   },
-  youtube: {
-    label: 'YouTube',
-    placeholder: '@channel or URL',
-    prefixUrl: 'https://youtube.com/@',
-    hostHint: 'youtube.com/',
-  },
-  tiktok: {
-    label: 'TikTok',
-    placeholder: '@username or URL',
-    prefixUrl: 'https://tiktok.com/@',
-    hostHint: 'tiktok.com/@',
+  facebook: {
+    label: 'Facebook',
+    placeholder: 'username or URL',
+    prefixUrl: 'https://facebook.com/',
+    hostHint: 'facebook.com/',
   },
   x: {
     label: 'X',
@@ -357,11 +356,47 @@ export const BIO_SOCIAL_PLATFORMS: Record<
     prefixUrl: 'https://linkedin.com/in/',
     hostHint: 'linkedin.com/in/',
   },
+  youtube: {
+    label: 'YouTube',
+    placeholder: '@channel or URL',
+    prefixUrl: 'https://youtube.com/@',
+    hostHint: 'youtube.com/',
+  },
+  tiktok: {
+    label: 'TikTok',
+    placeholder: '@username or URL',
+    prefixUrl: 'https://tiktok.com/@',
+    hostHint: 'tiktok.com/@',
+  },
   threads: {
     label: 'Threads',
     placeholder: '@username or URL',
     prefixUrl: 'https://threads.net/@',
     hostHint: 'threads.net/@',
+  },
+  whatsapp: {
+    label: 'WhatsApp',
+    placeholder: '+15551234567 or wa.me/ link',
+    prefixUrl: 'https://wa.me/',
+    hostHint: 'wa.me/',
+  },
+  pinterest: {
+    label: 'Pinterest',
+    placeholder: '@username or URL',
+    prefixUrl: 'https://pinterest.com/',
+    hostHint: 'pinterest.com/',
+  },
+  snapchat: {
+    label: 'Snapchat',
+    placeholder: 'username or URL',
+    prefixUrl: 'https://snapchat.com/add/',
+    hostHint: 'snapchat.com/add/',
+  },
+  vimeo: {
+    label: 'Vimeo',
+    placeholder: 'username or URL',
+    prefixUrl: 'https://vimeo.com/',
+    hostHint: 'vimeo.com/',
   },
   email: {
     label: 'Email',
@@ -379,14 +414,24 @@ export const BIO_SOCIAL_PLATFORMS: Record<
 
 const SIMPLE_EMAIL_REGEX = /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]{2,}$/;
 const SOCIAL_DOMAIN_HINT_REGEX =
-  /^(www\.)?(instagram\.com|youtube\.com|youtu\.be|tiktok\.com|x\.com|twitter\.com|linkedin\.com|threads\.net)\//i;
+  /^(www\.)?(instagram\.com|facebook\.com|fb\.com|youtube\.com|youtu\.be|tiktok\.com|x\.com|twitter\.com|linkedin\.com|threads\.net|wa\.me|whatsapp\.com|api\.whatsapp\.com|pinterest\.com|pin\.it|snapchat\.com|vimeo\.com)\//i;
 
 export function normalizeBioSocialUrl(
   platform: BioSocialPlatform,
   raw: string,
 ): string | null {
   const trimmed = raw.trim();
-  if (!trimmed || /\s/.test(trimmed)) return null;
+  if (!trimmed) return null;
+
+  if (platform === 'whatsapp' && /^[+\d][\d\s().-]{6,22}$/.test(trimmed)) {
+    const digits = trimmed.replace(/\D/g, '');
+    if (digits.length >= 7 && digits.length <= 15) {
+      return `https://wa.me/${digits}`;
+    }
+    return null;
+  }
+
+  if (/\s/.test(trimmed)) return null;
 
   if (platform === 'email') {
     const cleanEmail = trimmed.replace(/^mailto:/i, '').toLowerCase();
