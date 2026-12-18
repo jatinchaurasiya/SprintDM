@@ -11,6 +11,7 @@ export interface WorkerEnv {
   DB: D1Database;
   MEDIA_BUCKET?: R2Bucket;
   RUNTIME_TARGET?: string;
+  SITE_URL?: string;
   APP_URL?: string;
   API_URL?: string;
   JWT_SECRET: string;
@@ -41,8 +42,9 @@ export interface WorkerEnv {
 function buildConfig(env: WorkerEnv): AppConfig {
   const config: AppConfig = {
     runtimeTarget: 'cloudflare',
-    appUrl: env.APP_URL ?? 'https://app.sprintdm.site',
-    apiUrl: env.API_URL ?? 'https://api.sprintdm.site',
+    siteUrl: (env.SITE_URL ?? 'https://sprintdm.site').replace(/\/$/, ''),
+    appUrl: (env.APP_URL ?? 'https://app.sprintdm.site').replace(/\/$/, ''),
+    apiUrl: (env.API_URL ?? 'https://api.sprintdm.site').replace(/\/$/, ''),
     jwtSecret: env.JWT_SECRET,
     tokenEncryptionKey: env.TOKEN_ENCRYPTION_KEY,
     instagramAppId: env.INSTAGRAM_APP_ID ?? '',

@@ -1,5 +1,7 @@
 const PRODUCTION_API_URL = 'https://api.sprintdm.site';
 const LOCAL_API_URL = 'http://localhost:8787';
+const PRODUCTION_SITE_URL = 'https://sprintdm.site';
+const LOCAL_SITE_URL = 'http://localhost:4321';
 
 /**
  * Resolve the API origin for this build.
@@ -26,7 +28,25 @@ function resolveApiBase(): string {
   return LOCAL_API_URL;
 }
 
+/** Resolve the public marketing & Link-in-Bio origin (`sprintdm.site`). */
+function resolveSiteBase(): string {
+  const fromEnv = (
+    import.meta.env.VITE_SITE_URL as string | undefined
+  )?.replace(/\/$/, '');
+  if (fromEnv) return fromEnv;
+
+  if (typeof window !== 'undefined') {
+    const hostname = window.location.hostname;
+    if (hostname !== 'localhost' && hostname !== '127.0.0.1') {
+      return PRODUCTION_SITE_URL;
+    }
+  }
+  return LOCAL_SITE_URL;
+}
+
 export const API_BASE = resolveApiBase();
+export const SITE_BASE = resolveSiteBase();
+export const SITE_HOST = SITE_BASE.replace(/^https?:\/\//, '').replace(/\/$/, '');
 
 export interface AuthMeResponse {
   user: {

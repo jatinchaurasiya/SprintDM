@@ -17,8 +17,9 @@ import { runDueScheduledPosts } from '../services/scheduler.js';
 function loadConfig(): AppConfig {
   return {
     runtimeTarget: 'vps',
-    appUrl: process.env.APP_URL ?? 'https://app.sprintdm.site',
-    apiUrl: process.env.API_URL ?? 'https://api.sprintdm.site',
+    siteUrl: (process.env.SITE_URL ?? 'https://sprintdm.site').replace(/\/$/, ''),
+    appUrl: (process.env.APP_URL ?? 'https://app.sprintdm.site').replace(/\/$/, ''),
+    apiUrl: (process.env.API_URL ?? 'https://api.sprintdm.site').replace(/\/$/, ''),
     jwtSecret: process.env.JWT_SECRET ?? '',
     tokenEncryptionKey: process.env.TOKEN_ENCRYPTION_KEY ?? '',
     instagramAppId: process.env.INSTAGRAM_APP_ID ?? '',

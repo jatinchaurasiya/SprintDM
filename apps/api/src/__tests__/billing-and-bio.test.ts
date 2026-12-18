@@ -30,6 +30,7 @@ function setupDb() {
 function testConfig(): AppConfig {
   return {
     runtimeTarget: 'vps',
+    siteUrl: 'https://sprintdm.site',
     appUrl: 'http://localhost:5173',
     apiUrl: 'https://api.sprintdm.site',
     jwtSecret: 'jwt_secret',
@@ -186,22 +187,36 @@ describe('Dodo billing webhook & Link-in-Bio public routes', () => {
       getAdapters: () => adapters,
     }));
 
-    const pageRes = await app.request('/u/@rahul.creates');
+    const pageRes = await app.request('/@rahul.creates');
     expect(pageRes.status).toBe(200);
     const html = await pageRes.text();
     expect(html).not.toContain('<script>alert(1)</script>');
     expect(html).toContain('&lt;script&gt;');
     expect(html).toContain('Powered by SprintDM');
+    expect(html).toContain('<link rel="canonical" href="https://sprintdm.site/@rahul.creates" />');
+    expect(html).toContain('<meta name="robots" content="index, follow" />');
+    expect(html).toContain('href="https://sprintdm.site"');
+    expect(html).toContain('https://sprintdm.site/@rahul.creates/click/link_1');
 
-    const clickRes = await app.request('/u/rahul.creates/click/link_1');
+    // Legacy /u/:slug permanently redirects to canonical sprintdm.site/@:slug
+    const legacyRedirect = await app.request('/u/@rahul.creates');
+    expect(legacyRedirect.status).toBe(301);
+    expect(legacyRedirect.headers.get('location')).toBe('https://sprintdm.site/@rahul.creates');
+
+    const clickRes = await app.request('/@rahul.creates/click/link_1');
     expect(clickRes.status).toBe(302);
     expect(clickRes.headers.get('location')).toBe('https://sprintdm.site/guide');
+
+    // Legacy /u/:slug/click/:linkId continues working for older links in DMs
+    const legacyClickRes = await app.request('/u/rahul.creates/click/link_1');
+    expect(legacyClickRes.status).toBe(302);
+    expect(legacyClickRes.headers.get('location')).toBe('https://sprintdm.site/guide');
 
     const [linkRow] = await db
       .select()
       .from(schema.linkInBioLinks)
       .where(eq(schema.linkInBioLinks.id, 'link_1'));
-    expect(linkRow?.clicks).toBe(1);
+    expect(linkRow?.clicks).toBe(2);
   });
 
   it('registers, logs in via email+password, and rejects wrong passwords', async () => {
@@ -282,5 +297,175 @@ describe('Dodo billing webhook & Link-in-Bio public routes', () => {
     expect(cbRes.status).toBe(302);
     expect(cbRes.headers.get('location')).toBe('http://localhost:5173/dashboard');
     expect(cbRes.headers.get('set-cookie')).toContain('sprintdm_session=');
+  });
+
+  it('supports bio username availability checks, normalized socials, and sprintdm.site footer across all themes', async () => {
+    const app = createApp(() => ({
+      getDb: () => db,
+      getConfig: () => config,
+      getAdapters: () => adapters,
+    }));
+
+    const regRes = await app.request('/api/auth/register', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: 'Creator Pro',
+        email: 'creator@sprintdm.site',
+        password: 'StrongPassword123',
+      }),
+    });
+    expect(regRes.status).toBe(201);
+    const cookie = regRes.headers.get('set-cookie')!.split(';')[0]!;
+
+    const [createdUser] = await db
+      .select()
+      .from(schema.users)
+      .where(eq(schema.users.email, 'creator@sprintdm.site'));
+    expect(createdUser).toBeDefined();
+    await db
+      .update(schema.users)
+      .set({ plan: 'lifetime' })
+      .where(eq(schema.users.id, createdUser!.id));
+
+    const now = Date.now();
+    await db.insert(schema.igAccounts).values([
+      {
+        id: 'acct_taken',
+        userId: 'u_1',
+        igUserId: 'ig_taken',
+        username: 'taken_user',
+        accountType: 'CREATOR',
+        accessTokenEncrypted: 'enc',
+        tokenExpiresAt: now + 10000,
+        lastRefreshedAt: now,
+        isActive: 1,
+        createdAt: now,
+      },
+      {
+        id: 'acct_pro',
+        userId: createdUser!.id,
+        igUserId: 'ig_pro',
+        username: 'maya.studio',
+        accountType: 'CREATOR',
+        accessTokenEncrypted: 'enc',
+        tokenExpiresAt: now + 10000,
+        lastRefreshedAt: now,
+        isActive: 1,
+        createdAt: now,
+      },
+    ]);
+    await db.insert(schema.linkInBioPages).values({
+      id: 'page_taken',
+      userId: 'u_1',
+      igAccountId: 'acct_taken',
+      slug: 'maya',
+      displayName: 'Taken User',
+      bioText: '',
+      themeJson: '{}',
+      totalViews: 0,
+      updatedAt: now,
+    });
+
+    const reservedRes = await app.request(
+      '/api/bio/check-slug?slug=admin&igAccountId=acct_pro',
+      { headers: { Cookie: cookie } },
+    );
+    expect(reservedRes.status).toBe(200);
+    const reservedBody = (await reservedRes.json()) as {
+      available: boolean;
+      reason: string;
+    };
+    expect(reservedBody.available).toBe(false);
+    expect(reservedBody.reason).toBe('reserved');
+
+    const takenRes = await app.request(
+      '/api/bio/check-slug?slug=@maya&igAccountId=acct_pro',
+      { headers: { Cookie: cookie } },
+    );
+    expect(takenRes.status).toBe(200);
+    const takenBody = (await takenRes.json()) as {
+      available: boolean;
+      reason: string;
+      suggestions: string[];
+    };
+    expect(takenBody.available).toBe(false);
+    expect(takenBody.reason).toBe('taken');
+    expect(takenBody.suggestions.length).toBeGreaterThan(0);
+
+    const freeRes = await app.request(
+      '/api/bio/check-slug?slug=maya.studio&igAccountId=acct_pro',
+      { headers: { Cookie: cookie } },
+    );
+    expect(freeRes.status).toBe(200);
+    expect(((await freeRes.json()) as { available: boolean }).available).toBe(true);
+
+    // Reject javascript: XSS in socials
+    const badSocialRes = await app.request('/api/bio', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', Cookie: cookie },
+      body: JSON.stringify({
+        igAccountId: 'acct_pro',
+        slug: 'maya.studio',
+        displayName: 'Maya Studio',
+        bioText: 'Design systems & templates',
+        theme: { preset: 'mono' },
+        links: [{ title: 'Shop', url: 'https://maya.studio/shop', isActive: true }],
+        socials: [{ platform: 'website', url: 'javascript:alert(1)', isActive: true }],
+      }),
+    });
+    expect(badSocialRes.status).toBe(400);
+
+    // Save valid theme ('mono'), handle-normalized socials, and links
+    const saveRes = await app.request('/api/bio', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', Cookie: cookie },
+      body: JSON.stringify({
+        igAccountId: 'acct_pro',
+        slug: 'maya.studio',
+        displayName: 'Maya Studio',
+        bioText: 'Design systems & templates',
+        theme: {
+          preset: 'mono',
+          bgColor: '#FFFFFF',
+          cardColor: '#111111',
+          accentColor: '#111111',
+          textColor: '#111111',
+        },
+        links: [{ title: 'UI Kit', url: 'https://maya.studio/kit', isActive: true }],
+        socials: [
+          { platform: 'instagram', url: '@maya.studio', isActive: true },
+          { platform: 'email', url: 'hi@maya.studio', isActive: true },
+        ],
+      }),
+    });
+    expect(saveRes.status).toBe(200);
+
+    const getRes = await app.request('/api/bio?igAccountId=acct_pro', {
+      headers: { Cookie: cookie },
+    });
+    expect(getRes.status).toBe(200);
+    const bioPayload = (await getRes.json()) as {
+      page: {
+        slug: string;
+        socials: Array<{ platform: string; url: string; isActive: boolean }>;
+      };
+      links: Array<{ title: string }>;
+    };
+    expect(bioPayload.page.slug).toBe('maya.studio');
+    expect(bioPayload.page.socials).toHaveLength(2);
+    expect(bioPayload.page.socials[0]?.url).toBe('https://instagram.com/maya.studio');
+    expect(bioPayload.page.socials[1]?.url).toBe('mailto:hi@maya.studio');
+
+    // Public HTML renders socials and sprintdm.site footer even on lifetime plan & mono theme
+    const publicHtmlRes = await app.request('/@maya.studio');
+    expect(publicHtmlRes.status).toBe(200);
+    const publicHtml = await publicHtmlRes.text();
+    expect(publicHtml).toContain('https://instagram.com/maya.studio');
+    expect(publicHtml).toContain('mailto:hi@maya.studio');
+    expect(publicHtml).toContain('Powered by SprintDM');
+    expect(publicHtml).toContain('href="https://sprintdm.site"');
+    expect(publicHtml).toContain('aria-label="Instagram"');
+    expect(publicHtml).toContain('https://sprintdm.site/@maya.studio');
   });
 });

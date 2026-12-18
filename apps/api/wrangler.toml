@@ -5,12 +5,20 @@ compatibility_flags = ["nodejs_compat"]
 
 [vars]
 RUNTIME_TARGET = "cloudflare"
+SITE_URL = "https://sprintdm.site"
 APP_URL = "https://app.sprintdm.site"
 API_URL = "https://api.sprintdm.site"
 META_OAUTH_REDIRECT_URI = "https://api.sprintdm.site/api/ig/callback"
 META_GRAPH_VERSION = "v21.0"
 R2_BUCKET_NAME = "sprintdm-media"
 R2_PUBLIC_BASE_URL = "https://media.sprintdm.site"
+
+# Cloudflare Worker Route bindings (configure in Cloudflare Dashboard or uncomment with zone_name):
+# - sprintdm.site/@*
+# - sprintdm.site/u/*
+# - sprintdm.site/deletion-status*
+# - sprintdm.site/sitemap-creators.xml
+# - api.sprintdm.site/*
 
 [[d1_databases]]
 binding = "DB"

@@ -1,4 +1,10 @@
 import { z } from 'zod';
+import {
+  BIO_RESERVED_SLUGS,
+  BIO_SLUG_REGEX,
+  BIO_SOCIAL_PLATFORM_IDS,
+  normalizeBioSocialUrl,
+} from './constants.js';
 
 export const triggerTypeSchema = z.enum(['comment', 'story_reply', 'dm_keyword']);
 export const matchTypeSchema = z.enum(['exact', 'contains', 'any']);
@@ -45,6 +51,28 @@ export const createScheduledPostSchema = z.object({
   autoAttachRuleId: z.string().min(1).nullable().optional(),
 });
 
+export const bioSocialPlatformSchema = z.enum(BIO_SOCIAL_PLATFORM_IDS);
+
+export const bioSocialItemSchema = z
+  .object({
+    id: z.string().optional(),
+    platform: bioSocialPlatformSchema,
+    url: z.string().trim().min(1).max(500),
+    isActive: z.boolean().default(true),
+  })
+  .superRefine((item, ctx) => {
+    if (!normalizeBioSocialUrl(item.platform, item.url)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['url'],
+        message:
+          item.platform === 'email'
+            ? 'Enter a valid email address'
+            : 'Enter a valid handle or https:// URL',
+      });
+    }
+  });
+
 export const bioLinkItemSchema = z.object({
   id: z.string().optional(),
   title: z.string().trim().min(1).max(80),
@@ -64,11 +92,23 @@ export const bioThemeSchema = z.object({
 
 export const updateBioSchema = z.object({
   igAccountId: z.string().min(1),
-  slug: z.string().trim().toLowerCase().regex(/^[a-z0-9._]{2,40}$/),
+  slug: z
+    .string()
+    .trim()
+    .toLowerCase()
+    .regex(
+      BIO_SLUG_REGEX,
+      'Username must be 2-40 characters using lowercase letters, numbers, dots or underscores',
+    )
+    .refine(
+      (s) => !BIO_RESERVED_SLUGS.has(s),
+      'This username is reserved by SprintDM',
+    ),
   displayName: z.string().trim().min(1).max(60),
   bioText: z.string().trim().max(240).default(''),
   theme: bioThemeSchema.default({}),
   links: z.array(bioLinkItemSchema).max(20),
+  socials: z.array(bioSocialItemSchema).max(8).default([]),
 });
 
 export type CreateRuleInput = z.infer<typeof createRuleSchema>;
@@ -77,6 +117,7 @@ export type CreateScheduledPostInput = z.infer<typeof createScheduledPostSchema>
 export type UpdateBioInput = z.infer<typeof updateBioSchema>;
 export type DmButton = z.infer<typeof dmButtonSchema>;
 export type BioTheme = z.infer<typeof bioThemeSchema>;
+export type BioSocialItem = z.infer<typeof bioSocialItemSchema>;
 
 export const registerEmailSchema = z.object({
   name: z.string().trim().min(1).max(60),

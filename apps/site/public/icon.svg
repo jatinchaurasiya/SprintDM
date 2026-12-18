@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <defs>
+    <linearGradient id="sdm-icon-grad-top" x1="112" y1="300" x2="412" y2="96" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1E25FF" />
+      <stop offset="55%" stop-color="#561FFF" />
+      <stop offset="100%" stop-color="#8722FF" />
+    </linearGradient>
+    <linearGradient id="sdm-icon-grad-btm" x1="100" y1="428" x2="404" y2="218" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1A22FF" />
+      <stop offset="55%" stop-color="#581EFF" />
+      <stop offset="100%" stop-color="#8F26FF" />
+    </linearGradient>
+    <linearGradient id="sdm-icon-fold-top" x1="180" y1="240" x2="290" y2="305" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0E1196" />
+      <stop offset="100%" stop-color="#3112BA" />
+    </linearGradient>
+    <linearGradient id="sdm-icon-fold-btm" x1="250" y1="215" x2="380" y2="265" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#3514C4" />
+      <stop offset="100%" stop-color="#6019DF" />
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="116" fill="#0B0C14" />
+  <!-- Upper S-ribbon inner fold -->
+  <path
+    d="M156 292 L222 292 C236 292 248 283 256 270 L282 224 L194 224 Z"
+    fill="url(#sdm-icon-fold-top)"
+  />
+  <!-- Upper S-ribbon primary stroke -->
+  <path
+    d="M138 256 C138 228 156 202 184 188 L374 96 C394 86 412 104 402 126 L372 192 C364 210 348 222 328 228 L236 254 C216 260 202 276 194 292 L156 292 C142 292 138 274 138 256 Z"
+    fill="url(#sdm-icon-grad-top)"
+  />
+  <!-- Lower S-ribbon inner fold -->
+  <path
+    d="M286 270 L318 224 C326 212 340 206 356 206 L382 206 C396 206 402 222 390 234 L318 276 Z"
+    fill="url(#sdm-icon-fold-btm)"
+  />
+  <!-- Lower S-ribbon primary stroke -->
+  <path
+    d="M114 402 L150 340 C160 324 176 314 196 306 L342 246 C362 238 380 226 392 212 C406 226 406 268 382 294 C368 310 348 320 326 326 L154 398 C134 406 108 416 114 402 Z"
+    fill="url(#sdm-icon-grad-btm)"
+  />
+</svg>

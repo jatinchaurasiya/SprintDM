@@ -25,8 +25,9 @@ import {
 import { VStack } from '@astryxdesign/core/VStack';
 import { HStack } from '@astryxdesign/core/HStack';
 import { Grid } from '@astryxdesign/core/Grid';
+import { Link } from '@astryxdesign/core/Link';
 import { Section } from '@astryxdesign/core/Section';
-import { API_BASE, apiFetch } from '../lib/api';
+import { API_BASE, SITE_BASE, apiFetch } from '../lib/api';
 import { useThemeMode } from '../contexts/ThemeModeContext';
 import { BrandLogo } from '../components/BrandLogo';
 
@@ -59,9 +60,22 @@ const FREE_FACTS = [
   'No Facebook Page needed',
 ];
 
-export function LoginPage({ onLoggedIn }: { onLoggedIn: () => void }) {
+export function LoginPage({
+  onLoggedIn,
+  initialMode,
+}: {
+  onLoggedIn: () => void;
+  initialMode?: 'login' | 'register';
+}) {
   const { mode: themeMode, toggleMode } = useThemeMode();
-  const [authMode, setAuthMode] = useState<'login' | 'register'>('login');
+  const [authMode, setAuthMode] = useState<'login' | 'register'>(() => {
+    if (initialMode) return initialMode;
+    if (typeof window !== 'undefined') {
+      const modeParam = new URLSearchParams(window.location.search).get('mode');
+      if (modeParam === 'register' || modeParam === 'signup') return 'register';
+    }
+    return 'login';
+  });
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -132,7 +146,9 @@ export function LoginPage({ onLoggedIn }: { onLoggedIn: () => void }) {
     >
       <VStack gap={8}>
         <HStack as="header" justify="between" align="center">
-          <BrandLogo variant="horizontal" size={30} />
+          <Link href={SITE_BASE} aria-label="SprintDM home">
+            <BrandLogo variant="horizontal" size={30} />
+          </Link>
           <IconButton
             variant="ghost"
             size="md"
@@ -387,6 +403,31 @@ export function LoginPage({ onLoggedIn }: { onLoggedIn: () => void }) {
             </HStack>
           </Grid>
         </VStack>
+
+        <HStack as="footer" justify="between" align="center" wrap="wrap" gap={4}>
+          <Link href={SITE_BASE}>
+            <Text type="supporting" color="secondary">
+              sprintdm.site
+            </Text>
+          </Link>
+          <HStack gap={4} align="center" wrap="wrap">
+            <Link href={`${SITE_BASE}/pricing`}>
+              <Text type="supporting" color="secondary">
+                Pricing
+              </Text>
+            </Link>
+            <Link href={`${SITE_BASE}/privacy`}>
+              <Text type="supporting" color="secondary">
+                Privacy Policy
+              </Text>
+            </Link>
+            <Link href={`${SITE_BASE}/terms`}>
+              <Text type="supporting" color="secondary">
+                Terms of Service
+              </Text>
+            </Link>
+          </HStack>
+        </HStack>
       </VStack>
     </Section>
   );

@@ -1,14 +1,24 @@
 import { Hono } from 'hono';
-import { eq, and, asc, ne, sql } from 'drizzle-orm';
+import { eq, and, asc, ne, inArray, sql } from 'drizzle-orm';
 import { zValidator } from '@hono/zod-validator';
 import {
+  BIO_RESERVED_SLUGS,
+  BIO_SLUG_REGEX,
+  BIO_SOCIAL_PLATFORMS,
   BIO_THEME_PRESETS,
   PLAN_POLICIES,
+  buildPublicBioUrl,
+  normalizeBioSlug,
+  normalizeBioSocialUrl,
+  resolveBioRenderTokens,
   updateBioSchema,
+  type BioSocialItem,
+  type BioSocialPlatform,
   type BioTheme,
   type BioThemePresetId,
 } from '@sprintdm/shared';
-import type { HonoVariables } from '../adapters/types.js';
+import type { Context } from 'hono';
+import type { AppConfig, HonoVariables } from '../adapters/types.js';
 import {
   users,
   igAccounts,
@@ -25,6 +35,8 @@ const BOT_UA_PATTERN =
 
 export const bioApiRoutes = new Hono<{ Variables: HonoVariables }>();
 export const bioPublicRoutes = new Hono<{ Variables: HonoVariables }>();
+export const bioAtRoutes = new Hono<{ Variables: HonoVariables }>();
+export const bioSitemapRoutes = new Hono<{ Variables: HonoVariables }>();
 
 function escapeHtml(str: string): string {
   return str
@@ -38,13 +50,139 @@ function escapeHtml(str: string): string {
 function safeHref(url: string): string {
   try {
     const u = new URL(url);
-    return u.protocol === 'https:' || u.protocol === 'http:' ? u.toString() : '#';
+    return u.protocol === 'https:' ||
+      u.protocol === 'http:' ||
+      u.protocol === 'mailto:'
+      ? u.toString()
+      : '#';
   } catch {
     return '#';
   }
 }
 
+function parseBioSocials(raw: string, logContext: string): BioSocialItem[] {
+  const parsed = safeJsonParse<unknown[]>(raw, [], logContext);
+  if (!Array.isArray(parsed)) return [];
+  const valid: BioSocialItem[] = [];
+  for (const entry of parsed) {
+    if (!entry || typeof entry !== 'object') continue;
+    const candidate = entry as {
+      id?: unknown;
+      platform?: unknown;
+      url?: unknown;
+      isActive?: unknown;
+    };
+    if (
+      typeof candidate.platform !== 'string' ||
+      !(candidate.platform in BIO_SOCIAL_PLATFORMS) ||
+      typeof candidate.url !== 'string'
+    ) {
+      continue;
+    }
+    const platform = candidate.platform as BioSocialPlatform;
+    const normalizedUrl = normalizeBioSocialUrl(platform, candidate.url);
+    if (!normalizedUrl) continue;
+    valid.push({
+      ...(typeof candidate.id === 'string' ? { id: candidate.id } : {}),
+      platform,
+      url: normalizedUrl,
+      isActive: candidate.isActive !== false,
+    });
+  }
+  return valid;
+}
+
 bioApiRoutes.use('*', requireAuth);
+
+bioApiRoutes.get('/check-slug', async (c) => {
+  const userId = c.get('userId')!;
+  const rawSlug = c.req.query('slug') ?? '';
+  const igAccountId = c.req.query('igAccountId') ?? '';
+  const normalizedSlug = normalizeBioSlug(rawSlug);
+  const db = c.get('db');
+
+  if (!BIO_SLUG_REGEX.test(normalizedSlug)) {
+    return c.json({
+      available: false,
+      normalizedSlug,
+      reason: 'invalid' as const,
+      suggestions: [] as string[],
+    });
+  }
+
+  if (BIO_RESERVED_SLUGS.has(normalizedSlug)) {
+    return c.json({
+      available: false,
+      normalizedSlug,
+      reason: 'reserved' as const,
+      suggestions: [] as string[],
+    });
+  }
+
+  let verifiedAccountId = '';
+  if (igAccountId) {
+    const [acct] = await db
+      .select({ id: igAccounts.id })
+      .from(igAccounts)
+      .where(
+        and(eq(igAccounts.id, igAccountId), eq(igAccounts.userId, userId)),
+      )
+      .limit(1);
+    if (acct) verifiedAccountId = acct.id;
+  }
+
+  const [existing] = await db
+    .select({ igAccountId: linkInBioPages.igAccountId })
+    .from(linkInBioPages)
+    .where(eq(linkInBioPages.slug, normalizedSlug))
+    .limit(1);
+
+  if (!existing) {
+    return c.json({
+      available: true,
+      normalizedSlug,
+      reason: 'available' as const,
+      suggestions: [] as string[],
+    });
+  }
+
+  if (verifiedAccountId && existing.igAccountId === verifiedAccountId) {
+    return c.json({
+      available: true,
+      normalizedSlug,
+      reason: 'owned' as const,
+      suggestions: [] as string[],
+    });
+  }
+
+  const candidates = [
+    `${normalizedSlug.slice(0, 31)}_official`,
+    `${normalizedSlug.slice(0, 37)}_hq`,
+    `${normalizedSlug.slice(0, 36)}.bio`,
+  ].filter(
+    (s) =>
+      s !== normalizedSlug &&
+      BIO_SLUG_REGEX.test(s) &&
+      !BIO_RESERVED_SLUGS.has(s),
+  );
+
+  let suggestions: string[] = [];
+  if (candidates.length > 0) {
+    const takenRows = await db
+      .select({ slug: linkInBioPages.slug })
+      .from(linkInBioPages)
+      .where(inArray(linkInBioPages.slug, candidates));
+    const takenSet = new Set(takenRows.map((r) => r.slug));
+    suggestions = candidates.filter((s) => !takenSet.has(s));
+  }
+
+  return c.json({
+    available: false,
+    normalizedSlug,
+    reason: 'taken' as const,
+    suggestions,
+  });
+});
 
 bioApiRoutes.get('/', async (c) => {
   const userId = c.get('userId')!;
@@ -87,6 +225,7 @@ bioApiRoutes.get('/', async (c) => {
         },
         `bio:${page.id}.theme`,
       ),
+      socials: parseBioSocials(page.socialsJson, `bio:${page.id}.socials`),
     },
     links: links.map((l) => ({ ...l, isActive: l.isActive === 1 })),
   });
@@ -149,6 +288,13 @@ bioApiRoutes.put('/', zValidator('json', updateBioSchema), async (c) => {
     );
   }
 
+  const normalizedSocials = input.socials.map((s) => ({
+    id: s.id || crypto.randomUUID(),
+    platform: s.platform,
+    url: normalizeBioSocialUrl(s.platform, s.url) ?? s.url,
+    isActive: s.isActive,
+  }));
+
   const now = Date.now();
   const [existingPage] = await db
     .select()
@@ -166,7 +312,9 @@ bioApiRoutes.put('/', zValidator('json', updateBioSchema), async (c) => {
           slug: input.slug,
           displayName: input.displayName,
           bioText: input.bioText,
+          avatarUrl: acct.profilePicUrl ?? existingPage.avatarUrl ?? null,
           themeJson: JSON.stringify(effectiveTheme),
+          socialsJson: JSON.stringify(normalizedSocials),
           updatedAt: now,
         })
         .where(eq(linkInBioPages.id, pageId));
@@ -181,6 +329,7 @@ bioApiRoutes.put('/', zValidator('json', updateBioSchema), async (c) => {
         bioText: input.bioText,
         avatarUrl: acct.profilePicUrl ?? null,
         themeJson: JSON.stringify(effectiveTheme),
+        socialsJson: JSON.stringify(normalizedSocials),
         totalViews: 0,
         updatedAt: now,
       });
@@ -220,43 +369,66 @@ bioApiRoutes.put('/', zValidator('json', updateBioSchema), async (c) => {
   return c.json({ ok: true, slug: input.slug });
 });
 
-const BIO_FONT_STACKS = {
-  sans: 'system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif',
-  serif: 'Georgia,"Times New Roman",Times,serif',
-  mono: 'ui-monospace,"SF Mono",Monaco,Consolas,"Liberation Mono",monospace',
-} as const;
+const SPEED_BADGE_SVG = `<svg width="24" height="16" viewBox="0 0 54 36" fill="none" aria-hidden="true"><defs><linearGradient id="bio-speed-grad" x1="2" y1="30" x2="50" y2="6" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#2625FF" /><stop offset="55%" stop-color="#5C1FFF" /><stop offset="100%" stop-color="#8924FF" /></linearGradient></defs><path d="M18 6 H34 C43.4 6 50 11.2 50 18 C50 24.8 43.4 30 34 30 H12.5 C11.1 30 10 28.9 10 27.5 C10 26.1 11.1 25 12.5 25 H33.5 C39.8 25 44.2 22 44.2 18 C44.2 14 39.8 11 33.5 11 H18 C16.6 11 15.5 9.9 15.5 8.5 C15.5 7.1 16.6 6 18 6 Z" fill="url(#bio-speed-grad)" /><rect x="2" y="15.5" width="27" height="5" rx="2.5" fill="url(#bio-speed-grad)" /><rect x="8" y="25" width="12" height="5" rx="2.5" fill="url(#bio-speed-grad)" /></svg>`;
 
-type BioPresetResolved = (typeof BIO_THEME_PRESETS)[BioThemePresetId] & {
-  id: BioThemePresetId;
+const LINK_ARROW_SVG = `<svg class="arrow" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17L17 7M9 7h8v8" /></svg>`;
+
+const SOCIAL_ICON_SVGS: Record<BioSocialPlatform, string> = {
+  instagram: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="2" width="20" height="20" rx="5" /><circle cx="12" cy="12" r="4" /><circle cx="17.5" cy="6.5" r="1" fill="currentColor" stroke="none" /></svg>`,
+  youtube: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="4" /><polygon points="10 9 16 12 10 15" fill="currentColor" stroke="none" /></svg>`,
+  tiktok: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 4v10.5a3.5 3.5 0 1 1-2.5-3.35" /><path d="M14 4c1 2.5 3 4 5.5 4.2" /></svg>`,
+  x: `<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 4l16 16" /><path d="M20 4L4 20" /></svg>`,
+  linkedin: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3" /><line x1="8" y1="11" x2="8" y2="16" /><circle cx="8" cy="8" r="0.8" fill="currentColor" /><path d="M12 16v-3a2 2 0 0 1 4 0v3" /></svg>`,
+  threads: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12a7 7 0 1 0-3.2 5.9" /><path d="M12 8.5c2 0 3.2 1.2 3.2 3.2 0 2.1-1.3 3.3-3 3.3s-2.7-1.1-2.7-2.4c0-1.4 1.1-2.3 2.8-2.3 1.9 0 3.3.9 3.6 2.8" /></svg>`,
+  email: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2.5" /><path d="m3 7 9 6 9-6" /></svg>`,
+  website: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9" /><line x1="3" y1="12" x2="21" y2="12" /><path d="M12 3a13.5 13.5 0 0 1 0 18 13.5 13.5 0 0 1 0-18Z" /></svg>`,
 };
 
-function resolveBioPreset(theme: BioTheme): BioPresetResolved {
-  const id: BioThemePresetId =
-    theme.preset && theme.preset in BIO_THEME_PRESETS ? theme.preset : 'ink';
-  return { id, ...BIO_THEME_PRESETS[id] };
+function buildBrandFooterHtml(siteUrl: string): string {
+  const cleanSiteUrl = siteUrl.replace(/\/$/, '');
+  return `<footer class="brand-footer"><a class="brand-pill" href="${escapeHtml(cleanSiteUrl)}" target="_blank" rel="noopener noreferrer">${SPEED_BADGE_SVG}<span>Powered by SprintDM</span><span class="brand-sep" aria-hidden="true"></span><span class="brand-domain">sprintdm.site</span></a></footer>`;
 }
 
-function sanitizeHexColor(value: string | undefined, fallback: string): string {
-  return value && /^#[0-9a-fA-F]{6}$/.test(value) ? value : fallback;
+function safeJsonLd(data: Record<string, unknown>): string {
+  return JSON.stringify(data)
+    .replace(/</g, '\\u003c')
+    .replace(/>/g, '\\u003e')
+    .replace(/&/g, '\\u0026');
 }
 
 function bioShell(opts: {
   title: string;
   description?: string;
+  canonicalUrl?: string;
+  robots: 'index, follow' | 'noindex, nofollow';
+  faviconUrl: string;
+  ogType: 'profile' | 'website';
+  ogUrl: string;
+  ogImage: string;
+  twitterCard: 'summary' | 'summary_large_image';
+  jsonLd?: Record<string, unknown>;
   bg: string;
   card: string;
   accent: string;
   text: string;
   buttonText: string;
+  footerBg: string;
+  footerText: string;
   radius: number;
+  avatarRadius: string;
+  socialRadius: string;
   headingFont: string;
   bodyFont: string;
   scheme: 'dark' | 'light';
-  avatarRadius: string;
-  bodyHtml: string;
+  mainHtml: string;
+  footerHtml: string;
 }): string {
-  const description = opts.description
-    ? `<meta name="description" content="${escapeHtml(opts.description)}" />`
+  const metaDescription = opts.description ?? `${opts.title} — Creator links on SprintDM.`;
+  const canonicalTag = opts.canonicalUrl
+    ? `<link rel="canonical" href="${escapeHtml(opts.canonicalUrl)}" />`
+    : '';
+  const jsonLdTag = opts.jsonLd
+    ? `<script type="application/ld+json">${safeJsonLd(opts.jsonLd)}</script>`
     : '';
   return `<!doctype html>
 <html lang="en">
@@ -265,78 +437,139 @@ function bioShell(opts: {
   <meta name="viewport" content="width=device-width,initial-scale=1" />
   <meta name="theme-color" content="${opts.bg}" />
   <meta name="color-scheme" content="${opts.scheme}" />
+  <meta name="robots" content="${opts.robots}" />
   <title>${escapeHtml(opts.title)}</title>
-  ${description}
+  <meta name="description" content="${escapeHtml(metaDescription)}" />
+  ${canonicalTag}
+  <link rel="icon" type="image/svg+xml" href="${escapeHtml(opts.faviconUrl)}" />
+  <meta property="og:type" content="${opts.ogType}" />
+  <meta property="og:site_name" content="SprintDM" />
+  <meta property="og:title" content="${escapeHtml(opts.title)}" />
+  <meta property="og:description" content="${escapeHtml(metaDescription)}" />
+  <meta property="og:url" content="${escapeHtml(opts.ogUrl)}" />
+  <meta property="og:image" content="${escapeHtml(opts.ogImage)}" />
+  <meta name="twitter:card" content="${opts.twitterCard}" />
+  <meta name="twitter:title" content="${escapeHtml(opts.title)}" />
+  <meta name="twitter:description" content="${escapeHtml(metaDescription)}" />
+  <meta name="twitter:image" content="${escapeHtml(opts.ogImage)}" />
+  ${jsonLdTag}
   <style>
     *{box-sizing:border-box}
-    body{margin:0;min-height:100vh;background:${opts.bg};color:${opts.text};font-family:${opts.bodyFont};display:flex;justify-content:center;padding:48px 16px 40px}
-    .wrap{width:100%;max-width:480px;text-align:center}
-    .avatar{width:96px;height:96px;border-radius:${opts.avatarRadius};object-fit:cover;border:3px solid ${opts.accent};outline:1px solid color-mix(in srgb, ${opts.accent} 40%, transparent);outline-offset:4px;margin:0 auto 18px;display:block;background:${opts.card}}
+    body{margin:0;min-height:100vh;background:${opts.bg};color:${opts.text};font-family:${opts.bodyFont};display:flex;flex-direction:column;align-items:center;padding:48px 16px 32px}
+    .wrap{width:100%;max-width:480px;flex:1 0 auto;text-align:center}
+    .avatar,.avatar-fallback{width:96px;height:96px;border-radius:${opts.avatarRadius};border:3px solid ${opts.accent};outline:1px solid color-mix(in srgb, ${opts.accent} 40%, transparent);outline-offset:4px;margin:0 auto 18px;background:${opts.card}}
+    .avatar{object-fit:cover;display:block}
+    .avatar-fallback{display:flex;align-items:center;justify-content:center;color:${opts.buttonText};font-family:${opts.headingFont};font-size:1.65rem;font-weight:600}
     h1{font-family:${opts.headingFont};font-size:1.5rem;font-weight:600;letter-spacing:-0.01em;margin:0 0 8px;overflow-wrap:break-word}
-    .bio{opacity:.78;margin:0 0 28px;font-size:.98rem;line-height:1.55;overflow-wrap:break-word}
+    .bio{opacity:.78;margin:0 0 24px;font-size:.98rem;line-height:1.55;overflow-wrap:break-word}
+    .socials{display:flex;flex-wrap:wrap;justify-content:center;gap:10px;margin:0 0 24px}
+    .social-btn{width:42px;height:42px;border-radius:${opts.socialRadius};background:${opts.footerBg};color:${opts.footerText};border:1px solid color-mix(in srgb, ${opts.text} 14%, transparent);display:inline-flex;align-items:center;justify-content:center;text-decoration:none;transition:transform .12s ease,border-color .12s ease}
+    .social-btn:hover{transform:translateY(-1px);border-color:${opts.accent}}
+    .social-btn:focus-visible{outline:3px solid ${opts.accent};outline-offset:3px}
     .btn{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:56px;width:100%;padding:16px 20px;margin-bottom:12px;border-radius:${opts.radius}px;background:${opts.card};color:${opts.buttonText};text-decoration:none;font-weight:600;font-size:1rem;text-align:left;border:1px solid color-mix(in srgb, ${opts.text} 12%, transparent);transition:transform .12s ease,border-color .12s ease}
-    .btn .arrow{flex:0 0 auto;opacity:.5}
+    .btn .arrow{flex:0 0 auto;opacity:.78}
     .btn:hover{transform:translateY(-1px);border-color:${opts.accent}}
     .btn:focus-visible{outline:3px solid ${opts.accent};outline-offset:3px}
     .empty{border:1px dashed color-mix(in srgb, ${opts.text} 28%, transparent);border-radius:${opts.radius}px;padding:20px;opacity:.75;font-size:.95rem;margin:0 0 12px}
-    .badge{margin-top:28px}
-    .badge a{display:inline-flex;align-items:center;gap:8px;color:${opts.text};text-decoration:none;font-size:.8rem;opacity:.75}
-    .badge a:focus-visible{outline:3px solid ${opts.accent};outline-offset:3px;border-radius:6px}
+    .brand-footer{width:100%;max-width:480px;margin-top:36px;display:flex;justify-content:center}
+    .brand-pill{display:inline-flex;align-items:center;gap:8px;padding:8px 14px;border-radius:${opts.socialRadius};background:${opts.footerBg};color:${opts.footerText};border:1px solid color-mix(in srgb, ${opts.text} 14%, transparent);text-decoration:none;font-size:.78rem;font-weight:500;transition:transform .12s ease,border-color .12s ease}
+    .brand-pill:hover{transform:translateY(-1px);border-color:${opts.accent}}
+    .brand-pill:focus-visible{outline:3px solid ${opts.accent};outline-offset:3px}
+    .brand-sep{width:1px;height:12px;background:currentColor;opacity:.24}
+    .brand-domain{font-weight:600;opacity:.82}
     @media (prefers-reduced-motion: reduce){
-      .btn{transition:none}
-      .btn:hover{transform:none}
+      .btn,.social-btn,.brand-pill{transition:none}
+      .btn:hover,.social-btn:hover,.brand-pill:hover{transform:none}
     }
   </style>
 </head>
 <body>
   <main class="wrap">
-    ${opts.bodyHtml}
+    ${opts.mainHtml}
   </main>
+  ${opts.footerHtml}
 </body>
 </html>`;
 }
 
-const SPEED_BADGE_SVG = `<svg width="26" height="18" viewBox="0 0 54 36" fill="none" aria-hidden="true"><defs><linearGradient id="bio-speed-grad" x1="2" y1="30" x2="50" y2="6" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#2625FF" /><stop offset="55%" stop-color="#5C1FFF" /><stop offset="100%" stop-color="#8924FF" /></linearGradient></defs><path d="M18 6 H34 C43.4 6 50 11.2 50 18 C50 24.8 43.4 30 34 30 H12.5 C11.1 30 10 28.9 10 27.5 C10 26.1 11.1 25 12.5 25 H33.5 C39.8 25 44.2 22 44.2 18 C44.2 14 39.8 11 33.5 11 H18 C16.6 11 15.5 9.9 15.5 8.5 C15.5 7.1 16.6 6 18 6 Z" fill="url(#bio-speed-grad)" /><rect x="2" y="15.5" width="27" height="5" rx="2.5" fill="url(#bio-speed-grad)" /><rect x="8" y="25" width="12" height="5" rx="2.5" fill="url(#bio-speed-grad)" /></svg>`;
+type BioContext = Context<{ Variables: HonoVariables }>;
 
-const LINK_ARROW_SVG = `<svg class="arrow" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17L17 7M9 7h8v8" /></svg>`;
+function getHostWithPort(urlStr: string): string {
+  try {
+    return new URL(urlStr).host.toLowerCase();
+  } catch {
+    return '';
+  }
+}
 
-bioPublicRoutes.get('/:slug', async (c) => {
-  const rawSlug = c.req.param('slug').replace(/^@/, '').toLowerCase();
+function isDirectApiHostRequest(c: BioContext, config: AppConfig): boolean {
+  const hostHeader = (c.req.header('host') ?? '').toLowerCase();
+  const apiHost = getHostWithPort(config.apiUrl);
+  const siteHost = getHostWithPort(config.siteUrl);
+  return Boolean(hostHeader) && hostHeader === apiHost && apiHost !== siteHost;
+}
+
+function shouldRedirectLegacyBio(c: BioContext, config: AppConfig): boolean {
+  if (isDirectApiHostRequest(c, config)) return false;
+  const siteBase = config.siteUrl.replace(/\/$/, '');
+  if (siteBase.startsWith('https://')) return true;
+  const hostHeader = (c.req.header('host') ?? '').toLowerCase();
+  return Boolean(hostHeader) && hostHeader === getHostWithPort(config.siteUrl);
+}
+
+async function renderBioPageBySlug(c: BioContext, rawSlugParam: string) {
+  const rawSlug = rawSlugParam.replace(/^@+/, '').toLowerCase();
   const db = c.get('db');
   const config = c.get('config');
+  const siteBase = config.siteUrl.replace(/\/$/, '');
+  const appBase = config.appUrl.replace(/\/$/, '');
+  const directApi = isDirectApiHostRequest(c, config);
+  const assetBase = directApi ? appBase : siteBase;
 
-  const [page] = await db
-    .select()
-    .from(linkInBioPages)
-    .where(eq(linkInBioPages.slug, rawSlug))
-    .limit(1);
+  c.header('Referrer-Policy', 'strict-origin-when-cross-origin');
+  c.header('Cache-Control', 'public, max-age=0, must-revalidate');
+
+  const [page] = rawSlug
+    ? await db
+        .select()
+        .from(linkInBioPages)
+        .where(eq(linkInBioPages.slug, rawSlug))
+        .limit(1)
+    : [];
 
   if (!page) {
-    const ink = BIO_THEME_PRESETS.ink;
+    const tokens = resolveBioRenderTokens({ preset: 'ink' });
+    c.header('X-Robots-Tag', 'noindex, nofollow');
     return c.html(
       bioShell({
         title: 'Creator page not found | SprintDm',
-        bg: ink.bgColor,
-        card: ink.cardColor,
-        accent: ink.accentColor,
-        text: ink.textColor,
-        buttonText: ink.textColor,
-        radius: ink.radius,
-        headingFont: BIO_FONT_STACKS[ink.headingFont],
-        bodyFont: BIO_FONT_STACKS.sans,
-        scheme: ink.colorScheme,
-        avatarRadius: '9999px',
-        bodyHtml: `<h1>Creator page not found</h1><p class="bio">Check the link and try again.</p><footer class="badge"><a href="${escapeHtml(config.appUrl)}">${SPEED_BADGE_SVG}<span>SprintDm</span></a></footer>`,
+        description: 'This SprintDM creator page could not be found.',
+        robots: 'noindex, nofollow',
+        faviconUrl: `${assetBase}/icon.svg`,
+        ogType: 'website',
+        ogUrl: `${siteBase}/@${encodeURIComponent(rawSlug || 'creator')}`,
+        ogImage: `${assetBase}/og-image.png`,
+        twitterCard: 'summary',
+        bg: tokens.bg,
+        card: tokens.card,
+        accent: tokens.accent,
+        text: tokens.text,
+        buttonText: tokens.buttonText,
+        footerBg: tokens.footerBg,
+        footerText: tokens.footerText,
+        radius: tokens.radius,
+        avatarRadius: tokens.avatarRadius,
+        socialRadius: tokens.socialRadius,
+        headingFont: tokens.headingFont,
+        bodyFont: tokens.bodyFont,
+        scheme: tokens.colorScheme,
+        mainHtml:
+          '<h1>Creator page not found</h1><p class="bio">Check the link and try again.</p>',
+        footerHtml: buildBrandFooterHtml(siteBase),
       }),
       404,
     );
   }
-
-  const [owner] = await db
-    .select({ plan: users.plan })
-    .from(users)
-    .where(eq(users.id, page.userId))
-    .limit(1);
 
   const ua = c.req.header('user-agent') ?? '';
   const isLikelyBot = c.req.method === 'HEAD' || (ua.length > 0 && BOT_UA_PATTERN.test(ua));
@@ -374,60 +607,121 @@ bioPublicRoutes.get('/:slug', async (c) => {
     },
     `bio:${page.id}.theme`,
   );
-  const preset = resolveBioPreset(theme);
-  const bg = sanitizeHexColor(theme.bgColor, preset.bgColor);
-  const card = sanitizeHexColor(theme.cardColor, preset.cardColor);
-  const accent = sanitizeHexColor(theme.accentColor, preset.accentColor);
-  const text = sanitizeHexColor(theme.textColor, preset.textColor);
-  const buttonText = preset.id === 'mono' ? bg : text;
+  const tokens = resolveBioRenderTokens(theme);
+  const socials = parseBioSocials(
+    page.socialsJson,
+    `bio:${page.id}.socials`,
+  ).filter((s) => s.isActive);
+  const canonicalUrl = buildPublicBioUrl(rawSlug, siteBase);
   const apiBase = config.apiUrl.replace(/\/$/, '');
+  const clickOrigin = directApi
+    ? `${apiBase}/@${encodeURIComponent(rawSlug)}`
+    : shouldRedirectLegacyBio(c, config)
+      ? `${siteBase}/@${encodeURIComponent(rawSlug)}`
+      : `${apiBase}/u/${encodeURIComponent(rawSlug)}`;
+
+  const socialsHtml = socials.length
+    ? `<nav class="socials" aria-label="Social links">${socials
+        .map((s) => {
+          const href = safeHref(s.url);
+          const relAttrs =
+            s.platform === 'email' ? '' : ' target="_blank" rel="noopener noreferrer"';
+          return `<a class="social-btn" href="${escapeHtml(href)}" aria-label="${escapeHtml(BIO_SOCIAL_PLATFORMS[s.platform].label)}"${relAttrs}>${SOCIAL_ICON_SVGS[s.platform]}</a>`;
+        })
+        .join('')}</nav>`
+    : '';
 
   const linkButtonsHtml = links.length
     ? links
         .map(
           (l) =>
-            `<a class="btn" href="${escapeHtml(`${apiBase}/u/${encodeURIComponent(rawSlug)}/click/${encodeURIComponent(l.id)}`)}"><span>${escapeHtml(l.title)}</span>${LINK_ARROW_SVG}</a>`,
+            `<a class="btn" href="${escapeHtml(`${clickOrigin}/click/${encodeURIComponent(l.id)}`)}"><span>${escapeHtml(l.title)}</span>${LINK_ARROW_SVG}</a>`,
         )
         .join('\n')
     : '<p class="empty">No links yet.</p>';
 
-  const badgeHtml =
-    owner?.plan === 'free'
-      ? `<footer class="badge"><a href="${escapeHtml(config.appUrl)}">${SPEED_BADGE_SVG}<span>Powered by SprintDM</span></a></footer>`
-      : '';
+  const footerHtml = buildBrandFooterHtml(siteBase);
 
-  const avatarHtml = page.avatarUrl
-    ? `<img class="avatar" src="${escapeHtml(safeHref(page.avatarUrl))}" alt="${escapeHtml(page.displayName)}" />`
-    : '';
+  const initials =
+    page.displayName.replace(/^@/, '').slice(0, 2).toUpperCase() || 'SD';
+  const safeAvatarUrl = page.avatarUrl ? safeHref(page.avatarUrl) : '#';
+  const hasAvatar = safeAvatarUrl !== '#';
+  const avatarHtml = hasAvatar
+    ? `<img class="avatar" src="${escapeHtml(safeAvatarUrl)}" alt="${escapeHtml(page.displayName)}" />`
+    : `<div class="avatar-fallback" aria-hidden="true">${escapeHtml(initials)}</div>`;
   const bioHtml = page.bioText
     ? `<p class="bio">${escapeHtml(page.bioText)}</p>`
     : '';
 
+  const isIndexable =
+    links.length > 0 || socials.length > 0 || Boolean(page.bioText.trim());
+  const robots: 'index, follow' | 'noindex, nofollow' = isIndexable
+    ? 'index, follow'
+    : 'noindex, nofollow';
+  if (!isIndexable) {
+    c.header('X-Robots-Tag', 'noindex, nofollow');
+  }
+
+  const pageTitle = `${page.displayName} | SprintDm`;
+  const description = page.bioText.trim() || `${page.displayName} (@${rawSlug}) links on SprintDM.`;
+  const ogImage = hasAvatar ? safeAvatarUrl : `${assetBase}/og-image.png`;
+
   return c.html(
     bioShell({
-      title: `${page.displayName} | SprintDm`,
-      description: page.bioText || undefined,
-      bg,
-      card,
-      accent,
-      text,
-      buttonText,
-      radius: preset.radius,
-      headingFont: BIO_FONT_STACKS[preset.headingFont],
-      bodyFont:
-        preset.headingFont === 'mono'
-          ? BIO_FONT_STACKS.mono
-          : BIO_FONT_STACKS.sans,
-      scheme: preset.colorScheme,
-      avatarRadius: preset.radius <= 4 ? '10px' : '9999px',
-      bodyHtml: `${avatarHtml}<h1>${escapeHtml(page.displayName)}</h1>${bioHtml}<section>${linkButtonsHtml}</section>${badgeHtml}`,
+      title: pageTitle,
+      description,
+      canonicalUrl,
+      robots,
+      faviconUrl: `${assetBase}/icon.svg`,
+      ogType: 'profile',
+      ogUrl: canonicalUrl,
+      ogImage,
+      twitterCard: hasAvatar ? 'summary' : 'summary_large_image',
+      jsonLd: isIndexable
+        ? {
+            '@context': 'https://schema.org',
+            '@type': 'ProfilePage',
+            url: canonicalUrl,
+            name: page.displayName,
+            description,
+            mainEntity: {
+              '@type': 'Person',
+              name: page.displayName,
+              alternateName: `@${rawSlug}`,
+              url: canonicalUrl,
+              ...(hasAvatar ? { image: safeAvatarUrl } : {}),
+              sameAs: socials
+                .filter((s) => s.platform !== 'email')
+                .map((s) => safeHref(s.url))
+                .filter((u) => u !== '#'),
+            },
+          }
+        : undefined,
+      bg: tokens.bg,
+      card: tokens.card,
+      accent: tokens.accent,
+      text: tokens.text,
+      buttonText: tokens.buttonText,
+      footerBg: tokens.footerBg,
+      footerText: tokens.footerText,
+      radius: tokens.radius,
+      avatarRadius: tokens.avatarRadius,
+      socialRadius: tokens.socialRadius,
+      headingFont: tokens.headingFont,
+      bodyFont: tokens.bodyFont,
+      scheme: tokens.colorScheme,
+      mainHtml: `${avatarHtml}<h1>${escapeHtml(page.displayName)}</h1>${bioHtml}${socialsHtml}<section>${linkButtonsHtml}</section>`,
+      footerHtml,
     }),
   );
-});
+}
 
-bioPublicRoutes.get('/:slug/click/:linkId', async (c) => {
-  const rawSlug = c.req.param('slug').replace(/^@/, '').toLowerCase();
-  const linkId = c.req.param('linkId');
+async function handleBioLinkClick(
+  c: BioContext,
+  rawSlugParam: string,
+  linkId: string,
+) {
+  const rawSlug = rawSlugParam.replace(/^@+/, '').toLowerCase();
   const db = c.get('db');
 
   const [page] = await db
@@ -471,4 +765,73 @@ bioPublicRoutes.get('/:slug/click/:linkId', async (c) => {
     });
 
   return c.redirect(safeHref(link.url), 302);
+}
+
+bioPublicRoutes.get('/:slug', async (c) => {
+  const rawParam = c.req.param('slug');
+  const config = c.get('config');
+  if (shouldRedirectLegacyBio(c, config)) {
+    const cleanSlug =
+      normalizeBioSlug(rawParam) || rawParam.replace(/^@+/, '').toLowerCase();
+    return c.redirect(buildPublicBioUrl(cleanSlug, config.siteUrl), 301);
+  }
+  return renderBioPageBySlug(c, rawParam);
+});
+
+bioPublicRoutes.get('/:slug/click/:linkId', async (c) => {
+  return handleBioLinkClick(c, c.req.param('slug'), c.req.param('linkId'));
+});
+
+bioAtRoutes.get('/:handle', async (c, next) => {
+  const handle = c.req.param('handle');
+  if (!handle.startsWith('@')) return next();
+  return renderBioPageBySlug(c, handle.slice(1));
+});
+
+bioAtRoutes.get('/:handle/click/:linkId', async (c, next) => {
+  const handle = c.req.param('handle');
+  if (!handle.startsWith('@')) return next();
+  return handleBioLinkClick(c, handle.slice(1), c.req.param('linkId'));
+});
+
+bioSitemapRoutes.get('/sitemap-creators.xml', async (c) => {
+  const db = c.get('db');
+  const siteBase = c.get('config').siteUrl.replace(/\/$/, '');
+
+  const pages = await db
+    .select({
+      id: linkInBioPages.id,
+      slug: linkInBioPages.slug,
+      bioText: linkInBioPages.bioText,
+      socialsJson: linkInBioPages.socialsJson,
+      updatedAt: linkInBioPages.updatedAt,
+    })
+    .from(linkInBioPages);
+
+  const activeLinkPages = await db
+    .select({ pageId: linkInBioLinks.pageId })
+    .from(linkInBioLinks)
+    .where(eq(linkInBioLinks.isActive, 1));
+  const pagesWithLinks = new Set(activeLinkPages.map((row) => row.pageId));
+
+  const urls = pages
+    .filter((p) => {
+      if (pagesWithLinks.has(p.id)) return true;
+      if (p.bioText.trim()) return true;
+      return parseBioSocials(p.socialsJson, `sitemap:${p.id}`).some((s) => s.isActive);
+    })
+    .slice(0, 5000)
+    .map((p) => {
+      const loc = escapeHtml(buildPublicBioUrl(p.slug, siteBase));
+      const lastmod = new Date(p.updatedAt || Date.now()).toISOString().slice(0, 10);
+      return `  <url>\n    <loc>${loc}</loc>\n    <lastmod>${lastmod}</lastmod>\n    <changefreq>weekly</changefreq>\n  </url>`;
+    })
+    .join('\n');
+
+  c.header('Content-Type', 'application/xml; charset=utf-8');
+  c.header('Referrer-Policy', 'strict-origin-when-cross-origin');
+  c.header('Cache-Control', 'public, max-age=3600');
+  return c.body(
+    `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls}\n</urlset>`,
+  );
 });

@@ -135,12 +135,300 @@ export const BIO_THEME_PRESET_IDS = Object.keys(
   BIO_THEME_PRESETS,
 ) as BioThemePresetId[];
 
+export const BIO_SLUG_REGEX = /^[a-z0-9._]{2,40}$/;
+
+export const BIO_RESERVED_SLUGS: ReadonlySet<string> = new Set([
+  '.well-known',
+  'about',
+  'admin',
+  'analytics',
+  'api',
+  'app',
+  'assets',
+  'automations',
+  'billing',
+  'bio',
+  'blog',
+  'changelog',
+  'click',
+  'comment-to-dm',
+  'compare',
+  'contact',
+  'creators',
+  'dashboard',
+  'deletion-status',
+  'dm-automation',
+  'docs',
+  'faq',
+  'features',
+  'follow-gate',
+  'guide',
+  'guides',
+  'health',
+  'help',
+  'ig',
+  'instagram-scheduler',
+  'legal',
+  'link-in-bio',
+  'login',
+  'logout',
+  'manifest.webmanifest',
+  'oauth',
+  'pricing',
+  'privacy',
+  'register',
+  'robots.txt',
+  'rules',
+  'scheduler',
+  'settings',
+  'signup',
+  'sitemap-creators.xml',
+  'sitemap.xml',
+  'sprintdm',
+  'story-replies',
+  'story-reply',
+  'support',
+  'sw.js',
+  'terms',
+  'u',
+  'vs',
+  'webhooks',
+]);
+
+export function normalizeBioSlug(raw: string): string {
+  return raw
+    .trim()
+    .replace(/^@+/, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9._]/g, '')
+    .slice(0, 40);
+}
+
+export const BIO_SOCIAL_PLATFORM_IDS = [
+  'instagram',
+  'youtube',
+  'tiktok',
+  'x',
+  'linkedin',
+  'threads',
+  'email',
+  'website',
+] as const;
+
+export type BioSocialPlatform = (typeof BIO_SOCIAL_PLATFORM_IDS)[number];
+
+export const BIO_SOCIAL_PLATFORMS: Record<
+  BioSocialPlatform,
+  {
+    label: string;
+    placeholder: string;
+    prefixUrl: string;
+    hostHint: string;
+  }
+> = {
+  instagram: {
+    label: 'Instagram',
+    placeholder: '@username or URL',
+    prefixUrl: 'https://instagram.com/',
+    hostHint: 'instagram.com/',
+  },
+  youtube: {
+    label: 'YouTube',
+    placeholder: '@channel or URL',
+    prefixUrl: 'https://youtube.com/@',
+    hostHint: 'youtube.com/',
+  },
+  tiktok: {
+    label: 'TikTok',
+    placeholder: '@username or URL',
+    prefixUrl: 'https://tiktok.com/@',
+    hostHint: 'tiktok.com/@',
+  },
+  x: {
+    label: 'X',
+    placeholder: '@handle or URL',
+    prefixUrl: 'https://x.com/',
+    hostHint: 'x.com/',
+  },
+  linkedin: {
+    label: 'LinkedIn',
+    placeholder: 'username or URL',
+    prefixUrl: 'https://linkedin.com/in/',
+    hostHint: 'linkedin.com/in/',
+  },
+  threads: {
+    label: 'Threads',
+    placeholder: '@username or URL',
+    prefixUrl: 'https://threads.net/@',
+    hostHint: 'threads.net/@',
+  },
+  email: {
+    label: 'Email',
+    placeholder: 'hello@yourdomain.com',
+    prefixUrl: 'mailto:',
+    hostHint: 'mailto:',
+  },
+  website: {
+    label: 'Website',
+    placeholder: 'https://yoursite.com',
+    prefixUrl: 'https://',
+    hostHint: 'https://',
+  },
+};
+
+const SIMPLE_EMAIL_REGEX = /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]{2,}$/;
+const SOCIAL_DOMAIN_HINT_REGEX =
+  /^(www\.)?(instagram\.com|youtube\.com|youtu\.be|tiktok\.com|x\.com|twitter\.com|linkedin\.com|threads\.net)\//i;
+
+export function normalizeBioSocialUrl(
+  platform: BioSocialPlatform,
+  raw: string,
+): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed || /\s/.test(trimmed)) return null;
+
+  if (platform === 'email') {
+    const cleanEmail = trimmed.replace(/^mailto:/i, '').toLowerCase();
+    return SIMPLE_EMAIL_REGEX.test(cleanEmail) ? `mailto:${cleanEmail}` : null;
+  }
+
+  if (/^https?:\/\//i.test(trimmed)) {
+    try {
+      const parsed = new URL(trimmed);
+      if (
+        (parsed.protocol === 'https:' || parsed.protocol === 'http:') &&
+        parsed.hostname.includes('.')
+      ) {
+        return parsed.toString();
+      }
+    } catch {
+      return null;
+    }
+    return null;
+  }
+
+  // Reject non-http schemes such as javascript: or data:
+  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed)) return null;
+
+  if (platform === 'website') {
+    const candidate = trimmed.replace(/^\/+/, '');
+    if (!candidate.includes('.')) return null;
+    try {
+      const parsed = new URL(`https://${candidate}`);
+      return parsed.hostname.includes('.') ? parsed.toString() : null;
+    } catch {
+      return null;
+    }
+  }
+
+  if (SOCIAL_DOMAIN_HINT_REGEX.test(trimmed)) {
+    try {
+      const parsed = new URL(`https://${trimmed}`);
+      return parsed.toString();
+    } catch {
+      return null;
+    }
+  }
+
+  const handle = trimmed.replace(/^[@/]+/, '');
+  if (!handle || !/^[a-zA-Z0-9._/-]{1,120}$/.test(handle)) return null;
+
+  const target = `${BIO_SOCIAL_PLATFORMS[platform].prefixUrl}${handle}`;
+  try {
+    return new URL(target).toString();
+  } catch {
+    return null;
+  }
+}
+
+export const BIO_FONT_STACKS = {
+  sans: 'system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif',
+  serif: 'Georgia,"Times New Roman",Times,serif',
+  mono: 'ui-monospace,"SF Mono",Monaco,Consolas,"Liberation Mono",monospace',
+} as const;
+
+function sanitizeBioHex(value: string | undefined, fallback: string): string {
+  return value && /^#[0-9a-fA-F]{6}$/.test(value) ? value : fallback;
+}
+
+export interface BioRenderTokens {
+  presetId: BioThemePresetId;
+  presetLabel: string;
+  bg: string;
+  card: string;
+  accent: string;
+  text: string;
+  buttonText: string;
+  footerBg: string;
+  footerText: string;
+  radius: number;
+  avatarRadius: string;
+  socialRadius: string;
+  headingFontKey: 'sans' | 'serif' | 'mono';
+  bodyFontKey: 'sans' | 'mono';
+  headingFont: string;
+  bodyFont: string;
+  colorScheme: 'dark' | 'light';
+}
+
+export function resolveBioRenderTokens(theme: {
+  preset?: string;
+  bgColor?: string;
+  cardColor?: string;
+  accentColor?: string;
+  textColor?: string;
+}): BioRenderTokens {
+  const presetId: BioThemePresetId =
+    theme.preset && theme.preset in BIO_THEME_PRESETS
+      ? (theme.preset as BioThemePresetId)
+      : 'ink';
+  const preset = BIO_THEME_PRESETS[presetId];
+  const bg = sanitizeBioHex(theme.bgColor, preset.bgColor);
+  const card = sanitizeBioHex(theme.cardColor, preset.cardColor);
+  const accent = sanitizeBioHex(theme.accentColor, preset.accentColor);
+  const text = sanitizeBioHex(theme.textColor, preset.textColor);
+  const buttonText = presetId === 'mono' ? bg : text;
+  const headingFontKey = preset.headingFont;
+  const bodyFontKey = headingFontKey === 'mono' ? 'mono' : 'sans';
+
+  return {
+    presetId,
+    presetLabel: preset.label,
+    bg,
+    card,
+    accent,
+    text,
+    buttonText,
+    footerBg: presetId === 'mono' ? '#F4F4F5' : card,
+    footerText: text,
+    radius: preset.radius,
+    avatarRadius: preset.radius <= 4 ? '10px' : '9999px',
+    socialRadius: preset.radius <= 4 ? '4px' : '9999px',
+    headingFontKey,
+    bodyFontKey,
+    headingFont: BIO_FONT_STACKS[headingFontKey],
+    bodyFont: BIO_FONT_STACKS[bodyFontKey],
+    colorScheme: preset.colorScheme,
+  };
+}
+
 export const DOMAIN_CONFIG = {
   root: 'sprintdm.site',
+  siteUrl: 'https://sprintdm.site',
   appUrl: 'https://app.sprintdm.site',
   apiUrl: 'https://api.sprintdm.site',
   mediaUrl: 'https://media.sprintdm.site',
 } as const;
+
+/** Build the canonical public Link-in-Bio URL (`https://sprintdm.site/@username`). */
+export function buildPublicBioUrl(
+  slug: string,
+  siteUrl: string = DOMAIN_CONFIG.siteUrl,
+): string {
+  const base = siteUrl.replace(/\/$/, '');
+  const clean = normalizeBioSlug(slug) || 'creator';
+  return `${base}/@${clean}`;
+}
 
 export function matchesRuleText(
   text: string,

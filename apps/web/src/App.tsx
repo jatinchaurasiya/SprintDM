@@ -94,7 +94,7 @@ function readIntendedPath(): string | null {
 function saveIntendedPath(path: string | null): void {
   if (typeof window === 'undefined') return;
   try {
-    if (path && path !== '/login' && path !== '/') {
+    if (path && path !== '/login' && path !== '/signup' && path !== '/') {
       window.sessionStorage.setItem(INTENDED_PATH_KEY, path);
     } else {
       window.sessionStorage.removeItem(INTENDED_PATH_KEY);
@@ -129,7 +129,12 @@ function AppRoutes() {
 
   // Preserve intended deep link when redirecting to /login.
   useEffect(() => {
-    if (!shouldCheckAuth && !me && location.pathname !== '/login') {
+    if (
+      !shouldCheckAuth &&
+      !me &&
+      location.pathname !== '/login' &&
+      location.pathname !== '/signup'
+    ) {
       saveIntendedPath(`${location.pathname}${location.search}`);
     }
   }, [shouldCheckAuth, me, location.pathname, location.search]);
@@ -164,7 +169,7 @@ function AppRoutes() {
 
   // Restore saved deep link once authenticated.
   useEffect(() => {
-    if (me && location.pathname === '/login') {
+    if (me && (location.pathname === '/login' || location.pathname === '/signup')) {
       const target = readIntendedPath();
       saveIntendedPath(null);
       navigate(target || '/dashboard', { replace: true });
@@ -228,6 +233,18 @@ function AppRoutes() {
           path="/login"
           element={
             <LoginPage
+              onLoggedIn={() => {
+                setShouldCheckAuth(true);
+                void qc.invalidateQueries({ queryKey: ['auth-me'] });
+              }}
+            />
+          }
+        />
+        <Route
+          path="/signup"
+          element={
+            <LoginPage
+              initialMode="register"
               onLoggedIn={() => {
                 setShouldCheckAuth(true);
                 void qc.invalidateQueries({ queryKey: ['auth-me'] });

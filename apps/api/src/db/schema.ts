@@ -133,6 +133,7 @@ export const linkInBioPages = sqliteTable('link_in_bio_pages', {
   bioText: text('bio_text').notNull().default(''),
   avatarUrl: text('avatar_url'),
   themeJson: text('theme_json').notNull().default('{}'),
+  socialsJson: text('socials_json').notNull().default('[]'),
   totalViews: integer('total_views').notNull().default(0),
   updatedAt: integer('updated_at').notNull(),
 });

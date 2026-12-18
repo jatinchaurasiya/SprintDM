@@ -32,6 +32,7 @@ function setupDb() {
 function testConfig(overrides?: Partial<AppConfig>): AppConfig {
   return {
     runtimeTarget: 'vps',
+    siteUrl: 'https://sprintdm.site',
     appUrl: 'http://localhost:5173',
     apiUrl: 'http://localhost:8787',
     jwtSecret: 'test-jwt-secret-that-is-32-chars-minimum',
@@ -530,6 +531,20 @@ describe('P2 production hardening suite', () => {
       updatedAt: now,
     });
 
+    // CORS preflight on /api/* must succeed cleanly (never 500 on immutable response headers)
+    const preflightRes = await app.request('/api/bio', {
+      method: 'OPTIONS',
+      headers: {
+        Origin: 'http://localhost:5173',
+        'Access-Control-Request-Method': 'PUT',
+      },
+    });
+    expect(preflightRes.status).toBe(204);
+    expect(preflightRes.headers.get('access-control-allow-origin')).toBe(
+      'http://localhost:5173',
+    );
+    expect(preflightRes.headers.get('x-robots-tag')).toBe('noindex, nofollow');
+
     // N1: claiming taken slug returns 409, never 500
     const conflictRes = await app.request('/api/bio', {
       method: 'PUT',
@@ -545,19 +560,22 @@ describe('P2 production hardening suite', () => {
     expect(conflictRes.status).toBe(409);
 
     // P2-24: bot UA does not increment views, human visit increments once per day/IP
-    await app.request('/u/taken_slug', {
+    const emptyBotRes = await app.request('/@taken_slug', {
       headers: { 'User-Agent': 'facebookexternalhit/1.1' },
     });
+    expect(emptyBotRes.status).toBe(200);
+    // Blank creator pages with no bio/links/socials are marked noindex
+    expect(emptyBotRes.headers.get('x-robots-tag')).toBe('noindex, nofollow');
     let [page] = await db
       .select()
       .from(schema.linkInBioPages)
       .where(eq(schema.linkInBioPages.id, 'p1'));
     expect(page?.totalViews).toBe(0);
 
-    await app.request('/u/taken_slug', {
+    await app.request('/@taken_slug', {
       headers: { 'User-Agent': 'Mozilla/5.0', 'cf-connecting-ip': '203.0.113.5' },
     });
-    await app.request('/u/taken_slug', {
+    await app.request('/@taken_slug', {
       headers: { 'User-Agent': 'Mozilla/5.0', 'cf-connecting-ip': '203.0.113.5' },
     });
     [page] = await db
@@ -565,6 +583,15 @@ describe('P2 production hardening suite', () => {
       .from(schema.linkInBioPages)
       .where(eq(schema.linkInBioPages.id, 'p1'));
     expect(page?.totalViews).toBe(1);
+
+    // Populated bio page appears in /sitemap-creators.xml while empty page is excluded
+    await db
+      .update(schema.linkInBioPages)
+      .set({ bioText: 'Creator links' })
+      .where(eq(schema.linkInBioPages.id, 'p1'));
+    const sitemapRes = await app.request('/sitemap-creators.xml');
+    expect(sitemapRes.status).toBe(200);
+    expect(await sitemapRes.text()).toContain('https://sprintdm.site/@taken_slug');
 
     // N2, P2-13, P2-14: scheduler GET hides internals, DELETE publishing=409, upload cleanup checks ownership & references
     const attachedKey = `uploads/${u1}/file1.jpg`;
@@ -667,6 +694,24 @@ describe('P2 production hardening suite', () => {
       body: form.toString(),
     });
     expect(delRes.status).toBe(200);
+    const delBody = (await delRes.json()) as { url: string; confirmation_code: string };
+    expect(delBody.url).toBe(
+      `https://sprintdm.site/deletion-status?code=${delBody.confirmation_code}`,
+    );
+
+    const statusHtmlRes = await app.request(
+      `/deletion-status?code=${encodeURIComponent(delBody.confirmation_code)}`,
+    );
+    expect(statusHtmlRes.status).toBe(200);
+    expect(statusHtmlRes.headers.get('x-robots-tag')).toBe('noindex, nofollow');
+    expect(await statusHtmlRes.text()).toContain(delBody.confirmation_code);
+
+    const statusJsonRes = await app.request(
+      `/deletion-status?code=${encodeURIComponent(delBody.confirmation_code)}`,
+      { headers: { Accept: 'application/json' } },
+    );
+    expect(statusJsonRes.status).toBe(200);
+    expect(((await statusJsonRes.json()) as { status: string }).status).toBe('completed');
 
     expect((await db.select().from(schema.igAccounts)).length).toBe(0);
     expect((await db.select().from(schema.dailyAnalytics)).length).toBe(0);
@@ -681,9 +726,14 @@ describe('P2 production hardening suite', () => {
     });
     expect(deauthRes.status).toBe(200);
 
-    const privHtml = await (await app.request('/privacy')).text();
+    const privRes = await app.request('/privacy', {
+      headers: { Host: 'api.sprintdm.site' },
+    });
+    expect(privRes.headers.get('x-robots-tag')).toBe('noindex, nofollow');
+    const privHtml = await privRes.text();
     expect(privHtml).toContain('Data Retention');
     expect(privHtml).toContain('Sub-Processors');
+    expect(privHtml).toContain('https://sprintdm.site/privacy');
     const termsHtml = await (await app.request('/terms')).text();
     expect(termsHtml).toContain('Acceptable Use');
   });

@@ -27,13 +27,27 @@ healthRoutes.get('/health', async (c) => {
   }
 });
 
-const LEGAL_SHELL_STYLE = `body{font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;max-width:760px;margin:48px auto;padding:0 20px 64px;line-height:1.65;color:#18181b;background:#fafafa}h1{font-size:1.75rem;margin-bottom:4px}h2{font-size:1.15rem;margin-top:28px;margin-bottom:8px}.meta{color:#52525b;font-size:.9rem;margin-bottom:24px}ul{padding-left:20px}li{margin-bottom:6px}a{color:#5c1fff}`;
+const LEGAL_SHELL_STYLE = `body{font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;max-width:760px;margin:48px auto;padding:0 20px 64px;line-height:1.65;color:#18181b;background:#fafafa}h1{font-size:1.75rem;margin-bottom:4px}h2{font-size:1.15rem;margin-top:28px;margin-bottom:8px}.meta{color:#52525b;font-size:.9rem;margin-bottom:24px}ul{padding-left:20px}li{margin-bottom:6px}a{color:#5c1fff}.nav{display:flex;gap:16px;font-size:.9rem;margin-bottom:28px}.box{background:#ffffff;border:1px solid #e4e4e7;border-radius:12px;padding:20px;margin-top:16px}code{background:#f4f4f5;padding:2px 6px;border-radius:4px;font-size:.9em}`;
+
+function escapeLegalHtml(str: string): string {
+  return str
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
 
 healthRoutes.get('/privacy', (c) => {
+  const siteUrl = c.get('config').siteUrl.replace(/\/$/, '');
+  c.header('Referrer-Policy', 'strict-origin-when-cross-origin');
+  c.header('Cache-Control', 'public, max-age=3600');
   return c.html(`<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SprintDM Privacy Policy</title>
+<link rel="canonical" href="${escapeLegalHtml(siteUrl)}/privacy" />
 <style>${LEGAL_SHELL_STYLE}</style></head>
 <body>
+<nav class="nav"><a href="${escapeLegalHtml(siteUrl)}">SprintDM Home</a><a href="${escapeLegalHtml(siteUrl)}/terms">Terms of Service</a></nav>
 <h1>SprintDM Privacy Policy</h1>
 <p class="meta">Effective Date: December 2026 &middot; Domain: sprintdm.site &middot; Contact: <a href="mailto:support@sprintdm.site">support@sprintdm.site</a></p>
 
@@ -67,10 +81,15 @@ healthRoutes.get('/privacy', (c) => {
 });
 
 healthRoutes.get('/terms', (c) => {
+  const siteUrl = c.get('config').siteUrl.replace(/\/$/, '');
+  c.header('Referrer-Policy', 'strict-origin-when-cross-origin');
+  c.header('Cache-Control', 'public, max-age=3600');
   return c.html(`<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SprintDM Terms of Service</title>
+<link rel="canonical" href="${escapeLegalHtml(siteUrl)}/terms" />
 <style>${LEGAL_SHELL_STYLE}</style></head>
 <body>
+<nav class="nav"><a href="${escapeLegalHtml(siteUrl)}">SprintDM Home</a><a href="${escapeLegalHtml(siteUrl)}/privacy">Privacy Policy</a></nav>
 <h1>SprintDM Terms of Service</h1>
 <p class="meta">Effective Date: December 2026 &middot; Domain: sprintdm.site &middot; Contact: <a href="mailto:support@sprintdm.site">support@sprintdm.site</a></p>
 
@@ -132,8 +151,9 @@ healthRoutes.post('/webhooks/meta/data-deletion', async (c) => {
     return c.json({ error: result.error }, result.status);
   }
   const confirmationCode = `del_${crypto.randomUUID().slice(0, 12)}`;
+  const siteUrl = c.get('config').siteUrl.replace(/\/$/, '');
   return c.json({
-    url: `${c.get('config').apiUrl}/deletion-status?code=${confirmationCode}`,
+    url: `${siteUrl}/deletion-status?code=${confirmationCode}`,
     confirmation_code: confirmationCode,
   });
 });
@@ -147,10 +167,36 @@ healthRoutes.post('/webhooks/meta/deauthorize', async (c) => {
 });
 
 healthRoutes.get('/deletion-status', (c) => {
-  const code = c.req.query('code') ?? 'verified';
-  return c.json({
-    status: 'completed',
-    confirmation_code: code,
-    message: 'All Instagram tokens and account data have been deleted.',
-  });
+  const code = c.req.query('code') ?? c.req.query('id') ?? 'verified';
+  const siteUrl = c.get('config').siteUrl.replace(/\/$/, '');
+  c.header('X-Robots-Tag', 'noindex, nofollow');
+  c.header('Cache-Control', 'no-store');
+
+  const accept = c.req.header('accept') ?? '';
+  const wantsJson =
+    c.req.query('format') === 'json' ||
+    (accept.includes('application/json') && !accept.includes('text/html'));
+  if (wantsJson) {
+    return c.json({
+      status: 'completed',
+      confirmation_code: code,
+      message: 'All Instagram tokens and account data have been deleted.',
+    });
+  }
+
+  return c.html(`<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Data Deletion Status | SprintDM</title>
+<style>${LEGAL_SHELL_STYLE}</style></head>
+<body>
+<nav class="nav"><a href="${escapeLegalHtml(siteUrl)}">SprintDM Home</a><a href="${escapeLegalHtml(siteUrl)}/privacy">Privacy Policy</a></nav>
+<h1>Instagram Data Deletion Completed</h1>
+<div class="box">
+  <p><strong>Status:</strong> Completed</p>
+  <p><strong>Confirmation code:</strong> <code>${escapeLegalHtml(code)}</code></p>
+  <p>All Instagram access tokens, automation rules, scheduled posts and media, Link-in-Bio settings, analytics, and activity logs associated with your Instagram account have been deleted.</p>
+  <p>Questions? Contact <a href="mailto:support@sprintdm.site">support@sprintdm.site</a>.</p>
+</div>
+</body></html>`);
 });

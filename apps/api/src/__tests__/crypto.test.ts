@@ -100,6 +100,7 @@ describe('crypto & jwt helpers', () => {
     const url = buildInstagramAuthUrl(
       {
         runtimeTarget: 'cloudflare',
+        siteUrl: 'https://sprintdm.site',
         appUrl: 'https://app.sprintdm.site',
         apiUrl: 'https://api.sprintdm.site',
         jwtSecret: 'jwt_sec',
@@ -144,6 +145,7 @@ describe('crypto & jwt helpers', () => {
     const url = buildInstagramAuthUrl(
       {
         runtimeTarget: 'cloudflare',
+        siteUrl: 'https://sprintdm.site',
         appUrl: 'https://app.sprintdm.site',
         apiUrl: 'https://api.sprintdm.site',
         jwtSecret: 'jwt_sec',

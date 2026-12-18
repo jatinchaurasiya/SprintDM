@@ -18,6 +18,7 @@ const TEST_KEY = 'MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=';
 function createTestConfig(): AppConfig {
   return {
     runtimeTarget: 'vps',
+    siteUrl: 'https://sprintdm.site',
     appUrl: 'http://localhost:5173',
     apiUrl: 'http://localhost:8787',
     jwtSecret: 'test-jwt-secret',

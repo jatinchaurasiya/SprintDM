@@ -1,4 +1,4 @@
-import { Hono } from 'hono';
+import { Hono, type Context } from 'hono';
 import { cors } from 'hono/cors';
 import type {
   AppConfig,
@@ -12,7 +12,7 @@ import { authRoutes } from './routes/auth.js';
 import { igAccountRoutes } from './routes/ig-accounts.js';
 import { ruleRoutes } from './routes/rules.js';
 import { schedulerRoutes } from './routes/scheduler.js';
-import { bioApiRoutes, bioPublicRoutes } from './routes/bio.js';
+import { bioApiRoutes, bioAtRoutes, bioPublicRoutes, bioSitemapRoutes } from './routes/bio.js';
 import { analyticsRoutes } from './routes/analytics.js';
 import { billingRoutes } from './routes/billing.js';
 import { webhookRoutes } from './routes/webhooks.js';
@@ -66,6 +66,20 @@ export async function dispatchQueueJob(
   }
 }
 
+function setHeaderSafe(c: Context, name: string, value: string): void {
+  try {
+    c.header(name, value);
+  } catch {
+    const headers = new Headers(c.res.headers);
+    headers.set(name, value);
+    c.res = new Response(c.res.body, {
+      status: c.res.status,
+      statusText: c.res.statusText,
+      headers,
+    });
+  }
+}
+
 export function createApp(
   depsFactory: (c: unknown) => AppDependencies,
 ): Hono<{ Variables: HonoVariables }> {
@@ -77,9 +91,32 @@ export function createApp(
     c.set('config', deps.getConfig());
     c.set('adapters', deps.getAdapters());
     await next();
-    c.header('X-Content-Type-Options', 'nosniff');
-    c.header('Referrer-Policy', 'no-referrer');
-    c.header('Cache-Control', 'no-store');
+
+    setHeaderSafe(c, 'X-Content-Type-Options', 'nosniff');
+    if (!c.res.headers.has('Referrer-Policy')) {
+      setHeaderSafe(c, 'Referrer-Policy', 'no-referrer');
+    }
+    if (!c.res.headers.has('Cache-Control')) {
+      setHeaderSafe(c, 'Cache-Control', 'no-store');
+    }
+
+    const hostHeader = (c.req.header('host') ?? '').toLowerCase().split(':')[0] ?? '';
+    const getHost = (urlStr: string): string => {
+      try {
+        return new URL(urlStr).hostname.toLowerCase();
+      } catch {
+        return '';
+      }
+    };
+    const apiHost = getHost(c.get('config').apiUrl);
+    const siteHost = getHost(c.get('config').siteUrl);
+    const isApiHost =
+      Boolean(hostHeader) &&
+      hostHeader !== siteHost &&
+      (hostHeader === apiHost || hostHeader.startsWith('api.'));
+    if (isApiHost && !c.res.headers.has('X-Robots-Tag')) {
+      setHeaderSafe(c, 'X-Robots-Tag', 'noindex, nofollow');
+    }
   });
 
   app.use('/api/*', async (c, next) => {
@@ -96,10 +133,26 @@ export function createApp(
       allowMethods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
       allowHeaders: ['Content-Type', 'Authorization'],
     });
-    return middleware(c, next);
+    const res = await middleware(c, next);
+    if (res) {
+      const headers = new Headers(res.headers);
+      headers.set('X-Robots-Tag', 'noindex, nofollow');
+      return new Response(res.body, {
+        status: res.status,
+        statusText: res.statusText,
+        headers,
+      });
+    }
+    setHeaderSafe(c, 'X-Robots-Tag', 'noindex, nofollow');
+  });
+
+  app.use('/webhooks/*', async (c, next) => {
+    await next();
+    c.header('X-Robots-Tag', 'noindex, nofollow');
   });
 
   app.route('/', healthRoutes);
+  app.route('/', bioSitemapRoutes);
   app.route('/webhooks', webhookRoutes);
   app.route('/u', bioPublicRoutes);
 
@@ -110,6 +163,9 @@ export function createApp(
   app.route('/api/bio', bioApiRoutes);
   app.route('/api/analytics', analyticsRoutes);
   app.route('/api/billing', billingRoutes);
+
+  // Root-level /@username and /@username/click/:linkId routes (after explicit routes).
+  app.route('/', bioAtRoutes);
 
   app.onError((err, c) => {
     console.error('Unhandled API Error:', err);

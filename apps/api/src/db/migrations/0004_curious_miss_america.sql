@@ -1,0 +1,1 @@
+ALTER TABLE `link_in_bio_pages` ADD `socials_json` text DEFAULT '[]' NOT NULL;

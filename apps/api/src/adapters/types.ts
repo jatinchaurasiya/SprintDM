@@ -2,6 +2,7 @@ import type { AppDb } from '../db/index.js';
 
 export interface AppConfig {
   runtimeTarget: 'cloudflare' | 'vps';
+  siteUrl: string;
   appUrl: string;
   apiUrl: string;
   jwtSecret: string;

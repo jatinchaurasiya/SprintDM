@@ -6,8 +6,9 @@
   "packageManager": "pnpm@11.9.0",
   "scripts": {
     "dev:api": "pnpm --filter @sprintdm/api dev",
+    "dev:site": "pnpm --filter @sprintdm/site dev",
     "dev:web": "pnpm --filter @sprintdm/web dev",
-    "build": "pnpm --filter @sprintdm/shared build && pnpm --filter @sprintdm/api build && pnpm --filter @sprintdm/web build",
+    "build": "pnpm --filter @sprintdm/shared build && pnpm --filter @sprintdm/api build && pnpm --filter @sprintdm/web build && pnpm --filter @sprintdm/site build",
     "typecheck": "pnpm --filter @sprintdm/shared build && pnpm -r typecheck",
     "test": "pnpm -r test"
   },
