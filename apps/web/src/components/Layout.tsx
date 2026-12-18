@@ -4,6 +4,7 @@ import {
   LayoutDashboard,
   MessageSquareMore,
   Calendar,
+  CalendarDays,
   Link2,
   BarChart3,
   CreditCard,
@@ -47,6 +48,7 @@ const workspaceNavItems = [
   { to: '/dashboard', label: 'Dashboard', icon: LayoutDashboard },
   { to: '/automations', label: 'Automations', icon: MessageSquareMore },
   { to: '/scheduler', label: 'Scheduler', icon: Calendar },
+  { to: '/calendar', label: 'Calendar', icon: CalendarDays },
   { to: '/bio', label: 'Link-in-Bio', icon: Link2 },
   { to: '/analytics', label: 'Analytics', icon: BarChart3 },
 ];

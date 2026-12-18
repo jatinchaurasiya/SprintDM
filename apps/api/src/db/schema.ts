@@ -3,6 +3,7 @@ import {
   text,
   integer,
   index,
+  uniqueIndex,
   primaryKey,
 } from 'drizzle-orm/sqlite-core';
 
@@ -77,11 +78,17 @@ export const automationRules = sqliteTable(
       .default('contains'),
     keywordsJson: text('keywords_json').notNull().default('[]'),
     publicRepliesJson: text('public_replies_json').notNull().default('[]'),
+    templateId: text('template_id'),
     dmText: text('dm_text').notNull(),
     dmButtonsJson: text('dm_buttons_json').notNull().default('[]'),
+    captureEmail: integer('capture_email').notNull().default(0),
+    emailPrompt: text('email_prompt'),
     requireFollowGate: integer('require_follow_gate').notNull().default(0),
     followGatePrompt: text('follow_gate_prompt'),
     notFollowingMessage: text('not_following_message'),
+    reminderEnabled: integer('reminder_enabled').notNull().default(0),
+    reminderDelayMinutes: integer('reminder_delay_minutes').notNull().default(30),
+    reminderText: text('reminder_text'),
     isEnabled: integer('is_enabled').notNull().default(1),
     createdAt: integer('created_at').notNull(),
     updatedAt: integer('updated_at').notNull(),
@@ -196,12 +203,21 @@ export const recentActivityLogs = sqliteTable(
     igAccountId: text('ig_account_id').notNull(),
     ruleId: text('rule_id'),
     eventType: text('event_type', {
-      enum: ['comment_dm', 'story_dm', 'dm_keyword', 'follow_gate_pass', 'follow_gate_fail', 'error'],
+      enum: [
+        'comment_dm',
+        'story_dm',
+        'dm_keyword',
+        'follow_gate_pass',
+        'follow_gate_fail',
+        'lead_email',
+        'reminder_dm',
+        'error',
+      ],
     }).notNull(),
     commenterUsername: text('commenter_username'),
     triggerText: text('trigger_text'),
     status: text('status', {
-      enum: ['sent', 'waiting_follow', 'skipped_quota', 'failed'],
+      enum: ['sent', 'waiting_follow', 'waiting_email', 'skipped_quota', 'failed'],
     }).notNull(),
     errorDetail: text('error_detail'),
     createdAt: integer('created_at').notNull(),
@@ -250,5 +266,101 @@ export const authAttempts = sqliteTable(
   (table) => [
     index('idx_auth_attempts_ip_time').on(table.ipHash, table.createdAt),
     index('idx_auth_attempts_email_time').on(table.email, table.createdAt),
+  ],
+);
+
+export const emailCaptureSessions = sqliteTable(
+  'email_capture_sessions',
+  {
+    id: text('id').primaryKey(),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    igAccountId: text('ig_account_id')
+      .notNull()
+      .references(() => igAccounts.id, { onDelete: 'cascade' }),
+    ruleId: text('rule_id')
+      .notNull()
+      .references(() => automationRules.id, { onDelete: 'cascade' }),
+    senderIgsid: text('sender_igsid').notNull(),
+    commenterUsername: text('commenter_username'),
+    status: text('status', { enum: ['waiting', 'completed'] })
+      .notNull()
+      .default('waiting'),
+    attempts: integer('attempts').notNull().default(0),
+    expiresAt: integer('expires_at').notNull(),
+    createdAt: integer('created_at').notNull(),
+    updatedAt: integer('updated_at').notNull(),
+  },
+  (table) => [index('idx_email_sessions_exp').on(table.status, table.expiresAt)],
+);
+
+export const capturedLeads = sqliteTable(
+  'captured_leads',
+  {
+    id: text('id').primaryKey(),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    igAccountId: text('ig_account_id')
+      .notNull()
+      .references(() => igAccounts.id, { onDelete: 'cascade' }),
+    ruleId: text('rule_id').references(() => automationRules.id, {
+      onDelete: 'set null',
+    }),
+    senderIgsid: text('sender_igsid').notNull(),
+    username: text('username'),
+    email: text('email').notNull(),
+    sourceText: text('source_text'),
+    createdAt: integer('created_at').notNull(),
+  },
+  (table) => [
+    uniqueIndex('idx_leads_acct_rule_email').on(
+      table.igAccountId,
+      table.ruleId,
+      table.email,
+    ),
+    index('idx_leads_account_time').on(table.igAccountId, table.createdAt),
+  ],
+);
+
+export const automationDeliveries = sqliteTable(
+  'automation_deliveries',
+  {
+    id: text('id').primaryKey(),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    igAccountId: text('ig_account_id')
+      .notNull()
+      .references(() => igAccounts.id, { onDelete: 'cascade' }),
+    igUserId: text('ig_user_id').notNull(),
+    ruleId: text('rule_id').references(() => automationRules.id, {
+      onDelete: 'set null',
+    }),
+    recipientIgsid: text('recipient_igsid'),
+    commenterUsername: text('commenter_username'),
+    targetUrl: text('target_url').notNull(),
+    reminderEnabled: integer('reminder_enabled').notNull().default(0),
+    reminderText: text('reminder_text'),
+    reminderDueAt: integer('reminder_due_at'),
+    clickedAt: integer('clicked_at'),
+    reminderSentAt: integer('reminder_sent_at'),
+    reminderStatus: text('reminder_status', {
+      enum: [
+        'none',
+        'pending',
+        'sent',
+        'cancelled_clicked',
+        'skipped_window',
+        'failed',
+      ],
+    })
+      .notNull()
+      .default('none'),
+    createdAt: integer('created_at').notNull(),
+  },
+  (table) => [
+    index('idx_deliveries_due').on(table.reminderStatus, table.reminderDueAt),
   ],
 );

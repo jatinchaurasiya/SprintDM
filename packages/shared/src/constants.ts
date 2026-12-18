@@ -636,3 +636,132 @@ export function matchesRuleText(
   }
   return keywords.some((kw) => normalized.includes(kw.trim().toLowerCase()));
 }
+
+const LEAD_EMAIL_EXTRACT_REGEX = /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/;
+
+/** Extract and normalize the first valid email address from a DM reply. */
+export function extractEmailFromText(raw: string): string | null {
+  const match = raw.trim().match(LEAD_EMAIL_EXTRACT_REGEX);
+  if (!match) return null;
+  const normalized = match[0].toLowerCase();
+  return normalized.length <= 160 ? normalized : null;
+}
+
+export const AUTOMATION_TEMPLATE_IDS = [
+  'email_freebie',
+  'follow_freebie',
+  'link_reminder',
+] as const;
+
+export type AutomationTemplateId = (typeof AUTOMATION_TEMPLATE_IDS)[number];
+
+export interface AutomationTemplatePreset {
+  id: AutomationTemplateId;
+  title: string;
+  subtitle: string;
+  badge: string;
+  name: string;
+  triggerType: 'comment';
+  targetScope: 'specific_media' | 'next_media' | 'all_media';
+  matchType: 'contains' | 'exact' | 'any';
+  keywords: string[];
+  publicReplies: string[];
+  captureEmail: boolean;
+  emailPrompt: string;
+  requireFollowGate: boolean;
+  followGatePrompt: string;
+  notFollowingMessage: string;
+  dmText: string;
+  buttonTitle: string;
+  defaultButtonUrl: string;
+  reminderEnabled: boolean;
+  reminderDelayMinutes: number;
+  reminderText: string;
+}
+
+export const AUTOMATION_TEMPLATES: Record<
+  AutomationTemplateId,
+  AutomationTemplatePreset
+> = {
+  email_freebie: {
+    id: 'email_freebie',
+    title: 'Freebie for Email',
+    subtitle: 'Ask for their email in DM, save the lead, then send your freebie',
+    badge: 'Lead capture',
+    name: 'Freebie for Email',
+    triggerType: 'comment',
+    targetScope: 'next_media',
+    matchType: 'contains',
+    keywords: ['freebie', 'email', 'guide'],
+    publicReplies: ['Sent! Check your DM 📩', 'Just messaged you the next step!'],
+    captureEmail: true,
+    emailPrompt:
+      "Hey! Drop your best email address below and I'll send the freebie straight to your inbox + right here.",
+    requireFollowGate: false,
+    followGatePrompt: '',
+    notFollowingMessage: '',
+    dmText: 'Got your email — thank you! Here is your freebie:',
+    buttonTitle: 'Get Freebie',
+    defaultButtonUrl: 'https://sprintdm.site',
+    reminderEnabled: false,
+    reminderDelayMinutes: 30,
+    reminderText: '',
+  },
+  follow_freebie: {
+    id: 'follow_freebie',
+    title: 'Follow then Freebie',
+    subtitle: 'Verify they follow your profile before unlocking your freebie link',
+    badge: 'Follower growth',
+    name: 'Follow then Freebie',
+    triggerType: 'comment',
+    targetScope: 'next_media',
+    matchType: 'contains',
+    keywords: ['freebie', 'link', 'send'],
+    publicReplies: ['Sent! Check your DM to unlock', 'Messaged you the steps!'],
+    captureEmail: false,
+    emailPrompt: '',
+    requireFollowGate: true,
+    followGatePrompt:
+      'Hey! Follow my profile first, then tap Verify & Unlock below to grab your freebie.',
+    notFollowingMessage:
+      "Looks like you haven't followed yet — tap Follow on my profile and hit Verify & Unlock again!",
+    dmText: 'Thanks for following! Here is your freebie:',
+    buttonTitle: 'Open Freebie',
+    defaultButtonUrl: 'https://sprintdm.site',
+    reminderEnabled: false,
+    reminderDelayMinutes: 30,
+    reminderText: '',
+  },
+  link_reminder: {
+    id: 'link_reminder',
+    title: 'Link + Reminder',
+    subtitle: 'Send your tracked link now and nudge automatically if they do not click',
+    badge: 'Click recovery',
+    name: 'Link + Reminder',
+    triggerType: 'comment',
+    targetScope: 'next_media',
+    matchType: 'contains',
+    keywords: ['link', 'guide', 'drop'],
+    publicReplies: ['Just sent your link!', 'Check your DMs 👇'],
+    captureEmail: false,
+    emailPrompt: '',
+    requireFollowGate: false,
+    followGatePrompt: '',
+    notFollowingMessage: '',
+    dmText: "Here is the link you asked for — tap below to open it:",
+    buttonTitle: 'Open Link',
+    defaultButtonUrl: 'https://sprintdm.site',
+    reminderEnabled: true,
+    reminderDelayMinutes: 30,
+    reminderText:
+      'Hey! Saw you had not tapped your link yet — sending it again here before you miss it:',
+  },
+};
+
+export const REMINDER_DELAY_OPTIONS = [
+  { value: 15, label: '15 minutes' },
+  { value: 30, label: '30 minutes' },
+  { value: 60, label: '1 hour' },
+  { value: 360, label: '6 hours' },
+  { value: 720, label: '12 hours' },
+] as const;

@@ -6,6 +6,7 @@ import { assertRequiredSecrets } from '../lib/env-check.js';
 import { createD1Db } from '../db/index.js';
 import { runDailyMaintenanceCron } from '../services/meta-oauth.js';
 import { runDueScheduledPosts } from '../services/scheduler.js';
+import { runDueAutomationReminders } from '../services/automation.js';
 
 export interface WorkerEnv {
   DB: D1Database;
@@ -117,7 +118,12 @@ export default {
     if (controller.cron === '0 2 * * *') {
       ctx.waitUntil(runDailyMaintenanceCron(db, config));
     } else {
-      ctx.waitUntil(runDueScheduledPosts(db, config, adapters));
+      ctx.waitUntil(
+        Promise.allSettled([
+          runDueScheduledPosts(db, config, adapters),
+          runDueAutomationReminders(db, config, adapters),
+        ]),
+      );
     }
   },
 };

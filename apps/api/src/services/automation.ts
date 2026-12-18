@@ -1,8 +1,9 @@
-import { eq, and, lt, isNull, sql } from 'drizzle-orm';
+import { eq, and, lt, lte, isNull, sql } from 'drizzle-orm';
 import {
   PLAN_POLICIES,
   META_PUBLIC_REPLY_HOURLY_SAFE_LIMIT,
   META_PRIVATE_REPLY_HOURLY_SAFE_LIMIT,
+  extractEmailFromText,
   matchesRuleText,
   type DmButton,
   type PlanTier,
@@ -14,12 +15,16 @@ import {
   users,
   igAccounts,
   automationRules,
+  automationDeliveries,
+  capturedLeads,
+  emailCaptureSessions,
   monthlyUsage,
   dailyAnalytics,
   recentActivityLogs,
   processedEvents,
 } from '../db/schema.js';
 import { decryptSecret } from '../lib/crypto.js';
+import { safeJsonParse } from '../lib/db-errors.js';
 import {
   buildDmMessagePayload,
   checkUserFollowsCreator,
@@ -50,9 +55,14 @@ interface CachedAccountContext {
     publicReplies: string[];
     dmText: string;
     dmButtons: DmButton[];
+    captureEmail: boolean;
+    emailPrompt: string;
     requireFollowGate: boolean;
     followGatePrompt: string;
     notFollowingMessage: string;
+    reminderEnabled: boolean;
+    reminderDelayMinutes: number;
+    reminderText: string;
     createdAt: number;
   }>;
 }
@@ -143,6 +153,10 @@ async function getAccountContext(
         publicReplies: publicReplies as string[],
         dmText: r.dmText,
         dmButtons: dmButtons as DmButton[],
+        captureEmail: r.captureEmail === 1,
+        emailPrompt:
+          r.emailPrompt ||
+          "Hey! Drop your best email address below and I'll send the freebie straight to you.",
         requireFollowGate: r.requireFollowGate === 1,
         followGatePrompt:
           r.followGatePrompt ||
@@ -150,6 +164,11 @@ async function getAccountContext(
         notFollowingMessage:
           r.notFollowingMessage ||
           `Looks like you haven't followed @${acct.username} yet! Follow first and tap below to try again.`,
+        reminderEnabled: r.reminderEnabled === 1,
+        reminderDelayMinutes: r.reminderDelayMinutes || 30,
+        reminderText:
+          r.reminderText ||
+          'Hey! Just checking in — did you grab your link yet? Tap below before it slips away:',
         createdAt: r.createdAt,
       });
     } catch (err) {
@@ -313,10 +332,12 @@ async function logActivity(
       | 'dm_keyword'
       | 'follow_gate_pass'
       | 'follow_gate_fail'
+      | 'lead_email'
+      | 'reminder_dm'
       | 'error';
     commenterUsername?: string;
     triggerText?: string;
-    status: 'sent' | 'waiting_follow' | 'skipped_quota' | 'failed';
+    status: 'sent' | 'waiting_follow' | 'waiting_email' | 'skipped_quota' | 'failed';
     errorDetail?: string;
   },
 ): Promise<void> {
@@ -332,6 +353,152 @@ async function logActivity(
     errorDetail: params.errorDetail ?? null,
     createdAt: Date.now(),
   });
+}
+
+/**
+ * Send a rule DM (via private comment reply or direct message), optionally
+ * wrapping the primary CTA button through /r/:deliveryId and scheduling an
+ * automatic unclicked-link follow-up reminder.
+ */
+async function dispatchTrackedRuleDm(params: {
+  db: AppDb;
+  config: AppConfig;
+  ctx: Pick<CachedAccountContext, 'userId' | 'igAccountId' | 'igUserId' | 'plan'>;
+  rule: CachedAccountContext['rules'][number];
+  token: string;
+  graphBaseUrl: string;
+  includeFooter: boolean;
+  commentId?: string;
+  recipientIgsid?: string;
+  commenterUsername?: string;
+}): Promise<void> {
+  const { db, config, ctx, rule, token, graphBaseUrl } = params;
+  const footer = params.includeFooter ? PLAN_POLICIES[ctx.plan].dmBrandingFooter : '';
+  const body = `${rule.dmText}${footer}`;
+  const firstBtn = rule.dmButtons[0];
+  const shouldTrackReminder = rule.reminderEnabled && Boolean(firstBtn?.url);
+
+  let deliveryId: string | null = null;
+  let effectiveButtons = rule.dmButtons;
+  const now = Date.now();
+
+  if (shouldTrackReminder && firstBtn) {
+    deliveryId = crypto.randomUUID();
+    const trackedUrl = `${config.apiUrl.replace(/\/$/, '')}/r/${deliveryId}`;
+    effectiveButtons = [{ ...firstBtn, url: trackedUrl }, ...rule.dmButtons.slice(1)];
+
+    await db.insert(automationDeliveries).values({
+      id: deliveryId,
+      userId: ctx.userId,
+      igAccountId: ctx.igAccountId,
+      igUserId: ctx.igUserId,
+      ruleId: rule.id,
+      recipientIgsid: params.recipientIgsid ?? null,
+      commenterUsername: params.commenterUsername ?? null,
+      targetUrl: firstBtn.url,
+      reminderEnabled: 1,
+      reminderText: rule.reminderText,
+      reminderDueAt: now + Math.max(1, rule.reminderDelayMinutes) * 60_000,
+      clickedAt: null,
+      reminderSentAt: null,
+      reminderStatus: params.recipientIgsid ? 'pending' : 'none',
+      createdAt: now,
+    });
+  }
+
+  const payload = buildDmMessagePayload(body, effectiveButtons);
+  const res = params.commentId
+    ? await sendPrivateReplyToComment(
+        ctx.igUserId,
+        params.commentId,
+        payload,
+        token,
+        config.metaGraphVersion,
+        graphBaseUrl,
+      )
+    : await sendDirectMessage(
+        ctx.igUserId,
+        params.recipientIgsid!,
+        payload,
+        token,
+        config.metaGraphVersion,
+        graphBaseUrl,
+      );
+
+  if (deliveryId) {
+    const resolvedRecipient = params.recipientIgsid ?? res?.recipient_id ?? null;
+    await db
+      .update(automationDeliveries)
+      .set({
+        recipientIgsid: resolvedRecipient,
+        reminderStatus: resolvedRecipient ? 'pending' : 'skipped_window',
+      })
+      .where(eq(automationDeliveries.id, deliveryId));
+  }
+}
+
+async function startEmailCaptureFlow(params: {
+  db: AppDb;
+  config: AppConfig;
+  ctx: Pick<CachedAccountContext, 'userId' | 'igAccountId' | 'igUserId'>;
+  rule: CachedAccountContext['rules'][number];
+  token: string;
+  graphBaseUrl: string;
+  commentId?: string;
+  recipientIgsid?: string;
+  commenterUsername?: string;
+}): Promise<void> {
+  const { db, config, ctx, rule, token, graphBaseUrl } = params;
+  const payload = { text: rule.emailPrompt };
+  const res = params.commentId
+    ? await sendPrivateReplyToComment(
+        ctx.igUserId,
+        params.commentId,
+        payload,
+        token,
+        config.metaGraphVersion,
+        graphBaseUrl,
+      )
+    : await sendDirectMessage(
+        ctx.igUserId,
+        params.recipientIgsid!,
+        payload,
+        token,
+        config.metaGraphVersion,
+        graphBaseUrl,
+      );
+
+  const resolvedRecipient = params.recipientIgsid ?? res?.recipient_id ?? null;
+  if (resolvedRecipient) {
+    const now = Date.now();
+    const sessionId = `${ctx.igAccountId}:${resolvedRecipient}`;
+    await db
+      .insert(emailCaptureSessions)
+      .values({
+        id: sessionId,
+        userId: ctx.userId,
+        igAccountId: ctx.igAccountId,
+        ruleId: rule.id,
+        senderIgsid: resolvedRecipient,
+        commenterUsername: params.commenterUsername ?? null,
+        status: 'waiting',
+        attempts: 0,
+        expiresAt: now + 86_400_000,
+        createdAt: now,
+        updatedAt: now,
+      })
+      .onConflictDoUpdate({
+        target: emailCaptureSessions.id,
+        set: {
+          ruleId: rule.id,
+          commenterUsername: params.commenterUsername ?? null,
+          status: 'waiting',
+          attempts: 0,
+          expiresAt: now + 86_400_000,
+          updatedAt: now,
+        },
+      });
+  }
 }
 
 export interface CommentWebhookPayload {
@@ -548,8 +715,36 @@ export async function processCommentEvent(
       }
     }
 
-    // 2. Private Reply (Direct DM vs 2-Step Follow-Gate)
-    if (rule.requireFollowGate && PLAN_POLICIES[ctx.plan].allowFollowGate) {
+    // 2. Private Reply (Email Capture vs 2-Step Follow-Gate vs Tracked/Direct DM)
+    if (rule.captureEmail) {
+      await startEmailCaptureFlow({
+        db,
+        config,
+        ctx,
+        rule,
+        token,
+        graphBaseUrl,
+        commentId: event.commentId,
+        commenterUsername: event.commenterUsername,
+      });
+
+      await recordAnalyticsRollup(db, {
+        userId: ctx.userId,
+        igAccountId: ctx.igAccountId,
+        ruleId: rule.id,
+        commentsMatched: 1,
+        dmsSent: 1,
+      });
+      await logActivity(db, {
+        userId: ctx.userId,
+        igAccountId: ctx.igAccountId,
+        ruleId: rule.id,
+        eventType: 'lead_email',
+        commenterUsername: event.commenterUsername,
+        triggerText: event.text,
+        status: 'waiting_email',
+      });
+    } else if (rule.requireFollowGate && PLAN_POLICIES[ctx.plan].allowFollowGate) {
       await sendPrivateReplyToComment(
         ctx.igUserId,
         event.commentId,
@@ -592,19 +787,17 @@ export async function processCommentEvent(
         status: 'waiting_follow',
       });
     } else {
-      const footer = PLAN_POLICIES[ctx.plan].dmBrandingFooter;
-      const payload = buildDmMessagePayload(
-        `${rule.dmText}${footer}`,
-        rule.dmButtons,
-      );
-      await sendPrivateReplyToComment(
-        ctx.igUserId,
-        event.commentId,
-        payload,
+      await dispatchTrackedRuleDm({
+        db,
+        config,
+        ctx,
+        rule,
         token,
-        config.metaGraphVersion,
         graphBaseUrl,
-      );
+        includeFooter: true,
+        commentId: event.commentId,
+        commenterUsername: event.commenterUsername,
+      });
 
       await recordAnalyticsRollup(db, {
         userId: ctx.userId,
@@ -746,15 +939,17 @@ export async function processFollowGatePostback(
       }
 
       try {
-        const dmPayload = buildDmMessagePayload(rule.dmText, rule.dmButtons);
-        await sendDirectMessage(
-          ctx.igUserId,
-          event.senderIgsid,
-          dmPayload,
+        await dispatchTrackedRuleDm({
+          db,
+          config,
+          ctx,
+          rule,
           token,
-          config.metaGraphVersion,
           graphBaseUrl,
-        );
+          includeFooter: false,
+          recipientIgsid: event.senderIgsid,
+          commenterUsername: profile.username,
+        });
       } catch (sendErr) {
         await releaseMonthlyDmQuota(db, ctx.userId);
         await releaseIdempotencyKey(db, unlockKey);
@@ -856,6 +1051,184 @@ export async function processMessagingTextEvent(
   const ctx = await getAccountContext(db, adapters, event.igUserId);
   if (!ctx) return;
 
+  // Step 0: Check active email-capture conversation for non-story DM replies
+  if (!event.isStoryReply) {
+    const sessionId = `${ctx.igAccountId}:${event.senderIgsid}`;
+    const [pendingSession] = await db
+      .select()
+      .from(emailCaptureSessions)
+      .where(
+        and(
+          eq(emailCaptureSessions.id, sessionId),
+          eq(emailCaptureSessions.status, 'waiting'),
+        ),
+      )
+      .limit(1);
+
+    if (pendingSession && pendingSession.expiresAt > Date.now()) {
+      const captureRule = ctx.rules.find(
+        (r) => r.id === pendingSession.ruleId && r.captureEmail,
+      );
+      if (captureRule) {
+        const msgKey = `meta:msg:${event.mid}`;
+        const claimed = await claimIdempotencyKey(db, msgKey);
+        if (!claimed) return;
+
+        let token: string;
+        try {
+          token = await decryptSecret(
+            ctx.accessTokenEncrypted,
+            config.tokenEncryptionKey,
+          );
+        } catch (err) {
+          await releaseIdempotencyKey(db, msgKey);
+          await logActivity(db, {
+            userId: ctx.userId,
+            igAccountId: ctx.igAccountId,
+            ruleId: captureRule.id,
+            eventType: 'error',
+            triggerText: event.text,
+            status: 'failed',
+            errorDetail: formatMetaErrorForCreator(err),
+          });
+          return;
+        }
+
+        const graphBaseUrl = resolveGraphBaseUrl(config, ctx.tokenMode);
+        const extractedEmail = extractEmailFromText(event.text);
+
+        if (extractedEmail) {
+          const now = Date.now();
+          await db
+            .insert(capturedLeads)
+            .values({
+              id: crypto.randomUUID(),
+              userId: ctx.userId,
+              igAccountId: ctx.igAccountId,
+              ruleId: captureRule.id,
+              senderIgsid: event.senderIgsid,
+              username: pendingSession.commenterUsername ?? null,
+              email: extractedEmail,
+              sourceText: event.text.slice(0, 140),
+              createdAt: now,
+            })
+            .onConflictDoNothing();
+
+          await db
+            .update(emailCaptureSessions)
+            .set({ status: 'completed', updatedAt: now })
+            .where(eq(emailCaptureSessions.id, pendingSession.id));
+
+          const quotaReserved = await reserveMonthlyDmQuota(
+            db,
+            ctx.userId,
+            ctx.plan,
+          );
+          if (!quotaReserved) {
+            await logActivity(db, {
+              userId: ctx.userId,
+              igAccountId: ctx.igAccountId,
+              ruleId: captureRule.id,
+              eventType: 'lead_email',
+              commenterUsername: pendingSession.commenterUsername ?? undefined,
+              triggerText: extractedEmail,
+              status: 'skipped_quota',
+              errorDetail: 'Monthly DM quota reached',
+            });
+            return;
+          }
+
+          try {
+            await dispatchTrackedRuleDm({
+              db,
+              config,
+              ctx,
+              rule: captureRule,
+              token,
+              graphBaseUrl,
+              includeFooter: true,
+              recipientIgsid: event.senderIgsid,
+              commenterUsername: pendingSession.commenterUsername ?? undefined,
+            });
+            await recordAnalyticsRollup(db, {
+              userId: ctx.userId,
+              igAccountId: ctx.igAccountId,
+              ruleId: captureRule.id,
+              dmsSent: 1,
+            });
+            await logActivity(db, {
+              userId: ctx.userId,
+              igAccountId: ctx.igAccountId,
+              ruleId: captureRule.id,
+              eventType: 'lead_email',
+              commenterUsername: pendingSession.commenterUsername ?? undefined,
+              triggerText: extractedEmail,
+              status: 'sent',
+            });
+          } catch (err) {
+            await releaseMonthlyDmQuota(db, ctx.userId);
+            const errorDetail = await handleMetaFailure(db, adapters, ctx, err);
+            await logActivity(db, {
+              userId: ctx.userId,
+              igAccountId: ctx.igAccountId,
+              ruleId: captureRule.id,
+              eventType: 'error',
+              triggerText: extractedEmail,
+              status: 'failed',
+              errorDetail,
+            });
+          }
+          return;
+        }
+
+        // Not a valid email yet: give 1 gentle retry, then close cleanly
+        const now = Date.now();
+        if (pendingSession.attempts < 1) {
+          await db
+            .update(emailCaptureSessions)
+            .set({ attempts: pendingSession.attempts + 1, updatedAt: now })
+            .where(eq(emailCaptureSessions.id, pendingSession.id));
+
+          const quotaReserved = await reserveMonthlyDmQuota(
+            db,
+            ctx.userId,
+            ctx.plan,
+          );
+          if (quotaReserved) {
+            try {
+              await sendDirectMessage(
+                ctx.igUserId,
+                event.senderIgsid,
+                {
+                  text: "That doesn't look like a valid email address — reply with your email (for example, name@example.com) and I'll unlock your freebie!",
+                },
+                token,
+                config.metaGraphVersion,
+                graphBaseUrl,
+              );
+              await recordAnalyticsRollup(db, {
+                userId: ctx.userId,
+                igAccountId: ctx.igAccountId,
+                ruleId: captureRule.id,
+                dmsSent: 1,
+              });
+            } catch (err) {
+              await releaseMonthlyDmQuota(db, ctx.userId);
+              await handleMetaFailure(db, adapters, ctx, err);
+            }
+          }
+          return;
+        }
+
+        await db
+          .update(emailCaptureSessions)
+          .set({ status: 'completed', updatedAt: now })
+          .where(eq(emailCaptureSessions.id, pendingSession.id));
+        return;
+      }
+    }
+  }
+
   const rule = event.isStoryReply
     ? (ctx.rules.find(
         (r) =>
@@ -939,7 +1312,32 @@ export async function processMessagingTextEvent(
   }
 
   try {
-    if (rule.requireFollowGate && PLAN_POLICIES[ctx.plan].allowFollowGate) {
+    if (rule.captureEmail) {
+      await startEmailCaptureFlow({
+        db,
+        config,
+        ctx,
+        rule,
+        token,
+        graphBaseUrl,
+        recipientIgsid: event.senderIgsid,
+      });
+
+      await recordAnalyticsRollup(db, {
+        userId: ctx.userId,
+        igAccountId: ctx.igAccountId,
+        ruleId: rule.id,
+        dmsSent: 1,
+      });
+      await logActivity(db, {
+        userId: ctx.userId,
+        igAccountId: ctx.igAccountId,
+        ruleId: rule.id,
+        eventType: 'lead_email',
+        triggerText: event.text,
+        status: 'waiting_email',
+      });
+    } else if (rule.requireFollowGate && PLAN_POLICIES[ctx.plan].allowFollowGate) {
       const profile = await checkUserFollowsCreator(
         event.senderIgsid,
         token,
@@ -948,14 +1346,17 @@ export async function processMessagingTextEvent(
       );
 
       if (profile.isFollowing) {
-        await sendDirectMessage(
-          ctx.igUserId,
-          event.senderIgsid,
-          buildDmMessagePayload(`${rule.dmText}${footer}`, rule.dmButtons),
+        await dispatchTrackedRuleDm({
+          db,
+          config,
+          ctx,
+          rule,
           token,
-          config.metaGraphVersion,
           graphBaseUrl,
-        );
+          includeFooter: true,
+          recipientIgsid: event.senderIgsid,
+          commenterUsername: profile.username,
+        });
         await recordAnalyticsRollup(db, {
           userId: ctx.userId,
           igAccountId: ctx.igAccountId,
@@ -1012,14 +1413,16 @@ export async function processMessagingTextEvent(
         });
       }
     } else {
-      await sendDirectMessage(
-        ctx.igUserId,
-        event.senderIgsid,
-        buildDmMessagePayload(`${rule.dmText}${footer}`, rule.dmButtons),
+      await dispatchTrackedRuleDm({
+        db,
+        config,
+        ctx,
+        rule,
         token,
-        config.metaGraphVersion,
         graphBaseUrl,
-      );
+        includeFooter: true,
+        recipientIgsid: event.senderIgsid,
+      });
 
       await recordAnalyticsRollup(db, {
         userId: ctx.userId,
@@ -1058,4 +1461,204 @@ export async function processMessagingTextEvent(
       errorDetail,
     });
   }
+}
+
+/**
+ * Process unclicked CTA follow-up reminders whose delay window has elapsed.
+ * Atomically claims each row with clickedAt IS NULL so a last-second tap
+ * never sends a stale reminder.
+ */
+export async function runDueAutomationReminders(
+  db: AppDb,
+  config: AppConfig,
+  adapters: RuntimeAdapters,
+): Promise<{ sent: number }> {
+  const now = Date.now();
+  const dueRows = await db
+    .select()
+    .from(automationDeliveries)
+    .where(
+      and(
+        eq(automationDeliveries.reminderStatus, 'pending'),
+        lte(automationDeliveries.reminderDueAt, now),
+        isNull(automationDeliveries.clickedAt),
+      ),
+    )
+    .limit(25);
+
+  let sent = 0;
+
+  for (const row of dueRows) {
+    const claimed = await db
+      .update(automationDeliveries)
+      .set({ reminderStatus: 'sent', reminderSentAt: now })
+      .where(
+        and(
+          eq(automationDeliveries.id, row.id),
+          eq(automationDeliveries.reminderStatus, 'pending'),
+          isNull(automationDeliveries.clickedAt),
+        ),
+      )
+      .returning();
+
+    const item = claimed[0];
+    if (!item || !item.recipientIgsid) continue;
+
+    const [acct] = await db
+      .select()
+      .from(igAccounts)
+      .where(
+        and(eq(igAccounts.id, item.igAccountId), eq(igAccounts.isActive, 1)),
+      )
+      .limit(1);
+    if (!acct) {
+      await db
+        .update(automationDeliveries)
+        .set({ reminderStatus: 'skipped_window', reminderSentAt: null })
+        .where(eq(automationDeliveries.id, item.id));
+      continue;
+    }
+
+    const [user] = await db
+      .select({ id: users.id, plan: users.plan })
+      .from(users)
+      .where(eq(users.id, item.userId))
+      .limit(1);
+    if (!user) continue;
+
+    const [ruleRow] = item.ruleId
+      ? await db
+          .select()
+          .from(automationRules)
+          .where(
+            and(
+              eq(automationRules.id, item.ruleId),
+              eq(automationRules.isEnabled, 1),
+            ),
+          )
+          .limit(1)
+      : [];
+
+    if (!ruleRow || ruleRow.reminderEnabled !== 1) {
+      await db
+        .update(automationDeliveries)
+        .set({ reminderStatus: 'skipped_window', reminderSentAt: null })
+        .where(eq(automationDeliveries.id, item.id));
+      continue;
+    }
+
+    const quotaReserved = await reserveMonthlyDmQuota(db, user.id, user.plan);
+    if (!quotaReserved) {
+      await db
+        .update(automationDeliveries)
+        .set({ reminderStatus: 'failed', reminderSentAt: null })
+        .where(eq(automationDeliveries.id, item.id));
+      continue;
+    }
+
+    const dmHourlyCount = await adapters.incrementCounter(
+      `dm_hr:${acct.igUserId}`,
+      3600,
+    );
+    if (dmHourlyCount > META_PRIVATE_REPLY_HOURLY_SAFE_LIMIT) {
+      await releaseMonthlyDmQuota(db, user.id);
+      await db
+        .update(automationDeliveries)
+        .set({
+          reminderStatus: 'pending',
+          reminderDueAt: Date.now() + 120_000,
+          reminderSentAt: null,
+        })
+        .where(eq(automationDeliveries.id, item.id));
+      continue;
+    }
+
+    try {
+      const token = await decryptSecret(
+        acct.accessTokenEncrypted,
+        config.tokenEncryptionKey,
+      );
+      const graphBaseUrl = resolveGraphBaseUrl(config, acct.tokenMode);
+      const footer = PLAN_POLICIES[user.plan].dmBrandingFooter;
+      const buttons = safeJsonParse<DmButton[]>(
+        ruleRow.dmButtonsJson,
+        [],
+        `reminder:${ruleRow.id}.dmButtons`,
+      );
+      const trackedUrl = `${config.apiUrl.replace(/\/$/, '')}/r/${item.id}`;
+      const primaryTitle = buttons[0]?.title ?? 'Open Link';
+      const reminderText =
+        item.reminderText ||
+        ruleRow.reminderText ||
+        'Hey! Just checking in — did you grab your link yet?';
+
+      await sendDirectMessage(
+        acct.igUserId,
+        item.recipientIgsid,
+        buildDmMessagePayload(`${reminderText}${footer}`, [
+          { title: primaryTitle, url: trackedUrl },
+        ]),
+        token,
+        config.metaGraphVersion,
+        graphBaseUrl,
+      );
+
+      await recordAnalyticsRollup(db, {
+        userId: user.id,
+        igAccountId: acct.id,
+        ruleId: ruleRow.id,
+        dmsSent: 1,
+      });
+      await logActivity(db, {
+        userId: user.id,
+        igAccountId: acct.id,
+        ruleId: ruleRow.id,
+        eventType: 'reminder_dm',
+        commenterUsername: item.commenterUsername ?? undefined,
+        status: 'sent',
+      });
+      sent += 1;
+    } catch (err) {
+      await releaseMonthlyDmQuota(db, user.id);
+      const msg = err instanceof Error ? err.message : String(err);
+      const isWindowRestriction =
+        err instanceof MetaApiError &&
+        (err.code === 10 ||
+          err.code === 551 ||
+          /window|not replied|cannot find requested user/i.test(msg));
+
+      if (isWindowRestriction) {
+        await db
+          .update(automationDeliveries)
+          .set({ reminderStatus: 'skipped_window', reminderSentAt: null })
+          .where(eq(automationDeliveries.id, item.id));
+      } else {
+        const errorDetail = await handleMetaFailure(
+          db,
+          adapters,
+          {
+            igAccountId: acct.id,
+            igUserId: acct.igUserId,
+            username: acct.username,
+          },
+          err,
+        );
+        await db
+          .update(automationDeliveries)
+          .set({ reminderStatus: 'failed', reminderSentAt: null })
+          .where(eq(automationDeliveries.id, item.id));
+        await logActivity(db, {
+          userId: user.id,
+          igAccountId: acct.id,
+          ruleId: ruleRow.id,
+          eventType: 'error',
+          commenterUsername: item.commenterUsername ?? undefined,
+          status: 'failed',
+          errorDetail,
+        });
+      }
+    }
+  }
+
+  return { sent };
 }

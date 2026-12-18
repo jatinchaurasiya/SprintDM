@@ -13,7 +13,11 @@ import {
   Send,
   Video,
 } from 'lucide-react';
-import { matchesRuleText, type RuleTargetScope } from '@sprintdm/shared';
+import {
+  extractEmailFromText,
+  matchesRuleText,
+  type RuleTargetScope,
+} from '@sprintdm/shared';
 import { Button } from '@astryxdesign/core/Button';
 import { useThemeMode } from '../contexts/ThemeModeContext';
 import { IphoneMockup } from './IphoneMockup';
@@ -33,6 +37,11 @@ export interface InstagramDmPreviewProps {
   requireFollowGate: boolean;
   isFreePlan: boolean;
   targetScope?: RuleTargetScope;
+  captureEmail?: boolean;
+  emailPrompt?: string;
+  reminderEnabled?: boolean;
+  reminderDelayMinutes?: number;
+  reminderText?: string;
   selectedMediaUrl?: string;
   selectedMediaCaption?: string;
   view?: 'dm' | 'post';
@@ -123,6 +132,11 @@ export function InstagramDmPreview({
   requireFollowGate,
   isFreePlan,
   targetScope = 'specific_media',
+  captureEmail = false,
+  emailPrompt = '',
+  reminderEnabled = false,
+  reminderDelayMinutes = 30,
+  reminderText = '',
   selectedMediaUrl,
   selectedMediaCaption,
   view = 'dm',
@@ -133,6 +147,7 @@ export function InstagramDmPreview({
 
   const [testInput, setTestInput] = useState('');
   const [submittedText, setSubmittedText] = useState<string | null>(null);
+  const [simulatedEmail, setSimulatedEmail] = useState<string | null>(null);
   const [replyRotation, setReplyRotation] = useState(0);
   const [gateStep, setGateStep] = useState<'prompt' | 'not_following' | 'unlocked'>('prompt');
   const [likedPost, setLikedPost] = useState(false);
@@ -141,10 +156,12 @@ export function InstagramDmPreview({
   // Reset interactive test state when core rule mode changes.
   useEffect(() => {
     setGateStep('prompt');
-  }, [requireFollowGate, triggerType]);
+    setSimulatedEmail(null);
+  }, [requireFollowGate, captureEmail, triggerType]);
 
   useEffect(() => {
     setSubmittedText(null);
+    setSimulatedEmail(null);
     setTestInput('');
   }, [triggerType]);
 
@@ -189,14 +206,20 @@ export function InstagramDmPreview({
     e.preventDefault();
     const trimmed = testInput.trim();
     if (!trimmed) return;
-    setSubmittedText(trimmed);
-    setReplyRotation((prev) => prev + 1);
-    setGateStep('prompt');
+    const maybeEmail = captureEmail ? extractEmailFromText(trimmed) : null;
+    if (captureEmail && maybeEmail) {
+      setSimulatedEmail(maybeEmail);
+    } else {
+      setSubmittedText(trimmed);
+      setReplyRotation((prev) => prev + 1);
+      setGateStep('prompt');
+    }
     setTestInput('');
   }
 
   function handleResetSimulation() {
     setSubmittedText(null);
+    setSimulatedEmail(null);
     setTestInput('');
     setGateStep('prompt');
   }
@@ -853,8 +876,89 @@ export function InstagramDmPreview({
                         </div>
                       ) : (
                         <>
+                          {/* Interactive Email Capture Flow when Enabled */}
+                          {captureEmail && (
+                            <>
+                              <div
+                                style={{
+                                  display: 'flex',
+                                  alignItems: 'flex-end',
+                                  gap: 6,
+                                  maxWidth: '88%',
+                                }}
+                              >
+                                <CreatorAvatar
+                                  profilePicUrl={profilePicUrl}
+                                  initials={initials}
+                                  size={22}
+                                  bgColor={surfaceBg}
+                                />
+                                <div
+                                  style={{
+                                    flex: 1,
+                                    borderRadius: 16,
+                                    overflow: 'hidden',
+                                    backgroundColor: cardBg,
+                                    border: `1px solid ${hairline}`,
+                                    textAlign: 'left',
+                                  }}
+                                >
+                                  <div
+                                    style={{
+                                      padding: '8px 11px',
+                                      fontSize: 11.5,
+                                      lineHeight: 1.35,
+                                      color: screenText,
+                                    }}
+                                  >
+                                    {emailPrompt.trim() ||
+                                      "Drop your best email below and I'll unlock your freebie!"}
+                                  </div>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setSimulatedEmail((curr) =>
+                                        curr ? null : 'creator@example.com',
+                                      )
+                                    }
+                                    style={{
+                                      width: '100%',
+                                      border: 0,
+                                      borderTop: `1px solid ${hairline}`,
+                                      backgroundColor: 'transparent',
+                                      padding: '7px 11px',
+                                      textAlign: 'center',
+                                      fontSize: 11.5,
+                                      fontWeight: 600,
+                                      color: igActionBlue,
+                                      cursor: 'pointer',
+                                    }}
+                                  >
+                                    {simulatedEmail
+                                      ? `Lead saved: ${simulatedEmail} (reset)`
+                                      : 'Simulate email reply'}
+                                  </button>
+                                </div>
+                              </div>
+                              {simulatedEmail && (
+                                <div
+                                  style={{
+                                    alignSelf: 'flex-end',
+                                    padding: '7px 12px',
+                                    borderRadius: '18px 18px 4px 18px',
+                                    backgroundColor: igOutgoingBlue,
+                                    color: '#FFFFFF',
+                                    fontSize: 12,
+                                  }}
+                                >
+                                  {simulatedEmail}
+                                </div>
+                              )}
+                            </>
+                          )}
+
                           {/* Interactive Follow-Gate Flow when Enabled */}
-                          {requireFollowGate && (
+                          {!captureEmail && requireFollowGate && (
                             <>
                               <div
                                 style={{
@@ -927,8 +1031,10 @@ export function InstagramDmPreview({
                             </>
                           )}
 
-                          {/* Final Automated DM (shown directly unless Follow-Gate is awaiting tap, or unlocked) */}
-                          {(!requireFollowGate || gateStep === 'unlocked') && (
+                          {/* Final Automated DM (shown when Follow-Gate/Email capture unlocked or direct) */}
+                          {(!captureEmail || Boolean(simulatedEmail)) &&
+                            (!requireFollowGate || gateStep === 'unlocked') && (
+                            <>
                             <div
                               style={{
                                 display: 'flex',
@@ -1044,6 +1150,71 @@ export function InstagramDmPreview({
                                 </div>
                               )}
                             </div>
+
+                            {reminderEnabled && hasButton && (
+                              <>
+                                <div
+                                  style={{
+                                    fontSize: 9.5,
+                                    color: mutedText,
+                                    textAlign: 'center',
+                                    marginTop: 2,
+                                  }}
+                                >
+                                  After {reminderDelayMinutes} min if link unclicked
+                                </div>
+                                <div
+                                  style={{
+                                    display: 'flex',
+                                    alignItems: 'flex-end',
+                                    gap: 6,
+                                    maxWidth: '88%',
+                                  }}
+                                >
+                                  <CreatorAvatar
+                                    profilePicUrl={profilePicUrl}
+                                    initials={initials}
+                                    size={22}
+                                    bgColor={surfaceBg}
+                                  />
+                                  <div
+                                    style={{
+                                      flex: 1,
+                                      borderRadius: 16,
+                                      overflow: 'hidden',
+                                      backgroundColor: cardBg,
+                                      border: `1px solid ${hairline}`,
+                                      textAlign: 'left',
+                                    }}
+                                  >
+                                    <div
+                                      style={{
+                                        padding: '8px 11px',
+                                        fontSize: 11.5,
+                                        lineHeight: 1.35,
+                                        color: screenText,
+                                      }}
+                                    >
+                                      {reminderText.trim() ||
+                                        'Hey! Saw you had not tapped your link yet — here it is again:'}
+                                    </div>
+                                    <div
+                                      style={{
+                                        borderTop: `1px solid ${hairline}`,
+                                        padding: '7px 11px',
+                                        textAlign: 'center',
+                                        fontSize: 11.5,
+                                        fontWeight: 600,
+                                        color: igActionBlue,
+                                      }}
+                                    >
+                                      {btnTitle.trim()}
+                                    </div>
+                                  </div>
+                                </div>
+                              </>
+                            )}
+                            </>
                           )}
                         </>
                       )}

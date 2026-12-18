@@ -7,7 +7,7 @@ import {
   updateRuleSchema,
 } from '@sprintdm/shared';
 import type { HonoVariables } from '../adapters/types.js';
-import { users, igAccounts, automationRules } from '../db/schema.js';
+import { users, igAccounts, automationRules, capturedLeads } from '../db/schema.js';
 import { safeJsonParse } from '../lib/db-errors.js';
 import { requireAuth } from '../lib/session.js';
 import { invalidateAccountCache } from '../services/automation.js';
@@ -21,6 +21,7 @@ function serializeRule(r: typeof automationRules.$inferSelect) {
     id: r.id,
     igAccountId: r.igAccountId,
     name: r.name,
+    templateId: r.templateId,
     triggerType: r.triggerType,
     targetScope: r.targetScope,
     includeStories: r.includeStories === 1,
@@ -40,13 +41,23 @@ function serializeRule(r: typeof automationRules.$inferSelect) {
       [],
       `rule:${r.id}.dmButtons`,
     ),
+    captureEmail: r.captureEmail === 1,
+    emailPrompt: r.emailPrompt,
     requireFollowGate: r.requireFollowGate === 1,
     followGatePrompt: r.followGatePrompt,
     notFollowingMessage: r.notFollowingMessage,
+    reminderEnabled: r.reminderEnabled === 1,
+    reminderDelayMinutes: r.reminderDelayMinutes,
+    reminderText: r.reminderText,
     isEnabled: r.isEnabled === 1,
     createdAt: r.createdAt,
     updatedAt: r.updatedAt,
   };
+}
+
+function escapeCsvCell(raw: string): string {
+  const safe = /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
+  return `"${safe.replace(/"/g, '""')}"`;
 }
 
 ruleRoutes.get('/', async (c) => {
@@ -148,6 +159,7 @@ ruleRoutes.post('/', zValidator('json', createRuleSchema), async (c) => {
     userId,
     igAccountId: input.igAccountId,
     name: input.name,
+    templateId: input.templateId ?? null,
     triggerType: input.triggerType,
     targetScope,
     includeStories: includeStories ? 1 : 0,
@@ -161,9 +173,14 @@ ruleRoutes.post('/', zValidator('json', createRuleSchema), async (c) => {
     publicRepliesJson: JSON.stringify(cappedReplies),
     dmText: input.dmText,
     dmButtonsJson: JSON.stringify(input.dmButtons),
+    captureEmail: input.captureEmail ? 1 : 0,
+    emailPrompt: input.emailPrompt ?? null,
     requireFollowGate: input.requireFollowGate ? 1 : 0,
     followGatePrompt: input.followGatePrompt ?? null,
     notFollowingMessage: input.notFollowingMessage ?? null,
+    reminderEnabled: input.reminderEnabled ? 1 : 0,
+    reminderDelayMinutes: input.reminderDelayMinutes,
+    reminderText: input.reminderText ?? null,
     isEnabled: input.isEnabled ? 1 : 0,
     createdAt: now,
     updatedAt: now,
@@ -177,6 +194,100 @@ ruleRoutes.post('/', zValidator('json', createRuleSchema), async (c) => {
     .limit(1);
 
   return c.json({ rule: serializeRule(created!) }, 201);
+});
+
+ruleRoutes.get('/leads', async (c) => {
+  const userId = c.get('userId')!;
+  const igAccountId = c.req.query('igAccountId');
+  const db = c.get('db');
+
+  const [leadRows, rulesRows] = await Promise.all([
+    igAccountId
+      ? db
+          .select()
+          .from(capturedLeads)
+          .where(
+            and(
+              eq(capturedLeads.userId, userId),
+              eq(capturedLeads.igAccountId, igAccountId),
+            ),
+          )
+          .orderBy(desc(capturedLeads.createdAt))
+          .limit(500)
+      : db
+          .select()
+          .from(capturedLeads)
+          .where(eq(capturedLeads.userId, userId))
+          .orderBy(desc(capturedLeads.createdAt))
+          .limit(500),
+    db
+      .select({ id: automationRules.id, name: automationRules.name })
+      .from(automationRules)
+      .where(eq(automationRules.userId, userId)),
+  ]);
+
+  const ruleNameMap = new Map(rulesRows.map((r) => [r.id, r.name]));
+  return c.json({
+    leads: leadRows.map((l) => ({
+      id: l.id,
+      igAccountId: l.igAccountId,
+      ruleId: l.ruleId,
+      ruleName: l.ruleId ? (ruleNameMap.get(l.ruleId) ?? 'Deleted rule') : 'Direct DM',
+      username: l.username,
+      email: l.email,
+      createdAt: l.createdAt,
+    })),
+  });
+});
+
+ruleRoutes.get('/leads/export', async (c) => {
+  const userId = c.get('userId')!;
+  const igAccountId = c.req.query('igAccountId');
+  const db = c.get('db');
+
+  const [leadRows, rulesRows] = await Promise.all([
+    igAccountId
+      ? db
+          .select()
+          .from(capturedLeads)
+          .where(
+            and(
+              eq(capturedLeads.userId, userId),
+              eq(capturedLeads.igAccountId, igAccountId),
+            ),
+          )
+          .orderBy(desc(capturedLeads.createdAt))
+          .limit(5000)
+      : db
+          .select()
+          .from(capturedLeads)
+          .where(eq(capturedLeads.userId, userId))
+          .orderBy(desc(capturedLeads.createdAt))
+          .limit(5000),
+    db
+      .select({ id: automationRules.id, name: automationRules.name })
+      .from(automationRules)
+      .where(eq(automationRules.userId, userId)),
+  ]);
+
+  const ruleNameMap = new Map(rulesRows.map((r) => [r.id, r.name]));
+  const lines = [
+    'Email,Username,Automation Rule,Captured At (UTC)',
+    ...leadRows.map((l) => {
+      const ruleName = l.ruleId ? (ruleNameMap.get(l.ruleId) ?? 'Deleted rule') : '';
+      const iso = new Date(l.createdAt).toISOString();
+      return [
+        escapeCsvCell(l.email),
+        escapeCsvCell(l.username ?? ''),
+        escapeCsvCell(ruleName),
+        escapeCsvCell(iso),
+      ].join(',');
+    }),
+  ];
+
+  c.header('Content-Type', 'text/csv; charset=utf-8');
+  c.header('Content-Disposition', 'attachment; filename="sprintdm-leads.csv"');
+  return c.body(lines.join('\r\n'));
 });
 
 ruleRoutes.patch('/:id', zValidator('json', updateRuleSchema), async (c) => {
@@ -261,6 +372,7 @@ ruleRoutes.patch('/:id', zValidator('json', updateRuleSchema), async (c) => {
     .update(automationRules)
     .set({
       ...(input.name !== undefined ? { name: input.name } : {}),
+      ...(input.templateId !== undefined ? { templateId: input.templateId } : {}),
       triggerType: nextTriggerType,
       targetScope: nextTargetScope,
       includeStories: nextIncludeStories ? 1 : 0,
@@ -286,6 +398,12 @@ ruleRoutes.patch('/:id', zValidator('json', updateRuleSchema), async (c) => {
       ...(input.dmButtons !== undefined
         ? { dmButtonsJson: JSON.stringify(input.dmButtons) }
         : {}),
+      ...(input.captureEmail !== undefined
+        ? { captureEmail: input.captureEmail ? 1 : 0 }
+        : {}),
+      ...(input.emailPrompt !== undefined
+        ? { emailPrompt: input.emailPrompt }
+        : {}),
       ...(input.requireFollowGate !== undefined
         ? { requireFollowGate: input.requireFollowGate ? 1 : 0 }
         : {}),
@@ -294,6 +412,15 @@ ruleRoutes.patch('/:id', zValidator('json', updateRuleSchema), async (c) => {
         : {}),
       ...(input.notFollowingMessage !== undefined
         ? { notFollowingMessage: input.notFollowingMessage }
+        : {}),
+      ...(input.reminderEnabled !== undefined
+        ? { reminderEnabled: input.reminderEnabled ? 1 : 0 }
+        : {}),
+      ...(input.reminderDelayMinutes !== undefined
+        ? { reminderDelayMinutes: input.reminderDelayMinutes }
+        : {}),
+      ...(input.reminderText !== undefined
+        ? { reminderText: input.reminderText }
         : {}),
       ...(input.isEnabled !== undefined
         ? { isEnabled: input.isEnabled ? 1 : 0 }

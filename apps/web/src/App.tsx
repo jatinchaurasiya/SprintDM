@@ -41,6 +41,9 @@ const AutomationsPage = lazy(() =>
 const SchedulerPage = lazy(() =>
   import('./pages/SchedulerPage').then((m) => ({ default: m.SchedulerPage })),
 );
+const CalendarPage = lazy(() =>
+  import('./pages/CalendarPage').then((m) => ({ default: m.CalendarPage })),
+);
 const BioPage = lazy(() =>
   import('./pages/BioPage').then((m) => ({ default: m.BioPage })),
 );
@@ -290,6 +293,12 @@ function AppRoutes() {
             path="/scheduler"
             element={
               <SchedulerPage me={me} selectedAccountId={selectedAccountId} />
+            }
+          />
+          <Route
+            path="/calendar"
+            element={
+              <CalendarPage me={me} selectedAccountId={selectedAccountId} />
             }
           />
           <Route

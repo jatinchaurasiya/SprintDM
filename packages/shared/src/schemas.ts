@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import {
+  AUTOMATION_TEMPLATE_IDS,
   BIO_RESERVED_SLUGS,
   BIO_SLUG_REGEX,
   BIO_SOCIAL_PLATFORM_IDS,
@@ -7,6 +8,7 @@ import {
 } from './constants.js';
 
 export const triggerTypeSchema = z.enum(['comment', 'story_reply', 'dm_keyword']);
+export const automationTemplateIdSchema = z.enum(AUTOMATION_TEMPLATE_IDS);
 export const targetScopeSchema = z.enum([
   'specific_media',
   'next_media',
@@ -24,6 +26,7 @@ export const createRuleSchema = z
   .object({
     igAccountId: z.string().min(1),
     name: z.string().trim().min(1).max(80),
+    templateId: automationTemplateIdSchema.nullable().optional(),
     triggerType: triggerTypeSchema,
     targetScope: targetScopeSchema.optional(),
     includeStories: z.boolean().optional(),
@@ -35,12 +38,31 @@ export const createRuleSchema = z
     publicReplies: z.array(z.string().trim().min(1).max(200)).max(10).default([]),
     dmText: z.string().trim().min(1).max(950),
     dmButtons: z.array(dmButtonSchema).max(3).default([]),
+    captureEmail: z.boolean().default(false),
+    emailPrompt: z.string().trim().max(400).optional(),
     requireFollowGate: z.boolean().default(false),
     followGatePrompt: z.string().trim().max(400).optional(),
     notFollowingMessage: z.string().trim().max(400).optional(),
+    reminderEnabled: z.boolean().default(false),
+    reminderDelayMinutes: z.number().int().min(1).max(1320).default(30),
+    reminderText: z.string().trim().max(500).optional(),
     isEnabled: z.boolean().default(true),
   })
   .superRefine((data, ctx) => {
+    if (data.captureEmail && !data.emailPrompt?.trim()) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['emailPrompt'],
+        message: 'Enter the message asking for their email address.',
+      });
+    }
+    if (data.reminderEnabled && data.dmButtons.length === 0) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['dmButtons'],
+        message: 'Add a destination button URL to track clicks for the reminder.',
+      });
+    }
     if (data.triggerType !== 'comment') return;
     const effectiveScope =
       data.targetScope ?? (data.mediaId ? 'specific_media' : 'all_media');
@@ -55,6 +77,7 @@ export const createRuleSchema = z
 
 export const updateRuleSchema = z.object({
   name: z.string().trim().min(1).max(80).optional(),
+  templateId: automationTemplateIdSchema.nullable().optional(),
   triggerType: triggerTypeSchema.optional(),
   targetScope: targetScopeSchema.optional(),
   includeStories: z.boolean().optional(),
@@ -66,9 +89,14 @@ export const updateRuleSchema = z.object({
   publicReplies: z.array(z.string().trim().min(1).max(200)).max(10).optional(),
   dmText: z.string().trim().min(1).max(950).optional(),
   dmButtons: z.array(dmButtonSchema).max(3).optional(),
+  captureEmail: z.boolean().optional(),
+  emailPrompt: z.string().trim().max(400).optional(),
   requireFollowGate: z.boolean().optional(),
   followGatePrompt: z.string().trim().max(400).optional(),
   notFollowingMessage: z.string().trim().max(400).optional(),
+  reminderEnabled: z.boolean().optional(),
+  reminderDelayMinutes: z.number().int().min(1).max(1320).optional(),
+  reminderText: z.string().trim().max(500).optional(),
   isEnabled: z.boolean().optional(),
 });
 

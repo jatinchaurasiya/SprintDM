@@ -15,6 +15,7 @@ import { schedulerRoutes } from './routes/scheduler.js';
 import { bioApiRoutes, bioAtRoutes, bioPublicRoutes, bioSitemapRoutes } from './routes/bio.js';
 import { analyticsRoutes } from './routes/analytics.js';
 import { billingRoutes } from './routes/billing.js';
+import { trackingRoutes } from './routes/tracking.js';
 import { webhookRoutes } from './routes/webhooks.js';
 import {
   processCommentEvent,
@@ -155,6 +156,7 @@ export function createApp(
   app.route('/', bioSitemapRoutes);
   app.route('/webhooks', webhookRoutes);
   app.route('/u', bioPublicRoutes);
+  app.route('/r', trackingRoutes);
 
   app.route('/api/auth', authRoutes);
   app.route('/api/ig', igAccountRoutes);

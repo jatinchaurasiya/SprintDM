@@ -1,8 +1,14 @@
 import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router-dom';
-import { Plus, Trash2, Lock, Send, Check } from 'lucide-react';
-import type { RuleTargetScope } from '@sprintdm/shared';
+import { Plus, Trash2, Lock, Send, Check, Mail, Clock, Download, Sparkles } from 'lucide-react';
+import {
+  AUTOMATION_TEMPLATES,
+  AUTOMATION_TEMPLATE_IDS,
+  REMINDER_DELAY_OPTIONS,
+  type AutomationTemplateId,
+  type RuleTargetScope,
+} from '@sprintdm/shared';
 import { Card } from '@astryxdesign/core/Card';
 import { Heading } from '@astryxdesign/core/Heading';
 import { Text } from '@astryxdesign/core/Text';
@@ -30,8 +36,9 @@ import { Grid, GridSpan } from '@astryxdesign/core/Grid';
 import { VStack } from '@astryxdesign/core/VStack';
 import { HStack } from '@astryxdesign/core/HStack';
 import { Thumbnail } from '@astryxdesign/core/Thumbnail';
+import { List, ListItem } from '@astryxdesign/core/List';
 import { useAnnounce } from '@astryxdesign/core/hooks';
-import { apiFetch, type AuthMeResponse } from '../lib/api';
+import { API_BASE, apiFetch, type AuthMeResponse } from '../lib/api';
 import { InstagramDmPreview } from '../components/InstagramDmPreview';
 import { Notice } from '../components/Notice';
 import { QueryError } from '../components/QueryError';
@@ -39,6 +46,7 @@ import { QueryError } from '../components/QueryError';
 interface RuleItem {
   id: string;
   name: string;
+  templateId: AutomationTemplateId | null;
   triggerType: 'comment' | 'story_reply' | 'dm_keyword';
   targetScope: RuleTargetScope;
   includeStories: boolean;
@@ -48,8 +56,21 @@ interface RuleItem {
   publicReplies: string[];
   dmText: string;
   dmButtons: Array<{ title: string; url: string }>;
+  captureEmail: boolean;
+  emailPrompt: string | null;
   requireFollowGate: boolean;
+  reminderEnabled: boolean;
+  reminderDelayMinutes: number;
   isEnabled: boolean;
+}
+
+interface CapturedLeadItem {
+  id: string;
+  ruleId: string | null;
+  ruleName: string;
+  username: string | null;
+  email: string;
+  createdAt: number;
 }
 
 interface MediaItem {
@@ -136,6 +157,7 @@ export function AutomationsPage({
   );
 
   const [name, setName] = useState('');
+  const [templateId, setTemplateId] = useState<AutomationTemplateId | null>(null);
   const [triggerType, setTriggerType] = useState<
     'comment' | 'story_reply' | 'dm_keyword'
   >('comment');
@@ -150,9 +172,39 @@ export function AutomationsPage({
   const [dmText, setDmText] = useState('');
   const [btnTitle, setBtnTitle] = useState('');
   const [btnUrl, setBtnUrl] = useState('');
+  const [captureEmail, setCaptureEmail] = useState(false);
+  const [emailPrompt, setEmailPrompt] = useState('');
   const [requireFollowGate, setRequireFollowGate] = useState(false);
+  const [reminderEnabled, setReminderEnabled] = useState(false);
+  const [reminderDelayMinutes, setReminderDelayMinutes] = useState(30);
+  const [reminderText, setReminderText] = useState('');
+  const [sectionTab, setSectionTab] = useState<'rules' | 'leads'>('rules');
   const [previewTab, setPreviewTab] = useState<'dm' | 'post'>('dm');
   const [error, setError] = useState<string | null>(null);
+
+  function applyTemplatePreset(id: AutomationTemplateId) {
+    const tpl = AUTOMATION_TEMPLATES[id];
+    setTemplateId(tpl.id);
+    setName(tpl.name);
+    setTriggerType(tpl.triggerType);
+    setTargetScope(tpl.targetScope);
+    setMatchType(tpl.matchType);
+    setKeywordsText(tpl.keywords.join(', '));
+    setPublicRepliesText(tpl.publicReplies.join('\n'));
+    setCaptureEmail(tpl.captureEmail);
+    setEmailPrompt(tpl.emailPrompt);
+    setRequireFollowGate(tpl.requireFollowGate && me.limits.allowFollowGate);
+    setDmText(tpl.dmText);
+    setBtnTitle(tpl.buttonTitle);
+    setBtnUrl(tpl.defaultButtonUrl);
+    setReminderEnabled(tpl.reminderEnabled);
+    setReminderDelayMinutes(tpl.reminderDelayMinutes);
+    setReminderText(tpl.reminderText);
+    setShowBuilder(true);
+    setSectionTab('rules');
+    setError(null);
+    announce(`${tpl.title} template loaded.`);
+  }
 
   useEffect(() => {
     if (searchParams.get('new') === '1') {
@@ -176,6 +228,15 @@ export function AutomationsPage({
     enabled: Boolean(selectedAccountId),
   });
 
+  const { data: leadsData, isLoading: leadsLoading } = useQuery({
+    queryKey: ['rule-leads', selectedAccountId],
+    queryFn: () =>
+      apiFetch<{ leads: CapturedLeadItem[] }>(
+        `/api/rules/leads?igAccountId=${encodeURIComponent(selectedAccountId)}`,
+      ),
+    enabled: Boolean(selectedAccountId),
+  });
+
   const { data: mediaData, isError: mediaError } = useQuery({
     queryKey: ['ig-media', selectedAccountId],
     queryFn: () =>
@@ -192,6 +253,7 @@ export function AutomationsPage({
         body: JSON.stringify({
           igAccountId: selectedAccountId,
           name,
+          templateId,
           triggerType,
           targetScope:
             triggerType === 'comment' ? targetScope : 'specific_media',
@@ -218,7 +280,12 @@ export function AutomationsPage({
             btnTitle.trim() && btnUrl.trim()
               ? [{ title: btnTitle.trim(), url: btnUrl.trim() }]
               : [],
+          captureEmail,
+          emailPrompt: captureEmail ? emailPrompt.trim() : undefined,
           requireFollowGate,
+          reminderEnabled,
+          reminderDelayMinutes,
+          reminderText: reminderEnabled ? reminderText.trim() : undefined,
           isEnabled: true,
         }),
       }),
@@ -316,6 +383,9 @@ export function AutomationsPage({
     triggerType === 'comment' &&
     targetScope === 'specific_media' &&
     mediaId.trim().length === 0;
+  const missingEmailPrompt = captureEmail && emailPrompt.trim().length === 0;
+  const missingReminderButton =
+    reminderEnabled && (!btnTitle.trim() || !btnUrl.trim() || buttonUrlInvalid);
   const canSave =
     name.trim().length > 0 &&
     dmText.trim().length > 0 &&
@@ -326,10 +396,16 @@ export function AutomationsPage({
     !tooManyReplies &&
     !replyTooLong &&
     !buttonIncomplete &&
-    !buttonUrlInvalid;
+    !buttonUrlInvalid &&
+    !missingEmailPrompt &&
+    !missingReminderButton;
   const saveHint = missingMediaTarget
     ? 'Pick a post or Reel below or paste a Media ID.'
-    : missingKeywords
+    : missingEmailPrompt
+      ? 'Enter the DM prompt asking for their email address.'
+      : missingReminderButton
+        ? 'Add a valid button label and destination URL to track clicks for reminders.'
+        : missingKeywords
     ? 'Add at least one keyword for this match mode.'
     : tooManyKeywords
       ? 'Maximum 25 keywords per rule.'
@@ -357,22 +433,63 @@ export function AutomationsPage({
     window.localStorage.setItem(DM_ACCESS_DISMISSED_KEY, '1');
   }
 
+  async function handleExportLeadsCsv() {
+    try {
+      const res = await fetch(
+        `${API_BASE}/api/rules/leads/export?igAccountId=${encodeURIComponent(selectedAccountId)}`,
+        { credentials: 'include' },
+      );
+      if (!res.ok) throw new Error('Export failed');
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'sprintdm-leads.csv';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    } catch {
+      setNotice({ kind: 'error', text: 'Could not export CSV right now.' });
+    }
+  }
+
   return (
     <VStack gap={6}>
       <HStack justify="between" align="center" wrap="wrap" gap={4}>
         <VStack gap={1}>
           <Heading level={1}>Automations</Heading>
           <Text type="supporting" color="secondary">
-            Rules for comments, story replies and DM keywords
+            Premade growth templates and custom rules for posts, Reels, Stories, and DMs
           </Text>
         </VStack>
-        <Button
-          variant={showBuilder ? 'secondary' : 'primary'}
-          size="md"
-          icon={<Plus size={16} strokeWidth={1.5} />}
-          label={showBuilder ? 'Close builder' : 'New rule'}
-          onClick={() => setShowBuilder(!showBuilder)}
-        />
+        <HStack gap={3} align="center" wrap="wrap">
+          <SegmentedControl
+            label="Automations section"
+            size="md"
+            value={sectionTab}
+            onChange={(val) => setSectionTab(val as 'rules' | 'leads')}
+          >
+            <SegmentedControlItem
+              value="rules"
+              label={`Rules (${rulesData?.rules.length ?? 0})`}
+            />
+            <SegmentedControlItem
+              value="leads"
+              label={`Email leads (${leadsData?.leads.length ?? 0})`}
+            />
+          </SegmentedControl>
+          <Button
+            variant={showBuilder ? 'secondary' : 'primary'}
+            size="md"
+            icon={<Plus size={16} strokeWidth={1.5} />}
+            label={showBuilder ? 'Close builder' : 'New rule'}
+            onClick={() => {
+              setSectionTab('rules');
+              setShowBuilder(!showBuilder);
+            }}
+          />
+        </HStack>
       </HStack>
 
       {notice && (
@@ -395,7 +512,56 @@ export function AutomationsPage({
         />
       )}
 
-      {showBuilder && (
+      {sectionTab === 'rules' && (
+        <VStack gap={3}>
+          <HStack gap={2} align="center">
+            <Sparkles size={16} strokeWidth={1.5} />
+            <Heading level={2}>Premade templates — Select &amp; Go</Heading>
+          </HStack>
+          <Grid columns={{ minWidth: 240, max: 3 }} gap={4}>
+            {AUTOMATION_TEMPLATE_IDS.map((id) => {
+              const tpl = AUTOMATION_TEMPLATES[id];
+              const isSelected = showBuilder && templateId === tpl.id;
+              return (
+                <Card key={tpl.id} padding={5}>
+                  <VStack gap={3} height="100%" justify="between">
+                    <VStack gap={2}>
+                      <HStack justify="between" align="center" gap={2}>
+                        <Badge
+                          variant={
+                            tpl.id === 'follow_freebie'
+                              ? 'purple'
+                              : tpl.id === 'link_reminder'
+                                ? 'info'
+                                : 'neutral'
+                          }
+                          label={tpl.badge}
+                        />
+                        {tpl.id === 'follow_freebie' && !me.limits.allowFollowGate && (
+                          <Badge variant="neutral" label="Unlimited ($29)" />
+                        )}
+                      </HStack>
+                      <Heading level={3}>{tpl.title}</Heading>
+                      <Text type="supporting" color="secondary">
+                        {tpl.subtitle}
+                      </Text>
+                    </VStack>
+                    <Button
+                      variant={isSelected ? 'secondary' : 'primary'}
+                      size="sm"
+                      width="100%"
+                      label={isSelected ? 'Loaded in builder' : 'Use this template'}
+                      onClick={() => applyTemplatePreset(tpl.id)}
+                    />
+                  </VStack>
+                </Card>
+              );
+            })}
+          </Grid>
+        </VStack>
+      )}
+
+      {showBuilder && sectionTab === 'rules' && (
         <Card padding={6}>
           <Grid columns={{ minWidth: 280, max: 3 }} gap={6}>
             <GridSpan columns={2}>
@@ -623,6 +789,39 @@ export function AutomationsPage({
                 <Divider />
 
                 <VStack gap={3}>
+                  <Heading level={3}>Email capture</Heading>
+                  <Switch
+                    label="Ask for email before sending link (Freebie for Email)"
+                    description="Save each verified email lead to SprintDM and deliver your freebie DM automatically"
+                    value={captureEmail}
+                    onChange={(checked) => {
+                      setCaptureEmail(checked);
+                      if (checked) {
+                        setRequireFollowGate(false);
+                        if (!emailPrompt.trim()) {
+                          setEmailPrompt(AUTOMATION_TEMPLATES.email_freebie.emailPrompt);
+                        }
+                      }
+                    }}
+                    labelPosition="start"
+                    labelSpacing="spread"
+                    width="100%"
+                  />
+                  {captureEmail && (
+                    <TextArea
+                      label="Email prompt DM"
+                      rows={2}
+                      placeholder={AUTOMATION_TEMPLATES.email_freebie.emailPrompt}
+                      value={emailPrompt}
+                      onChange={(val) => setEmailPrompt(val.slice(0, 400))}
+                      width="100%"
+                    />
+                  )}
+                </VStack>
+
+                <Divider />
+
+                <VStack gap={3}>
                   <Heading level={3}>Follow-Gate</Heading>
                   <Switch
                     label="Require Follow-Gate"
@@ -630,11 +829,68 @@ export function AutomationsPage({
                     value={requireFollowGate}
                     isDisabled={!me.limits.allowFollowGate}
                     disabledMessage="Available on Creator Unlimited ($29 one-time)"
-                    onChange={(checked) => setRequireFollowGate(checked)}
+                    onChange={(checked) => {
+                      setRequireFollowGate(checked);
+                      if (checked) setCaptureEmail(false);
+                    }}
                     labelPosition="start"
                     labelSpacing="spread"
                     width="100%"
                   />
+                  {templateId === 'follow_freebie' && !me.limits.allowFollowGate && (
+                    <Text type="supporting" color="secondary">
+                      Creator Unlimited ($29) unlocks live follower verification. You can save as an Instant DM now or upgrade in Plans &amp; Billing.
+                    </Text>
+                  )}
+                </VStack>
+
+                <Divider />
+
+                <VStack gap={3}>
+                  <Heading level={3}>Click reminder</Heading>
+                  <Switch
+                    label="Send follow-up reminder if they don't click"
+                    description="Tracks link taps automatically and sends a gentle reminder if unclicked"
+                    value={reminderEnabled}
+                    onChange={(checked) => {
+                      setReminderEnabled(checked);
+                      if (checked && !reminderText.trim()) {
+                        setReminderText(AUTOMATION_TEMPLATES.link_reminder.reminderText);
+                      }
+                    }}
+                    labelPosition="start"
+                    labelSpacing="spread"
+                    width="100%"
+                  />
+                  {reminderEnabled && (
+                    <Grid columns={{ minWidth: 180, max: 3 }} gap={4}>
+                      <Selector
+                        label="Reminder delay"
+                        value={String(reminderDelayMinutes)}
+                        onChange={(val) => {
+                          const parsed = Number(val);
+                          if (Number.isFinite(parsed) && parsed > 0) {
+                            setReminderDelayMinutes(parsed);
+                          }
+                        }}
+                        options={REMINDER_DELAY_OPTIONS.map((opt) => ({
+                          value: String(opt.value),
+                          label: opt.label,
+                        }))}
+                        width="100%"
+                      />
+                      <GridSpan columns={2}>
+                        <TextArea
+                          label="Reminder DM message"
+                          rows={2}
+                          placeholder={AUTOMATION_TEMPLATES.link_reminder.reminderText}
+                          value={reminderText}
+                          onChange={(val) => setReminderText(val.slice(0, 500))}
+                          width="100%"
+                        />
+                      </GridSpan>
+                    </Grid>
+                  )}
                 </VStack>
 
                 <VStack gap={2}>
@@ -701,6 +957,11 @@ export function AutomationsPage({
                 requireFollowGate={requireFollowGate}
                 isFreePlan={me.user.plan === 'free'}
                 targetScope={targetScope}
+                captureEmail={captureEmail}
+                emailPrompt={emailPrompt}
+                reminderEnabled={reminderEnabled}
+                reminderDelayMinutes={reminderDelayMinutes}
+                reminderText={reminderText}
                 selectedMediaUrl={selectedMediaUrl}
                 selectedMediaCaption={selectedMedia?.caption}
                 view={previewTab}
@@ -724,7 +985,56 @@ export function AutomationsPage({
         </Card>
       )}
 
-      {rulesLoading ? (
+      {sectionTab === 'leads' ? (
+        <Card padding={6}>
+          <VStack gap={4}>
+            <HStack justify="between" align="center" wrap="wrap" gap={3}>
+              <VStack gap={0.5}>
+                <Heading level={2}>Captured Email Leads</Heading>
+                <Text type="supporting" color="secondary" hasTabularNumbers>
+                  {leadsData?.leads.length ?? 0} verified email{' '}
+                  {(leadsData?.leads.length ?? 0) === 1 ? 'lead' : 'leads'} collected
+                </Text>
+              </VStack>
+              <Button
+                variant="secondary"
+                size="sm"
+                icon={<Download size={14} strokeWidth={1.5} />}
+                label="Export CSV"
+                isDisabled={!(leadsData?.leads.length ?? 0)}
+                onClick={() => void handleExportLeadsCsv()}
+              />
+            </HStack>
+            {leadsLoading ? (
+              <Skeleton height={120} />
+            ) : !(leadsData?.leads ?? []).length ? (
+              <EmptyState
+                title="No captured email leads yet"
+                description='Select the "Freebie for Email" template above to collect fan emails automatically in DM.'
+                actions={
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    label="Use Freebie for Email"
+                    onClick={() => applyTemplatePreset('email_freebie')}
+                  />
+                }
+              />
+            ) : (
+              <List hasDividers density="balanced">
+                {(leadsData?.leads ?? []).map((lead) => (
+                  <ListItem
+                    key={lead.id}
+                    startContent={<Mail size={16} strokeWidth={1.5} />}
+                    label={lead.email}
+                    description={`${lead.username ? `@${lead.username} · ` : ''}${lead.ruleName} · ${new Date(lead.createdAt).toLocaleString()}`}
+                  />
+                ))}
+              </List>
+            )}
+          </VStack>
+        </Card>
+      ) : rulesLoading ? (
         <Grid columns={{ minWidth: 320, max: 2 }} gap={4}>
           <Skeleton height={160} />
           <Skeleton height={160} index={1} />
@@ -800,18 +1110,37 @@ export function AutomationsPage({
 
                 <VStack gap={3}>
                   <Divider />
-                  <HStack justify="between" align="center">
-                    <Badge
-                      variant={rule.requireFollowGate ? 'purple' : 'neutral'}
-                      icon={
-                        rule.requireFollowGate ? (
-                          <Lock size={12} strokeWidth={1.5} />
-                        ) : (
-                          <Send size={12} strokeWidth={1.5} />
-                        )
-                      }
-                      label={rule.requireFollowGate ? 'Follow-Gate' : 'Instant DM'}
-                    />
+                  <HStack justify="between" align="center" gap={2} wrap="wrap">
+                    <HStack gap={1.5} wrap="wrap">
+                      {rule.captureEmail && (
+                        <Badge
+                          variant="info"
+                          icon={<Mail size={12} strokeWidth={1.5} />}
+                          label="Email capture"
+                        />
+                      )}
+                      {rule.requireFollowGate && (
+                        <Badge
+                          variant="purple"
+                          icon={<Lock size={12} strokeWidth={1.5} />}
+                          label="Follow-Gate"
+                        />
+                      )}
+                      {rule.reminderEnabled && (
+                        <Badge
+                          variant="neutral"
+                          icon={<Clock size={12} strokeWidth={1.5} />}
+                          label={`Reminder +${rule.reminderDelayMinutes}m`}
+                        />
+                      )}
+                      {!rule.captureEmail && !rule.requireFollowGate && !rule.reminderEnabled && (
+                        <Badge
+                          variant="neutral"
+                          icon={<Send size={12} strokeWidth={1.5} />}
+                          label="Instant DM"
+                        />
+                      )}
+                    </HStack>
                     <IconButton
                       variant="ghost"
                       size="sm"

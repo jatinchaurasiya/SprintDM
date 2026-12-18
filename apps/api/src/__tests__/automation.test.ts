@@ -11,6 +11,7 @@ import {
   processCommentEvent,
   processFollowGatePostback,
   processMessagingTextEvent,
+  runDueAutomationReminders,
 } from '../services/automation.js';
 import { completeInstagramOAuth } from '../services/meta-oauth.js';
 import { eq } from 'drizzle-orm';
@@ -616,5 +617,181 @@ describe('automation engine integration', () => {
     expect(allJson.rule.targetScope).toBe('all_media');
     expect(allJson.rule.includeStories).toBe(true);
     expect(allJson.rule.mediaId).toBeNull();
+  });
+
+  it('captures email leads via Freebie for Email, delivers freebie DM, and exports CSV safely', async () => {
+    await seedUserAndRule({ plan: 'free' });
+    await db
+      .update(schema.automationRules)
+      .set({
+        templateId: 'email_freebie',
+        captureEmail: 1,
+        emailPrompt: 'Drop your best email below to unlock your freebie!',
+      })
+      .where(eq(schema.automationRules.id, 'rule_1'));
+
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      // 1. Public reply
+      .mockResolvedValueOnce(new Response(JSON.stringify({ id: 'pub_ec_1' }), { status: 200 }))
+      // 2. Email prompt private reply (returns recipient_id!)
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({ message_id: 'msg_ec_1', recipient_id: 'igsid_lead_1' }),
+          { status: 200 },
+        ),
+      )
+      // 3. Invalid text retry prompt
+      .mockResolvedValueOnce(new Response(JSON.stringify({ message_id: 'msg_ec_retry' }), { status: 200 }))
+      // 4. Final freebie link DM after valid email
+      .mockResolvedValueOnce(new Response(JSON.stringify({ message_id: 'msg_ec_freebie' }), { status: 200 }));
+
+    // Trigger comment
+    await processCommentEvent(db, config, adapters, {
+      igUserId: 'ig_999',
+      commentId: 'c_email_1',
+      mediaId: 'media_1',
+      commenterId: 'fan_lead',
+      commenterUsername: 'fan_lead',
+      text: 'guide please',
+    });
+
+    // Fan sends non-email -> gentle retry
+    await processMessagingTextEvent(db, config, adapters, {
+      igUserId: 'ig_999',
+      senderIgsid: 'igsid_lead_1',
+      mid: 'mid_bad_email',
+      text: 'hey send it!',
+      isStoryReply: false,
+    });
+
+    // Fan sends real email -> saved as lead + unlocked freebie delivered
+    await processMessagingTextEvent(db, config, adapters, {
+      igUserId: 'ig_999',
+      senderIgsid: 'igsid_lead_1',
+      mid: 'mid_real_email',
+      text: 'My email is Fan.Lead+1@Example.com thanks!',
+      isStoryReply: false,
+    });
+
+    expect(fetchSpy).toHaveBeenCalledTimes(4);
+    const finalPayload = JSON.parse(fetchSpy.mock.calls[3]![1]?.body as string);
+    expect(finalPayload.recipient.id).toBe('igsid_lead_1');
+    expect(finalPayload.message.attachment.payload.elements[0].title).toContain(
+      'Here is your free guide!',
+    );
+
+    const app = createApp(() => ({
+      getDb: () => db,
+      getConfig: () => config,
+      getAdapters: () => adapters,
+    }));
+    const token = await signJwt('user_1', config.jwtSecret);
+    const cookie = `sprintdm_session=${token}`;
+
+    const leadsRes = await app.request('/api/rules/leads?igAccountId=acct_1', {
+      headers: { Cookie: cookie },
+    });
+    expect(leadsRes.status).toBe(200);
+    const leadsPayload = (await leadsRes.json()) as {
+      leads: Array<{ email: string; username: string | null; ruleName: string }>;
+    };
+    expect(leadsPayload.leads).toHaveLength(1);
+    expect(leadsPayload.leads[0]?.email).toBe('fan.lead+1@example.com');
+    expect(leadsPayload.leads[0]?.username).toBe('fan_lead');
+
+    const csvRes = await app.request('/api/rules/leads/export?igAccountId=acct_1', {
+      headers: { Cookie: cookie },
+    });
+    expect(csvRes.status).toBe(200);
+    expect(await csvRes.text()).toContain('"fan.lead+1@example.com"');
+  });
+
+  it('tracks Link + Reminder clicks via /r/:id and sends follow-up DM only when unclicked', async () => {
+    await seedUserAndRule({ plan: 'free' });
+    await db
+      .update(schema.automationRules)
+      .set({
+        templateId: 'link_reminder',
+        reminderEnabled: 1,
+        reminderDelayMinutes: 15,
+        reminderText: 'Still want the guide? Tap below!',
+      })
+      .where(eq(schema.automationRules.id, 'rule_1'));
+
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      // Fan A comment: public reply + tracked DM
+      .mockResolvedValueOnce(new Response(JSON.stringify({ id: 'pub_rem_1' }), { status: 200 }))
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ message_id: 'dm_rem_1', recipient_id: 'igsid_a' }), {
+          status: 200,
+        }),
+      )
+      // Fan B comment: public reply + tracked DM
+      .mockResolvedValueOnce(new Response(JSON.stringify({ id: 'pub_rem_2' }), { status: 200 }))
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ message_id: 'dm_rem_2', recipient_id: 'igsid_b' }), {
+          status: 200,
+        }),
+      )
+      // Only Fan A receives reminder DM after delay
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ message_id: 'dm_rem_followup' }), { status: 200 }),
+      );
+
+    await processCommentEvent(db, config, adapters, {
+      igUserId: 'ig_999',
+      commentId: 'c_rem_a',
+      mediaId: 'media_1',
+      commenterId: 'fan_a',
+      commenterUsername: 'fan_a',
+      text: 'guide',
+    });
+
+    await processCommentEvent(db, config, adapters, {
+      igUserId: 'ig_999',
+      commentId: 'c_rem_b',
+      mediaId: 'media_1',
+      commenterId: 'fan_b',
+      commenterUsername: 'fan_b',
+      text: 'link',
+    });
+
+    const deliveries = await db.select().from(schema.automationDeliveries);
+    expect(deliveries).toHaveLength(2);
+    const delA = deliveries.find((d) => d.recipientIgsid === 'igsid_a')!;
+    const delB = deliveries.find((d) => d.recipientIgsid === 'igsid_b')!;
+
+    // Verify tracked /r/:id URL was sent in initial DM
+    const initialBody = JSON.parse(fetchSpy.mock.calls[1]![1]?.body as string);
+    expect(initialBody.message.attachment.payload.elements[0].buttons[0].url).toBe(
+      `http://localhost:8787/r/${delA.id}`,
+    );
+
+    // Fan B clicks the link -> redirects 302 and cancels reminder!
+    const app = createApp(() => ({
+      getDb: () => db,
+      getConfig: () => config,
+      getAdapters: () => adapters,
+    }));
+    const clickRes = await app.request(`/r/${delB.id}`);
+    expect(clickRes.status).toBe(302);
+    expect(clickRes.headers.get('location')).toBe('https://sprintdm.site/guide');
+
+    // Fast-forward reminderDueAt for both deliveries to test cron
+    await db
+      .update(schema.automationDeliveries)
+      .set({ reminderDueAt: Date.now() - 1000 });
+
+    const cronRes = await runDueAutomationReminders(db, config, adapters);
+    expect(cronRes.sent).toBe(1);
+    expect(fetchSpy).toHaveBeenCalledTimes(5);
+
+    const reminderCallBody = JSON.parse(fetchSpy.mock.calls[4]![1]?.body as string);
+    expect(reminderCallBody.recipient.id).toBe('igsid_a');
+    expect(reminderCallBody.message.attachment.payload.elements[0].title).toContain(
+      'Still want the guide?',
+    );
   });
 });

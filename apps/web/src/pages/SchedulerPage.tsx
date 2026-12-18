@@ -1,6 +1,7 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Calendar, Trash2 } from 'lucide-react';
+import { useSearchParams } from 'react-router-dom';
+import { Calendar, CalendarDays, Trash2 } from 'lucide-react';
 import { Card } from '@astryxdesign/core/Card';
 import { Heading } from '@astryxdesign/core/Heading';
 import { Text } from '@astryxdesign/core/Text';
@@ -9,6 +10,7 @@ import { IconButton } from '@astryxdesign/core/IconButton';
 import { TextArea } from '@astryxdesign/core/TextArea';
 import { FileInput } from '@astryxdesign/core/FileInput';
 import { DateTimeInput, type ISODateTimeString } from '@astryxdesign/core/DateTimeInput';
+import { Selector } from '@astryxdesign/core/Selector';
 import {
   SegmentedControl,
   SegmentedControlItem,
@@ -32,7 +34,14 @@ interface ScheduledPost {
   caption: string;
   scheduledAt: number;
   status: string;
+  autoAttachRuleId?: string | null;
   errorMessage: string | null;
+}
+
+interface AttachableRule {
+  id: string;
+  name: string;
+  triggerType: 'comment' | 'story_reply' | 'dm_keyword';
 }
 
 function getStatusVariant(
@@ -66,16 +75,41 @@ export function SchedulerPage({
   selectedAccountId: string;
 }) {
   const qc = useQueryClient();
+  const [searchParams, setSearchParams] = useSearchParams();
   const [mediaType, setMediaType] = useState<'REELS' | 'IMAGE'>('REELS');
   const [caption, setCaption] = useState('');
   const [dateTime, setDateTime] = useState('');
+  const [autoAttachRuleId, setAutoAttachRuleId] = useState('none');
   const [file, setFile] = useState<File | null>(null);
+
+  useEffect(() => {
+    const requestedDate = searchParams.get('date');
+    if (requestedDate && /^\d{4}-\d{2}-\d{2}$/.test(requestedDate)) {
+      const todayStr = toLocalIsoDateTime(Date.now()).slice(0, 10);
+      if (requestedDate === todayStr) {
+        setDateTime(toLocalIsoDateTime(Date.now() + 3600_000));
+      } else {
+        setDateTime(`${requestedDate}T12:00`);
+      }
+      searchParams.delete('date');
+      setSearchParams(searchParams, { replace: true });
+    }
+  }, [searchParams, setSearchParams]);
   const [statusState, setStatusState] = useState<{
     kind: 'info' | 'success' | 'error';
     text: string;
   } | null>(null);
   const [cancelTarget, setCancelTarget] = useState<ScheduledPost | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
+
+  const { data: rulesData } = useQuery({
+    queryKey: ['rules', selectedAccountId],
+    queryFn: () =>
+      apiFetch<{ rules: AttachableRule[] }>(
+        `/api/rules?igAccountId=${encodeURIComponent(selectedAccountId)}`,
+      ),
+    enabled: Boolean(selectedAccountId),
+  });
 
   const { data, isLoading, isError, refetch } = useQuery({
     queryKey: ['scheduler', selectedAccountId],
@@ -140,6 +174,9 @@ export function SchedulerPage({
             r2Keys: [r2Key],
             caption,
             scheduledAt: new Date(dateTime).getTime(),
+            ...(autoAttachRuleId && autoAttachRuleId !== 'none'
+              ? { autoAttachRuleId }
+              : {}),
           }),
         });
       } catch (err) {
@@ -196,14 +233,23 @@ export function SchedulerPage({
 
   return (
     <VStack gap={6}>
-      <VStack gap={1}>
-        <Heading level={1}>Scheduler</Heading>
-        <Text type="supporting" color="secondary" hasTabularNumbers>
-          {me.user.plan === 'free'
-            ? `${me.monthlyUsage.postsScheduled} of 15 free scheduled posts used this month`
-            : 'Unlimited scheduled Reels and feed posts'}
-        </Text>
-      </VStack>
+      <HStack justify="between" align="center" wrap="wrap" gap={4}>
+        <VStack gap={1}>
+          <Heading level={1}>Scheduler</Heading>
+          <Text type="supporting" color="secondary" hasTabularNumbers>
+            {me.user.plan === 'free'
+              ? `${me.monthlyUsage.postsScheduled} of 15 free scheduled posts used this month`
+              : 'Unlimited scheduled Reels and feed posts'}
+          </Text>
+        </VStack>
+        <Button
+          variant="secondary"
+          size="md"
+          icon={<CalendarDays size={16} strokeWidth={1.5} />}
+          label="Content Calendar"
+          href="/calendar"
+        />
+      </HStack>
 
       <Card padding={6}>
         <VStack gap={5}>
@@ -276,6 +322,20 @@ export function SchedulerPage({
             rows={3}
             value={caption}
             onChange={(val) => setCaption(val.slice(0, 2200))}
+            width="100%"
+          />
+
+          <Selector
+            label="Auto-attach DM rule (optional)"
+            description="Automatically binds this comment automation rule the moment the post publishes"
+            value={autoAttachRuleId}
+            onChange={(val) => setAutoAttachRuleId(val || 'none')}
+            options={[
+              { value: 'none', label: 'None' },
+              ...(rulesData?.rules ?? [])
+                .filter((r) => r.triggerType === 'comment')
+                .map((r) => ({ value: r.id, label: r.name })),
+            ]}
             width="100%"
           />
 
