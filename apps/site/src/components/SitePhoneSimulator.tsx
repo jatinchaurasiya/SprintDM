@@ -14,8 +14,8 @@ import {
   Camera,
   Check,
   ChevronLeft,
-  ExternalLink,
   Heart,
+  Image as ImageIcon,
   Lock,
   Mail,
   MessageCircle,
@@ -39,7 +39,6 @@ interface ScenarioSpec {
   shortLabel: string;
   title: string;
   subtitle: string;
-  hint: string;
   triggerHint: string;
   sourceLabel: string;
   defaultInput: string;
@@ -56,13 +55,12 @@ const SCENARIOS: Record<DemoScenario, ScenarioSpec> = {
     shortLabel: 'Comment',
     title: 'Comment-to-DM',
     subtitle: 'Reply publicly and deliver your link inside DMs in seconds.',
-    hint: 'Auto-replies from Reels, posts, or next upload.',
-    triggerHint: 'Keyword: GUIDE',
-    sourceLabel: 'Comment on your Reel',
+    triggerHint: 'priya.creates · Creator',
+    sourceLabel: 'Commented on your Reel',
     defaultInput: 'GUIDE',
     keywords: ['guide', 'link'],
-    publicReply: 'Sent to your DM',
-    dmMessage: 'Here is the Instagram Reel hook checklist you asked for. Tap below to open.',
+    publicReply: 'Sent! Check your DM',
+    dmMessage: 'Here is the Instagram Reel hook checklist you asked for. Tap below to open it:',
     buttonLabel: 'Open checklist',
     caption: 'Comment GUIDE for my 3-second Reel hook checklist',
   },
@@ -70,13 +68,12 @@ const SCENARIOS: Record<DemoScenario, ScenarioSpec> = {
     step: '02',
     shortLabel: 'Follow-Gate',
     title: '2-Step Follow-Gate',
-    subtitle: 'Verify follower status through Meta Graph API before unlocking links.',
-    hint: 'Tap verify inside the phone to unlock the link.',
-    triggerHint: 'Verifies follower first',
-    sourceLabel: 'Comment on your Reel',
+    subtitle: 'Verify follower status via Meta Graph API before unlocking links.',
+    triggerHint: 'priya.creates · Creator',
+    sourceLabel: 'Commented on your Reel',
     defaultInput: 'TEMPLATE',
     keywords: ['template', 'freebie', 'send'],
-    publicReply: 'Check your DM',
+    publicReply: 'Sent! Check your DM',
     dmMessage: AUTOMATION_TEMPLATES.follow_freebie.dmText,
     buttonLabel: AUTOMATION_TEMPLATES.follow_freebie.buttonTitle,
     caption: 'Comment TEMPLATE and follow to grab the Notion planner',
@@ -86,12 +83,11 @@ const SCENARIOS: Record<DemoScenario, ScenarioSpec> = {
     shortLabel: 'Email',
     title: 'Freebie for Email',
     subtitle: 'Collect and validate email leads right inside Instagram DMs.',
-    hint: 'Export captured leads cleanly as CSV anytime.',
-    triggerHint: 'Lead capture in DM',
-    sourceLabel: 'Comment on your Reel',
+    triggerHint: 'priya.creates · Creator',
+    sourceLabel: 'Commented on your Reel',
     defaultInput: 'FREEBIE',
     keywords: AUTOMATION_TEMPLATES.email_freebie.keywords,
-    publicReply: 'Check your DM',
+    publicReply: 'Sent! Check your DM',
     dmMessage: AUTOMATION_TEMPLATES.email_freebie.dmText,
     buttonLabel: AUTOMATION_TEMPLATES.email_freebie.buttonTitle,
     caption: 'Comment FREEBIE to get the lighting breakdown in your inbox',
@@ -101,13 +97,12 @@ const SCENARIOS: Record<DemoScenario, ScenarioSpec> = {
     shortLabel: 'Story',
     title: 'Story reply trigger',
     subtitle: 'Answer Story replies and reactions with instant resources.',
-    hint: 'Works on both reactions and keyword text replies.',
-    triggerHint: 'Story reply: PRESET',
+    triggerHint: 'priya.creates · Creator',
     sourceLabel: 'Replied to your Story',
     defaultInput: 'PRESET',
     keywords: ['preset', 'pack'],
     publicReply: 'Replied in DM',
-    dmMessage: 'Thanks for replying to the story. Here is the Lightroom preset download link.',
+    dmMessage: 'Thanks for replying to my story! Here is your Lightroom mobile preset link:',
     buttonLabel: 'Get preset pack',
     caption: 'Reply PRESET to my story for the mobile DNG pack',
   },
@@ -116,9 +111,8 @@ const SCENARIOS: Record<DemoScenario, ScenarioSpec> = {
     shortLabel: 'Reminder',
     title: '30m Link Reminder',
     subtitle: 'Follow up politely when a viewer forgets to tap your DM link.',
-    hint: 'Recovers missed clicks automatically.',
-    triggerHint: '30m click recovery',
-    sourceLabel: 'Comment on your Reel',
+    triggerHint: 'priya.creates · Creator',
+    sourceLabel: 'Commented on your Reel',
     defaultInput: 'DROP',
     keywords: AUTOMATION_TEMPLATES.link_reminder.keywords,
     publicReply: 'Just sent your link',
@@ -195,8 +189,11 @@ export function SitePhoneSimulator() {
     mass: 0.4,
   });
 
-  const phoneDriftY = useTransform(smoothProgress, [0, 0.5, 1], reducedMotion ? [0, 0, 0] : [10, 0, -10]);
-  const phoneScale = useTransform(smoothProgress, [0, 0.12, 0.88, 1], reducedMotion ? [1, 1, 1, 1] : [0.975, 1, 1, 0.985]);
+  const phoneDriftY = useTransform(
+    smoothProgress,
+    [0, 0.5, 1],
+    reducedMotion ? [0, 0, 0] : [8, 0, -8]
+  );
 
   function activateScenario(index: number) {
     const safeIdx = Math.max(0, Math.min(SCENARIO_ORDER.length - 1, index));
@@ -233,9 +230,8 @@ export function SitePhoneSimulator() {
     const docTop = rect.top + window.scrollY;
     const scrollable = Math.max(0, el.offsetHeight - window.innerHeight);
     const targetFrac = (index + 0.5) / SCENARIO_ORDER.length;
-    const targetY = docTop + targetFrac * scrollable;
     window.scrollTo({
-      top: targetY,
+      top: docTop + targetFrac * scrollable,
       behavior: reducedMotion ? 'auto' : 'smooth',
     });
   }
@@ -276,18 +272,18 @@ export function SitePhoneSimulator() {
       className="scroll-story-track-5 border-b border-border bg-body"
     >
       <div className="scroll-story-sticky">
-        <div className="site-container py-16 lg:py-0">
-          <div className="grid grid-cols-1 items-center gap-10 lg:grid-cols-12 lg:gap-12">
+        <div className="site-container py-14 lg:py-0">
+          <div className="grid grid-cols-1 items-center gap-8 lg:grid-cols-12 lg:gap-12">
             {/* Left column: pinned heading + continuous vertical scroll rail */}
-            <div className="flex flex-col gap-5 lg:col-span-6">
-              <div className="max-w-lg">
+            <div className="flex flex-col gap-4 lg:col-span-6 lg:max-w-[34rem]">
+              <div>
                 <h2 className="site-section-h2">Try the real DM flow right here</h2>
-                <p className="mt-2.5 text-sm leading-relaxed text-secondary md:text-base">
-                  Scroll to step through every playbook live inside the phone—or jump to any flow and type your own keyword.
+                <p className="mt-2 text-sm leading-relaxed text-secondary md:text-[15px]">
+                  Scroll to step through every playbook inside the iPhone—or click any flow and type a keyword to test it live.
                 </p>
               </div>
 
-              {/* Mobile / tablet compact pill switcher */}
+              {/* Mobile / tablet compact single-row pill switcher */}
               <div
                 role="tablist"
                 aria-label="Choose automation playbook"
@@ -307,12 +303,9 @@ export function SitePhoneSimulator() {
                 ))}
               </div>
 
-              {/* Desktop scroll-coupled vertical stepper with continuous progress track */}
+              {/* Desktop scroll-coupled vertical stepper */}
               <div className="relative hidden pl-6 lg:block">
-                <div
-                  aria-hidden="true"
-                  className="scroll-vertical-track"
-                >
+                <div aria-hidden="true" className="scroll-vertical-track">
                   <motion.span
                     className="scroll-vertical-fill"
                     style={{ scaleY: smoothProgress }}
@@ -322,7 +315,7 @@ export function SitePhoneSimulator() {
                 <div
                   role="tablist"
                   aria-label="Automation scenario preview"
-                  className="flex flex-col gap-2"
+                  className="flex flex-col gap-1.5"
                 >
                   {SCENARIO_ORDER.map((key, idx) => {
                     const spec = SCENARIOS[key];
@@ -344,7 +337,7 @@ export function SitePhoneSimulator() {
                             aria-hidden="true"
                           />
                         )}
-                        <div className="relative z-10 flex items-start justify-between gap-4">
+                        <div className="relative z-10 flex items-center justify-between gap-4">
                           <div className="flex min-w-0 items-start gap-3">
                             <span
                               className={`font-mono-meta mt-0.5 text-[11px] font-semibold ${
@@ -356,15 +349,15 @@ export function SitePhoneSimulator() {
                               {spec.step}
                             </span>
                             <div className="min-w-0">
-                              <p className="text-sm font-semibold text-primary">
+                              <p className="text-[13.5px] font-semibold leading-tight text-primary">
                                 {spec.title}
                               </p>
-                              <p className="mt-0.5 text-xs leading-snug text-secondary">
+                              <p className="mt-0.5 text-[12px] leading-snug text-secondary">
                                 {spec.subtitle}
                               </p>
                             </div>
                           </div>
-                          <span className="font-mono-meta shrink-0 text-[11px] font-medium text-[var(--color-text-accent)]">
+                          <span className="font-mono-meta shrink-0 rounded-md bg-[var(--color-accent-muted)] px-2 py-0.5 text-[10.5px] font-semibold text-[var(--color-text-accent)]">
                             {spec.defaultInput}
                           </span>
                         </div>
@@ -378,7 +371,7 @@ export function SitePhoneSimulator() {
               <div className="site-card p-4 lg:hidden">
                 <div className="flex items-center justify-between gap-2">
                   <p className="text-sm font-semibold text-primary">{active.title}</p>
-                  <span className="font-mono-meta text-xs text-[var(--color-text-accent)]">
+                  <span className="font-mono-meta rounded-md bg-[var(--color-accent-muted)] px-2 py-0.5 text-[11px] font-semibold text-[var(--color-text-accent)]">
                     {active.defaultInput}
                   </span>
                 </div>
@@ -388,7 +381,7 @@ export function SitePhoneSimulator() {
               </div>
 
               <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-                <div className="flex items-center gap-3">
+                <div className="flex items-center gap-2.5">
                   <span className="text-xs font-medium text-secondary">Preview view:</span>
                   <div
                     role="tablist"
@@ -400,7 +393,7 @@ export function SitePhoneSimulator() {
                       role="tab"
                       aria-selected={view === 'dm'}
                       onClick={() => setView('dm')}
-                      className="site-pill-tab"
+                      className="site-pill-tab px-3 py-1 text-xs"
                     >
                       DM thread
                     </button>
@@ -409,29 +402,26 @@ export function SitePhoneSimulator() {
                       role="tab"
                       aria-selected={view === 'reel'}
                       onClick={() => setView('reel')}
-                      className="site-pill-tab"
+                      className="site-pill-tab px-3 py-1 text-xs"
                     >
                       Reel post
                     </button>
                   </div>
                 </div>
 
-                <span className="font-mono-meta hidden text-xs text-secondary lg:inline">
+                <span className="font-mono-meta hidden text-xs font-medium text-secondary lg:inline">
                   {active.step} / 0{SCENARIO_ORDER.length}
                 </span>
               </div>
             </div>
 
-            {/* Right column: Pinned Machined Titanium iPhone 16 Pro */}
-            <motion.div
-              style={{ y: phoneDriftY, scale: phoneScale }}
-              className="flex flex-col items-center gap-3 lg:col-span-6 lg:items-end"
-            >
-              <div className="flex w-full max-w-[308px] flex-col items-center gap-3">
+            {/* Right column: Authentic Machined Titanium iPhone 16 Pro (exact apps/web 1:1.97 ratio) */}
+            <motion.div style={{ y: phoneDriftY }} className="lg:col-span-6">
+              <div className="phone-stage-scale">
                 <IphoneMockup
                   ariaLabel="Interactive Instagram Reel and DM automation preview"
-                  maxWidth={304}
-                  height={496}
+                  maxWidth={278}
+                  height={546}
                   screenBg={
                     view === 'reel'
                       ? 'var(--color-iphone-bezel)'
@@ -448,10 +438,10 @@ export function SitePhoneSimulator() {
                     {view === 'reel' ? (
                       <motion.div
                         key={`reel-${scenario}`}
-                        initial={{ opacity: 0.2 }}
+                        initial={{ opacity: 0.25 }}
                         animate={{ opacity: 1 }}
-                        exit={{ opacity: 0.2 }}
-                        transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+                        exit={{ opacity: 0.25 }}
+                        transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
                         className="relative flex flex-1 flex-col overflow-hidden"
                       >
                         <img
@@ -477,12 +467,12 @@ export function SitePhoneSimulator() {
                         <div className="relative z-10 mt-auto flex items-end justify-between gap-3 px-4 pb-4 text-white">
                           <div className="min-w-0 flex-1">
                             <div className="flex items-center gap-2">
-                              <CreatorAvatar size={26} />
+                              <CreatorAvatar size={24} />
                               <span className="truncate text-xs font-semibold">
                                 priya.creates
                               </span>
                             </div>
-                            <p className="mt-2 text-[11.5px] leading-snug opacity-95">
+                            <p className="mt-2 text-[11px] leading-snug opacity-95">
                               {active.caption}
                             </p>
                             <button
@@ -491,13 +481,13 @@ export function SitePhoneSimulator() {
                                 setView('dm');
                                 setAnimKey((k) => k + 1);
                               }}
-                              className="mt-3 inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[11px] font-semibold"
+                              className="mt-2.5 inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[10.5px] font-semibold"
                               style={{
                                 backgroundColor: 'var(--color-accent)',
-                                color: 'var(--color-on-accent)',
+                                color: '#ffffff',
                               }}
                             >
-                              <MessageCircle size={12} aria-hidden="true" />
+                              <MessageCircle size={11} aria-hidden="true" />
                               <span>Comment &ldquo;{active.defaultInput}&rdquo;</span>
                             </button>
                           </div>
@@ -505,42 +495,44 @@ export function SitePhoneSimulator() {
                             className="flex flex-col items-center gap-3 pb-1 opacity-95"
                             aria-hidden="true"
                           >
-                            <Heart size={19} />
-                            <MessageCircle size={19} />
-                            <Send size={18} />
-                            <Bookmark size={18} />
+                            <Heart size={18} />
+                            <MessageCircle size={18} />
+                            <Send size={17} />
+                            <Bookmark size={17} />
                           </div>
                         </div>
                       </motion.div>
                     ) : (
                       <motion.div
                         key={`dm-${scenario}-${animKey}`}
-                        initial={{ opacity: 0.25, y: reducedMotion ? 0 : 8 }}
+                        initial={{ opacity: 0.3, y: reducedMotion ? 0 : 8 }}
                         animate={{ opacity: 1, y: 0 }}
-                        exit={{ opacity: 0.2, y: reducedMotion ? 0 : -6 }}
+                        exit={{ opacity: 0.25, y: reducedMotion ? 0 : -6 }}
                         transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
                         className="flex flex-1 flex-col overflow-hidden"
                       >
+                        {/* Authentic Instagram Direct Header */}
                         <div
                           className="flex items-center justify-between border-b px-3 py-2"
                           style={{ borderColor: 'var(--color-ig-border)' }}
                         >
-                          <div className="flex min-w-0 items-center gap-2">
+                          <div className="flex min-w-0 items-center gap-1.5">
                             <ChevronLeft
-                              size={18}
+                              size={19}
+                              strokeWidth={2}
                               aria-hidden="true"
                               style={{ color: 'var(--color-ig-text)' }}
                             />
                             <CreatorAvatar size={26} />
                             <div className="min-w-0 leading-tight">
                               <p
-                                className="truncate text-xs font-semibold"
+                                className="truncate text-[11.5px] font-semibold"
                                 style={{ color: 'var(--color-ig-text)' }}
                               >
                                 priya.creates
                               </p>
                               <p
-                                className="truncate text-[10px]"
+                                className="truncate text-[9.5px]"
                                 style={{ color: 'var(--color-ig-secondary)' }}
                               >
                                 {active.triggerHint}
@@ -548,39 +540,79 @@ export function SitePhoneSimulator() {
                             </div>
                           </div>
                           <div
-                            className="flex items-center gap-2.5"
-                            style={{ color: 'var(--color-ig-secondary)' }}
+                            className="flex items-center gap-2.5 pr-0.5"
+                            style={{ color: 'var(--color-ig-text)' }}
                             aria-hidden="true"
                           >
-                            <Phone size={14} />
-                            <Video size={15} />
+                            <Phone size={14} strokeWidth={1.8} />
+                            <Video size={16} strokeWidth={1.8} />
                           </div>
                         </div>
 
-                        <div className="flex flex-1 flex-col gap-2 overflow-y-auto px-3 py-2.5 text-xs">
-                          <div className="dm-bubble-enter ml-auto max-w-[82%]">
+                        {/* Authentic Centered Instagram Profile Header + Thread */}
+                        <div className="flex flex-1 flex-col gap-2 overflow-y-auto px-3 py-2.5 text-[11px]">
+                          <div className="flex flex-col items-center py-1 text-center">
+                            <CreatorAvatar size={38} />
                             <p
-                              className="mb-1 text-right text-[10px]"
+                              className="mt-1.5 text-[11.5px] font-semibold leading-tight"
+                              style={{ color: 'var(--color-ig-text)' }}
+                            >
+                              priya.creates
+                            </p>
+                            <p
+                              className="text-[9.5px]"
+                              style={{ color: 'var(--color-ig-secondary)' }}
+                            >
+                              Creator · Today 9:41 AM
+                            </p>
+                          </div>
+
+                          {/* Authentic quoted Reel/Story comment card matching apps/web */}
+                          <div className="dm-bubble-enter ml-auto max-w-[88%]">
+                            <p
+                              className="mb-1 text-right text-[9px] font-medium"
                               style={{ color: 'var(--color-ig-secondary)' }}
                             >
                               {active.sourceLabel}
                             </p>
                             <div
-                              className="rounded-2xl rounded-tr-sm px-3 py-1.5 text-[11.5px] font-medium"
+                              className="flex items-center gap-2 rounded-2xl border px-2.5 py-2"
                               style={{
-                                backgroundColor: 'var(--color-accent)',
-                                color: 'var(--color-on-accent)',
+                                borderColor: 'var(--color-ig-border)',
+                                backgroundColor: 'var(--color-ig-card)',
                               }}
                             >
-                              {testedText}
+                              <img
+                                src="/images/creator-reel-photo.webp"
+                                alt=""
+                                width={24}
+                                height={32}
+                                className="h-8 w-6 shrink-0 rounded object-cover"
+                              />
+                              <div className="min-w-0 leading-snug">
+                                <p
+                                  className="text-[11px] font-semibold"
+                                  style={{ color: 'var(--color-ig-text)' }}
+                                >
+                                  &ldquo;{testedText}&rdquo;
+                                </p>
+                                {scenario !== 'story' && (
+                                  <p
+                                    className="truncate text-[9px]"
+                                    style={{ color: 'var(--color-ig-secondary)' }}
+                                  >
+                                    Reply: {active.publicReply}
+                                  </p>
+                                )}
+                              </div>
                             </div>
                           </div>
 
                           {!matched ? (
                             <div
-                              className="dm-bubble-enter dm-bubble-delay-1 max-w-[88%] rounded-2xl px-3 py-2 text-[11px]"
+                              className="dm-bubble-enter dm-bubble-delay-1 max-w-[86%] rounded-[18px] rounded-bl-[4px] px-3 py-2 text-[10.5px]"
                               style={{
-                                backgroundColor: 'var(--color-ig-card)',
+                                backgroundColor: 'var(--color-ig-bubble)',
                                 color: 'var(--color-ig-secondary)',
                               }}
                             >
@@ -594,54 +626,42 @@ export function SitePhoneSimulator() {
                             </div>
                           ) : (
                             <>
-                              {scenario !== 'story' && (
-                                <div
-                                  className="dm-bubble-enter dm-bubble-delay-1 max-w-[88%] rounded-xl border px-2.5 py-1 text-[10px]"
-                                  style={{
-                                    borderColor: 'var(--color-ig-border)',
-                                    color: 'var(--color-ig-secondary)',
-                                  }}
-                                >
-                                  Public reply sent:{' '}
-                                  <span style={{ color: 'var(--color-ig-text)' }}>
-                                    {active.publicReply}
-                                  </span>
-                                </div>
-                              )}
-
                               {scenario === 'follow_gate' && (
                                 <div className="dm-bubble-enter dm-bubble-delay-1 flex max-w-[92%] items-end gap-1.5">
                                   <CreatorAvatar size={18} />
                                   <div
-                                    className="rounded-2xl rounded-bl-sm px-3 py-2 text-[11px]"
+                                    className="rounded-[18px] rounded-bl-[4px] px-3 py-2 text-[10.5px]"
                                     style={{
-                                      backgroundColor: 'var(--color-ig-card)',
+                                      backgroundColor: 'var(--color-ig-bubble)',
                                       color: 'var(--color-ig-text)',
                                     }}
                                   >
                                     <div
-                                      className="mb-1 flex items-center gap-1 text-[10px]"
+                                      className="mb-0.5 flex items-center gap-1 text-[9.5px] font-medium"
                                       style={{ color: 'var(--color-ig-secondary)' }}
                                     >
-                                      <Lock size={10} aria-hidden="true" />
+                                      <Lock size={9} aria-hidden="true" />
                                       <span>Follow verification</span>
                                     </div>
-                                    <p>Follow @priya.creates first, then tap to verify.</p>
+                                    <p className="leading-snug">
+                                      Follow @priya.creates first, then tap below.
+                                    </p>
                                     <button
                                       type="button"
                                       onClick={() => setFollowConfirmed((prev) => !prev)}
-                                      className="mt-2 flex w-full items-center justify-center gap-1 rounded-lg px-2.5 py-1.5 text-[10.5px] font-semibold"
+                                      className="mt-2 flex w-full items-center justify-center gap-1 rounded-lg px-2 py-1.5 text-[10.5px] font-semibold"
                                       style={{
                                         backgroundColor: followConfirmed
                                           ? 'var(--color-success-bg)'
-                                          : 'var(--color-accent)',
+                                          : '#ffffff',
                                         color: followConfirmed
                                           ? 'var(--color-success-text)'
-                                          : 'var(--color-on-accent)',
+                                          : 'var(--color-ig-blue)',
+                                        border: '1px solid var(--color-ig-border)',
                                       }}
                                     >
                                       {followConfirmed && (
-                                        <Check size={11} aria-hidden="true" />
+                                        <Check size={10} aria-hidden="true" />
                                       )}
                                       <span>
                                         {followConfirmed
@@ -657,23 +677,25 @@ export function SitePhoneSimulator() {
                                 <div className="dm-bubble-enter dm-bubble-delay-1 flex max-w-[92%] items-end gap-1.5">
                                   <CreatorAvatar size={18} />
                                   <div
-                                    className="w-full rounded-2xl rounded-bl-sm px-3 py-2 text-[11px]"
+                                    className="w-full rounded-[18px] rounded-bl-[4px] px-3 py-2 text-[10.5px]"
                                     style={{
-                                      backgroundColor: 'var(--color-ig-card)',
+                                      backgroundColor: 'var(--color-ig-bubble)',
                                       color: 'var(--color-ig-text)',
                                     }}
                                   >
                                     <div
-                                      className="mb-1 flex items-center gap-1 text-[10px]"
+                                      className="mb-0.5 flex items-center gap-1 text-[9.5px] font-medium"
                                       style={{ color: 'var(--color-ig-secondary)' }}
                                     >
-                                      <Mail size={10} aria-hidden="true" />
+                                      <Mail size={9} aria-hidden="true" />
                                       <span>Email lead capture</span>
                                     </div>
-                                    <p>Drop your best email below for the download.</p>
+                                    <p className="leading-snug">
+                                      Drop your best email for the freebie.
+                                    </p>
                                     {capturedEmail ? (
                                       <div
-                                        className="mt-1.5 flex items-center justify-between rounded-lg px-2 py-1 text-[10px]"
+                                        className="mt-1.5 flex items-center justify-between rounded-lg px-2 py-1 text-[9.5px]"
                                         style={{
                                           backgroundColor: 'var(--color-success-bg)',
                                           color: 'var(--color-success-text)',
@@ -685,7 +707,7 @@ export function SitePhoneSimulator() {
                                         <button
                                           type="button"
                                           onClick={() => setCapturedEmail(null)}
-                                          className="ml-2 underline"
+                                          className="ml-1.5 underline"
                                         >
                                           Edit
                                         </button>
@@ -697,7 +719,7 @@ export function SitePhoneSimulator() {
                                           aria-label="Enter email to continue"
                                           value={emailInput}
                                           onChange={(e) => setEmailInput(e.target.value)}
-                                          className="min-w-0 flex-1 rounded-lg border px-2 py-1 text-[10.5px]"
+                                          className="min-w-0 flex-1 rounded-lg border px-2 py-1 text-[10px]"
                                           style={{
                                             borderColor: 'var(--color-ig-border)',
                                             backgroundColor: 'var(--color-ig-screen)',
@@ -706,11 +728,8 @@ export function SitePhoneSimulator() {
                                         />
                                         <button
                                           type="submit"
-                                          className="rounded-lg px-2 py-1 text-[10.5px] font-semibold"
-                                          style={{
-                                            backgroundColor: 'var(--color-accent)',
-                                            color: 'var(--color-on-accent)',
-                                          }}
+                                          className="rounded-lg px-2 py-1 text-[10px] font-semibold text-white"
+                                          style={{ backgroundColor: 'var(--color-ig-blue)' }}
                                         >
                                           Save
                                         </button>
@@ -725,25 +744,30 @@ export function SitePhoneSimulator() {
                                   <div className="dm-bubble-enter dm-bubble-delay-2 flex max-w-[92%] items-end gap-1.5">
                                     <CreatorAvatar size={18} />
                                     <div
-                                      className="rounded-2xl rounded-bl-sm p-2.5"
+                                      className="rounded-[18px] rounded-bl-[4px] px-3 py-2.5"
                                       style={{
                                         backgroundColor: 'var(--color-ig-bubble)',
                                         color: 'var(--color-ig-text)',
                                       }}
                                     >
-                                      <p className="text-[11px] leading-relaxed">
+                                      <p className="text-[10.5px] leading-relaxed">
                                         {active.dmMessage}
                                       </p>
+                                      <p
+                                        className="mt-1 text-[9px]"
+                                        style={{ color: 'var(--color-ig-secondary)' }}
+                                      >
+                                        Sent via SprintDM
+                                      </p>
                                       <span
-                                        className="mt-2 flex w-full items-center justify-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[10.5px] font-semibold"
+                                        className="mt-1.5 flex w-full items-center justify-center rounded-lg px-2.5 py-1.5 text-[10.5px] font-semibold"
                                         style={{
-                                          backgroundColor: 'var(--color-ig-screen)',
-                                          color: 'var(--color-ig-text)',
+                                          backgroundColor: '#ffffff',
+                                          color: 'var(--color-ig-blue)',
                                           border: '1px solid var(--color-ig-border)',
                                         }}
                                       >
-                                        <span>{active.buttonLabel}</span>
-                                        <ExternalLink size={10} aria-hidden="true" />
+                                        {active.buttonLabel}
                                       </span>
                                     </div>
                                   </div>
@@ -751,28 +775,29 @@ export function SitePhoneSimulator() {
 
                               {scenario === 'reminder' && (
                                 <div
-                                  className="dm-bubble-enter dm-bubble-delay-2 ml-5 rounded-xl border px-2.5 py-1.5 text-[10px]"
+                                  className="dm-bubble-enter dm-bubble-delay-2 ml-6 rounded-[14px] border px-2.5 py-1.5 text-[9.5px]"
                                   style={{
                                     borderColor: 'var(--color-ig-border)',
+                                    backgroundColor: 'var(--color-ig-card)',
                                     color: 'var(--color-ig-secondary)',
                                   }}
                                 >
                                   <div className="flex items-center justify-between gap-2">
                                     <span className="inline-flex items-center gap-1 font-medium">
-                                      <Bell size={10} aria-hidden="true" />
-                                      <span>30m click-recovery nudge</span>
+                                      <Bell size={9} aria-hidden="true" />
+                                      <span>30m reminder nudge</span>
                                     </span>
                                     <button
                                       type="button"
                                       onClick={() => setShowReminderPing((v) => !v)}
-                                      className="font-medium underline"
+                                      className="font-semibold"
                                       style={{ color: 'var(--color-ig-blue)' }}
                                     >
                                       {showReminderPing ? 'Hide' : 'Show'}
                                     </button>
                                   </div>
                                   {showReminderPing && (
-                                    <p className="mt-1 leading-relaxed">
+                                    <p className="mt-0.5 leading-snug">
                                       {AUTOMATION_TEMPLATES.link_reminder.reminderText}
                                     </p>
                                   )}
@@ -782,13 +807,10 @@ export function SitePhoneSimulator() {
                           )}
                         </div>
 
-                        <form
-                          onSubmit={handleSubmit}
-                          className="border-t px-3 py-2"
-                          style={{ borderColor: 'var(--color-ig-border)' }}
-                        >
+                        {/* Authentic Instagram bottom Message pill */}
+                        <form onSubmit={handleSubmit} className="px-2.5 pb-1 pt-1.5">
                           <div
-                            className="flex items-center gap-2 rounded-full border px-2 py-1"
+                            className="flex items-center gap-2 rounded-full border py-1 pl-1 pr-2.5"
                             style={{
                               backgroundColor: 'var(--color-ig-card)',
                               borderColor: 'var(--color-ig-border)',
@@ -796,30 +818,35 @@ export function SitePhoneSimulator() {
                           >
                             <span
                               aria-hidden="true"
-                              className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full"
+                              className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full"
                               style={{
                                 backgroundColor: 'var(--color-ig-blue)',
                                 color: '#ffffff',
                               }}
                             >
-                              <Camera size={11} />
+                              <Camera size={12} />
                             </span>
                             <input
                               type="text"
                               aria-label="Test keyword trigger"
-                              placeholder={`Type ${active.defaultInput}`}
+                              placeholder="Message..."
                               value={inputValue}
                               onChange={(e) => setInputValue(e.target.value)}
-                              className="min-w-0 flex-1 bg-transparent text-[11.5px] outline-none"
+                              className="min-w-0 flex-1 bg-transparent text-[11px] outline-none"
                               style={{ color: 'var(--color-ig-text)' }}
+                            />
+                            <ImageIcon
+                              size={13}
+                              aria-hidden="true"
+                              style={{ color: 'var(--color-ig-secondary)' }}
                             />
                             <button
                               type="submit"
-                              className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold"
+                              aria-label="Send test message"
+                              className="inline-flex items-center font-semibold"
                               style={{ color: 'var(--color-ig-blue)' }}
                             >
-                              <Send size={10} aria-hidden="true" />
-                              <span>Send</span>
+                              <Send size={13} aria-hidden="true" />
                             </button>
                           </div>
                         </form>
@@ -827,8 +854,6 @@ export function SitePhoneSimulator() {
                     )}
                   </AnimatePresence>
                 </IphoneMockup>
-
-                <p className="text-center text-xs text-secondary">{active.hint}</p>
               </div>
             </motion.div>
           </div>

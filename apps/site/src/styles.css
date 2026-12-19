@@ -79,36 +79,36 @@
   --color-footer-bg: #f2f0eb;
   --color-footer-wordmark: #0f1523;
 
-  /* Machined titanium iPhone 16 Pro hardware tokens */
-  --color-iphone-btn-top: #6d7485;
-  --color-iphone-btn-btm: #323846;
-  --color-iphone-shell-1: #6b7280;
-  --color-iphone-shell-2: #353c4c;
-  --color-iphone-shell-3: #1c2230;
-  --color-iphone-shell-4: #4b5263;
-  --color-iphone-shell-ring: rgba(15, 21, 35, 0.16);
-  --color-iphone-bezel: #070a10;
-  --color-iphone-bezel-ring: rgba(255, 255, 255, 0.1);
-  --color-iphone-shadow: rgba(15, 21, 35, 0.28);
+  /* Machined titanium iPhone 16 Pro hardware tokens (matched 1:1 with apps/web IphoneMockup) */
+  --color-iphone-btn-top: #52525b;
+  --color-iphone-btn-btm: #27272a;
+  --color-iphone-shell-1: #52525b;
+  --color-iphone-shell-2: #27272a;
+  --color-iphone-shell-3: #18181b;
+  --color-iphone-shell-4: #3f3f46;
+  --color-iphone-shell-ring: rgba(15, 15, 20, 0.14);
+  --color-iphone-bezel: #050507;
+  --color-iphone-bezel-ring: rgba(255, 255, 255, 0.06);
+  --color-iphone-shadow: rgba(15, 15, 20, 0.34);
   --color-iphone-island: #000000;
-  --color-iphone-lens-1: rgba(139, 175, 255, 0.65);
-  --color-iphone-lens-2: rgba(30, 58, 138, 0.55);
+  --color-iphone-lens-1: rgba(96, 165, 250, 0.65);
+  --color-iphone-lens-2: rgba(30, 58, 138, 0.5);
   --color-iphone-lens-3: #070912;
   --color-iphone-indicator-dark: rgba(255, 255, 255, 0.36);
-  --color-iphone-indicator-light: rgba(0, 0, 0, 0.26);
+  --color-iphone-indicator-light: rgba(0, 0, 0, 0.28);
 
   /* Instagram preview inner surfaces */
   --color-ig-screen: #ffffff;
-  --color-ig-card: #f4f3ef;
-  --color-ig-bubble: #eceef4;
+  --color-ig-card: #f3f4f6;
+  --color-ig-bubble: #efefef;
   --color-ig-accent: #5b2eff;
   --color-ig-text: #0f1523;
-  --color-ig-secondary: #586277;
-  --color-ig-blue: #2563eb;
+  --color-ig-secondary: #6b7280;
+  --color-ig-blue: #0095f6;
   --color-ig-reel-overlay: rgba(8, 12, 21, 0.72);
   --color-ig-reel-scrim-top: rgba(8, 12, 21, 0.52);
   --color-ig-reel-text: #f8fafc;
-  --color-ig-border: rgba(15, 21, 35, 0.09);
+  --color-ig-border: rgba(15, 21, 35, 0.08);
 
   /* Link-in-Bio pattern tokens */
   --color-bio-signature-dot: rgba(42, 36, 32, 0.06);
@@ -859,22 +859,53 @@ h4 {
   position: relative;
 }
 
+.phone-stage-scale {
+  width: 100%;
+  display: flex;
+  justify-content: center;
+  transform-origin: center center;
+}
+
 @media (min-width: 1024px) {
+  .phone-stage-scale {
+    justify-content: flex-end;
+    transform-origin: right center;
+  }
+
   .scroll-story-track-5 {
-    height: clamp(185rem, 340vh, 225rem);
+    padding-top: 2.5rem;
+    height: clamp(180rem, 320vh, 220rem);
   }
 
   .scroll-story-track-4 {
-    height: clamp(145rem, 285vh, 190rem);
+    padding-top: 2rem;
+    height: clamp(145rem, 270vh, 185rem);
   }
 
   .scroll-story-sticky {
     position: sticky;
-    top: 4.9rem;
-    height: calc(100svh - 5.5rem);
-    min-height: 36rem;
+    top: 4.5rem;
+    height: calc(100svh - 4.75rem);
     display: flex;
     align-items: center;
+    overflow: clip;
+  }
+}
+
+/* Keep the full tall iPhone 16 Pro and all 5 steps completely visible on shorter laptop windows */
+@media (min-width: 1024px) and (max-height: 760px) {
+  .phone-stage-scale {
+    transform: scale(0.9);
+  }
+
+  .scenario-step-card {
+    padding: 0.58rem 0.85rem;
+  }
+}
+
+@media (min-width: 1024px) and (max-height: 670px) {
+  .phone-stage-scale {
+    transform: scale(0.8);
   }
 }
 
@@ -882,8 +913,8 @@ h4 {
 .scroll-vertical-track {
   position: absolute;
   left: 0.2rem;
-  top: 0.6rem;
-  bottom: 0.6rem;
+  top: 0.5rem;
+  bottom: 0.5rem;
   width: 2.5px;
   border-radius: 9999px;
   background-color: var(--color-border-emphasized);
@@ -904,13 +935,13 @@ h4 {
   position: relative;
   display: block;
   width: 100%;
-  padding: 0.85rem 1rem;
+  padding: 0.72rem 0.95rem;
   border-radius: var(--radius-element);
   border: 1px solid transparent;
   background-color: transparent;
   text-align: left;
   cursor: pointer;
-  opacity: 0.56;
+  opacity: 0.54;
   transition: opacity 180ms var(--ease-editorial), border-color 180ms var(--ease-editorial);
 }
 
