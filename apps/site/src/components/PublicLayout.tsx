@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { Link, useLocation } from 'react-router-dom';
-import { Menu, Moon, Sun, X } from 'lucide-react';
+import { ArrowRight, Menu, Moon, Sun, X } from 'lucide-react';
 import { BrandLogo } from './BrandLogo';
 import { useSiteTheme } from '../contexts/ThemeContext';
 import {
@@ -46,7 +46,7 @@ export function PublicLayout({
               aria-label="SprintDM home"
               className="inline-flex items-center rounded-lg focus-visible:outline-none"
             >
-              <BrandLogo variant="horizontal" size={28} />
+              <BrandLogo variant="horizontal" size={26} />
             </Link>
 
             <nav aria-label="Primary" className="hidden items-center gap-1 md:flex">
@@ -61,7 +61,7 @@ export function PublicLayout({
                     key={item.to}
                     to={item.to}
                     className={`site-btn-ghost ${
-                      active ? 'text-primary font-medium' : 'text-secondary'
+                      active ? 'font-medium text-primary' : 'text-secondary'
                     }`}
                   >
                     {item.label}
@@ -89,7 +89,7 @@ export function PublicLayout({
 
             <div className="hidden items-center gap-2 sm:flex">
               {isSignedIn ? (
-                <a href={DASHBOARD_URL} className="site-btn-primary">
+                <a href={DASHBOARD_URL} className="site-btn-primary site-btn-compact">
                   Open dashboard
                 </a>
               ) : (
@@ -97,7 +97,7 @@ export function PublicLayout({
                   <a href={LOGIN_URL} className="site-btn-ghost">
                     Sign in
                   </a>
-                  <a href={SIGNUP_URL} className="site-btn-primary">
+                  <a href={SIGNUP_URL} className="site-btn-primary site-btn-compact">
                     Start free
                   </a>
                 </>
@@ -189,105 +189,130 @@ export function PublicLayout({
 
       <main className="flex-1">{children}</main>
 
-      <footer className="border-t border-border bg-surface py-12">
-        <div className="site-container grid grid-cols-1 gap-10 md:grid-cols-4">
-          <div className="flex flex-col gap-3">
-            <Link to="/" className="inline-flex w-fit items-center no-underline">
-              <BrandLogo variant="horizontal" size={26} />
-            </Link>
-            <p className="text-sm text-secondary">
-              Instagram comment-to-DM automation, Follow-Gate, Reel calendar scheduler, and 12-theme Link-in-Bio on sprintdm.site.
-            </p>
+      {/* Zorcha-inspired monumental closing footer */}
+      <footer className="site-footer pt-16 md:pt-24">
+        <div className="site-container flex flex-col gap-16">
+          <div className="grid grid-cols-1 gap-12 lg:grid-cols-12">
+            <div className="flex flex-col gap-5 lg:col-span-5">
+              <Link to="/" className="inline-flex w-fit items-center no-underline">
+                <BrandLogo variant="horizontal" size={30} />
+              </Link>
+              <p className="max-w-sm text-sm leading-relaxed text-[var(--color-studio-secondary)]">
+                Comment-to-DM automation, Follow-Gate verification, email lead capture, Reel calendar scheduling, and 12-theme Link-in-Bio on sprintdm.site.
+              </p>
+              <div className="flex flex-wrap items-center gap-3 pt-1">
+                <a href={SIGNUP_URL} className="site-btn-accent site-btn-compact">
+                  Start free
+                  <ArrowRight size={14} aria-hidden="true" />
+                </a>
+                <a
+                  href="mailto:support@sprintdm.site"
+                  className="text-sm text-[var(--color-studio-secondary)] no-underline hover:text-[var(--color-studio-text)]"
+                >
+                  support@sprintdm.site
+                </a>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-8 sm:grid-cols-3 lg:col-span-7">
+              <div className="flex flex-col gap-3 text-sm">
+                <h2 className="text-sm font-medium text-[var(--color-studio-text)]">
+                  Workflows
+                </h2>
+                <Link
+                  to="/features/comment-to-dm"
+                  className="text-[var(--color-studio-secondary)] no-underline hover:text-[var(--color-studio-text)]"
+                >
+                  Comment-to-DM
+                </Link>
+                <Link
+                  to="/features/story-replies"
+                  className="text-[var(--color-studio-secondary)] no-underline hover:text-[var(--color-studio-text)]"
+                >
+                  Story &amp; Email DMs
+                </Link>
+                <Link
+                  to="/features/follow-gate"
+                  className="text-[var(--color-studio-secondary)] no-underline hover:text-[var(--color-studio-text)]"
+                >
+                  2-Step Follow-Gate
+                </Link>
+                <Link
+                  to="/features/scheduler"
+                  className="text-[var(--color-studio-secondary)] no-underline hover:text-[var(--color-studio-text)]"
+                >
+                  Reel Scheduler
+                </Link>
+                <Link
+                  to="/features/link-in-bio"
+                  className="text-[var(--color-studio-secondary)] no-underline hover:text-[var(--color-studio-text)]"
+                >
+                  Link-in-Bio Studio
+                </Link>
+              </div>
+
+              <div className="flex flex-col gap-3 text-sm">
+                <h2 className="text-sm font-medium text-[var(--color-studio-text)]">
+                  Product
+                </h2>
+                <Link
+                  to="/pricing"
+                  className="text-[var(--color-studio-secondary)] no-underline hover:text-[var(--color-studio-text)]"
+                >
+                  Pricing ($0 &amp; $29)
+                </Link>
+                <Link
+                  to="/features"
+                  className="text-[var(--color-studio-secondary)] no-underline hover:text-[var(--color-studio-text)]"
+                >
+                  All features
+                </Link>
+                <a
+                  href={SIGNUP_URL}
+                  className="text-[var(--color-studio-secondary)] no-underline hover:text-[var(--color-studio-text)]"
+                >
+                  Create free account
+                </a>
+                <a
+                  href={LOGIN_URL}
+                  className="text-[var(--color-studio-secondary)] no-underline hover:text-[var(--color-studio-text)]"
+                >
+                  Creator sign in
+                </a>
+              </div>
+
+              <div className="flex flex-col gap-3 text-sm">
+                <h2 className="text-sm font-medium text-[var(--color-studio-text)]">
+                  Compliance
+                </h2>
+                <Link
+                  to="/privacy"
+                  className="text-[var(--color-studio-secondary)] no-underline hover:text-[var(--color-studio-text)]"
+                >
+                  Privacy policy
+                </Link>
+                <Link
+                  to="/terms"
+                  className="text-[var(--color-studio-secondary)] no-underline hover:text-[var(--color-studio-text)]"
+                >
+                  Terms of service
+                </Link>
+                <span className="text-xs leading-relaxed text-[var(--color-studio-secondary)]">
+                  Official Instagram Login OAuth &amp; Meta Graph API v21.0
+                </span>
+              </div>
+            </div>
           </div>
 
-          <div className="flex flex-col gap-2.5 text-sm">
-            <h2 className="text-sm font-semibold text-primary">Workflows</h2>
-            <Link
-              to="/features/comment-to-dm"
-              className="text-secondary no-underline hover:text-primary"
-            >
-              Comment-to-DM
-            </Link>
-            <Link
-              to="/features/story-replies"
-              className="text-secondary no-underline hover:text-primary"
-            >
-              Story Replies &amp; DM Keywords
-            </Link>
-            <Link
-              to="/features/follow-gate"
-              className="text-secondary no-underline hover:text-primary"
-            >
-              2-Step Follow-Gate
-            </Link>
-            <Link
-              to="/features/scheduler"
-              className="text-secondary no-underline hover:text-primary"
-            >
-              Calendar &amp; Reel Scheduler
-            </Link>
-            <Link
-              to="/features/link-in-bio"
-              className="text-secondary no-underline hover:text-primary"
-            >
-              Link-in-Bio Studio
-            </Link>
-          </div>
-
-          <div className="flex flex-col gap-2.5 text-sm">
-            <h2 className="text-sm font-semibold text-primary">Product</h2>
-            <Link
-              to="/pricing"
-              className="text-secondary no-underline hover:text-primary"
-            >
-              Pricing ($0 and $29)
-            </Link>
-            <Link
-              to="/features"
-              className="text-secondary no-underline hover:text-primary"
-            >
-              All features
-            </Link>
-            <a
-              href={SIGNUP_URL}
-              className="text-secondary no-underline hover:text-primary"
-            >
-              Create free account
-            </a>
-            <a
-              href={LOGIN_URL}
-              className="text-secondary no-underline hover:text-primary"
-            >
-              Creator sign in
-            </a>
-          </div>
-
-          <div className="flex flex-col gap-2.5 text-sm">
-            <h2 className="text-sm font-semibold text-primary">Compliance</h2>
-            <Link
-              to="/privacy"
-              className="text-secondary no-underline hover:text-primary"
-            >
-              Privacy policy
-            </Link>
-            <Link
-              to="/terms"
-              className="text-secondary no-underline hover:text-primary"
-            >
-              Terms of service
-            </Link>
-            <a
-              href="mailto:support@sprintdm.site"
-              className="text-secondary no-underline hover:text-primary"
-            >
-              support@sprintdm.site
-            </a>
+          <div className="border-t border-[var(--color-studio-border)] pt-6 flex flex-col items-start justify-between gap-2 text-xs text-[var(--color-studio-secondary)] sm:flex-row sm:items-center">
+            <p>SprintDM on sprintdm.site</p>
+            <p>Built for Instagram creators and independent studios</p>
           </div>
         </div>
 
-        <div className="site-container mt-10 flex flex-col items-start justify-between gap-3 border-t border-border pt-6 text-xs text-secondary sm:flex-row sm:items-center">
-          <p>SprintDM on sprintdm.site</p>
-          <p>Official Instagram Login OAuth and Meta Graph API webhooks</p>
+        {/* Monumental edge-to-edge closing wordmark */}
+        <div className="site-container mt-6 pb-2" aria-hidden="true">
+          <p className="footer-giant-wordmark">sprintdm</p>
         </div>
       </footer>
     </div>

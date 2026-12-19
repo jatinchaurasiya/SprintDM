@@ -187,9 +187,9 @@ export function PricingPage() {
 
         <section className="flex flex-col gap-4">
           <h2 className="site-section-h2">Pricing questions</h2>
-          <div className="flex flex-col gap-3">
+          <div>
             {PRICING_FAQS.map((faq) => (
-              <details key={faq.question} className="site-faq-item group">
+              <details key={faq.question} className="site-faq-row group">
                 <summary className="site-faq-summary">
                   <span>{faq.question}</span>
                   <ChevronDown
@@ -198,9 +198,9 @@ export function PricingPage() {
                     aria-hidden="true"
                   />
                 </summary>
-                <div className="border-t border-border px-5 py-4 text-sm leading-relaxed text-secondary">
+                <p className="pb-5 pr-8 text-sm leading-relaxed text-secondary">
                   {faq.answer}
-                </div>
+                </p>
               </details>
             ))}
           </div>

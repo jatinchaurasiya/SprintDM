@@ -8,16 +8,21 @@ import {
   resolveBioRenderTokens,
   type BioThemePresetId,
 } from '@sprintdm/shared';
+import { IphoneMockup } from './IphoneMockup';
+import { useScrollReveal } from '../lib/useScrollReveal';
 
 const SAMPLE_LINKS = [
-  { title: 'Creator Reel Hook Guide', subtitle: 'Free Notion checklist' },
-  { title: 'Lightroom Studio Presets', subtitle: '12 mobile DNG profiles' },
-  { title: 'Book 1-on-1 Portfolio Review', subtitle: '30 min video call' },
-  { title: 'Weekly Design Dispatch', subtitle: 'Sunday notes' },
+  { title: 'Creator Reel Hook Guide' },
+  { title: 'Lightroom Studio Presets' },
+  { title: 'Book Portfolio Review' },
+  { title: 'Weekly Design Dispatch' },
 ] as const;
 
 export function BioStudioShowcase() {
-  const [presetId, setPresetId] = useState<BioThemePresetId>('vinyl');
+  const [presetId, setPresetId] = useState<BioThemePresetId>('editorial');
+  const [avatarFailed, setAvatarFailed] = useState(false);
+  const { ref, revealed } = useScrollReveal<HTMLElement>();
+
   const tokens = resolveBioRenderTokens({ preset: presetId });
   const layout = tokens.layoutStyle;
 
@@ -35,21 +40,15 @@ export function BioStudioShowcase() {
           ? 'bio-pattern-zine'
           : '';
 
-  const previewSurfaceStyle: CSSProperties = {
-    backgroundColor: tokens.bg,
-    color: tokens.text,
-    fontFamily: tokens.bodyFont,
-  };
-
   function getLinkCardStyle(idx: number): CSSProperties {
     const base: CSSProperties = {
       display: 'flex',
       alignItems: 'center',
       justifyContent: 'space-between',
-      gap: '0.75rem',
-      minHeight: '2.75rem',
-      padding: '0.625rem 0.875rem',
-      fontSize: '0.8125rem',
+      gap: '0.625rem',
+      minHeight: '2.6rem',
+      padding: '0.55rem 0.85rem',
+      fontSize: '0.78rem',
       fontWeight: 600,
     };
 
@@ -76,7 +75,7 @@ export function BioStudioShowcase() {
       return {
         ...base,
         borderRadius: 999,
-        padding: '0.45rem 0.875rem 0.45rem 0.45rem',
+        padding: '0.4rem 0.8rem 0.4rem 0.4rem',
         backgroundColor: tokens.card,
         color: tokens.buttonText,
         border: '1px solid var(--color-bio-vinyl-border)',
@@ -112,16 +111,21 @@ export function BioStudioShowcase() {
   }
 
   return (
-    <section className="border-t border-border bg-surface py-16 md:py-24">
+    <section
+      ref={ref}
+      className={`reveal-block border-t border-border bg-surface py-20 md:py-28 ${
+        revealed ? 'is-revealed' : ''
+      }`}
+    >
       <div className="site-container">
-        <div className="site-studio-panel grid grid-cols-1 gap-8 p-6 md:p-10 lg:grid-cols-12 lg:items-center">
-          <div className="flex flex-col gap-6 lg:col-span-7">
+        <div className="site-studio-panel grid grid-cols-1 gap-10 p-7 md:p-12 lg:grid-cols-12 lg:items-center">
+          <div className="flex flex-col gap-7 lg:col-span-7">
             <div className="max-w-xl">
               <h2 className="site-section-h2">
                 Your Link-in-Bio at sprintdm.site/@username
               </h2>
               <p className="mt-3 text-base leading-relaxed text-[var(--color-studio-secondary)]">
-                Skip separate link-in-bio subscriptions. Choose from twelve curated visual themes across editorial templates and minimal systems, served from the edge with real-time click analytics.
+                Skip paying separately for a bio link tool. Switch between twelve distinct themes—editorial templates and minimal systems—served from the edge with click analytics built in.
               </p>
             </div>
 
@@ -132,12 +136,11 @@ export function BioStudioShowcase() {
               <div className="flex flex-wrap gap-2">
                 {BIO_TEMPLATE_PRESET_IDS.map((id) => {
                   const preset = BIO_THEME_PRESETS[id];
-                  const active = presetId === id;
                   return (
                     <button
                       key={id}
                       type="button"
-                      aria-pressed={active}
+                      aria-pressed={presetId === id}
                       onClick={() => setPresetId(id)}
                       className="site-studio-chip"
                     >
@@ -161,12 +164,11 @@ export function BioStudioShowcase() {
               <div className="flex flex-wrap gap-2">
                 {BIO_MINIMAL_PRESET_IDS.map((id) => {
                   const preset = BIO_THEME_PRESETS[id];
-                  const active = presetId === id;
                   return (
                     <button
                       key={id}
                       type="button"
-                      aria-pressed={active}
+                      aria-pressed={presetId === id}
                       onClick={() => setPresetId(id)}
                       className="site-studio-chip"
                     >
@@ -185,87 +187,92 @@ export function BioStudioShowcase() {
               </div>
             </div>
 
-            <div className="grid grid-cols-1 gap-4 pt-2 sm:grid-cols-2 sm:items-center">
-              <ul className="flex flex-col gap-2 text-sm text-[var(--color-studio-secondary)]">
-                <li className="flex items-center gap-2">
-                  <Check size={15} className="shrink-0 text-[var(--color-text-accent)]" aria-hidden="true" />
-                  <span>Up to 20 action links and 13 social platforms</span>
-                </li>
-                <li className="flex items-center gap-2">
-                  <Check size={15} className="shrink-0 text-[var(--color-text-accent)]" aria-hidden="true" />
-                  <span>Custom accent color tuning on Creator Unlimited</span>
-                </li>
-              </ul>
+            <ul className="flex flex-wrap gap-x-6 gap-y-2 text-sm text-[var(--color-studio-secondary)]">
+              <li className="inline-flex items-center gap-2">
+                <Check size={15} className="shrink-0 text-[var(--color-text-accent)]" aria-hidden="true" />
+                <span>20 action links &amp; 13 social platforms</span>
+              </li>
+              <li className="inline-flex items-center gap-2">
+                <Check size={15} className="shrink-0 text-[var(--color-text-accent)]" aria-hidden="true" />
+                <span>Custom accent color tuning on Unlimited</span>
+              </li>
+            </ul>
 
-              <div className="site-studio-photo aspect-[4/3]">
-                <img
-                  src="/images/bio-materials-still.webp"
-                  alt="Tactile material swatches of matte vinyl, warm cotton paper, lavender linen, and smoked glass"
-                  width={1152}
-                  height={864}
-                  loading="lazy"
-                />
-                <div className="site-studio-photo-mask" aria-hidden="true" />
-              </div>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-3">
-              <Link to="/features/link-in-bio" className="site-btn-primary">
+            <div>
+              <Link to="/features/link-in-bio" className="site-btn-accent">
                 Explore Link-in-Bio Studio
                 <ArrowRight size={15} aria-hidden="true" />
               </Link>
             </div>
           </div>
 
+          {/* Real Machined Titanium iPhone 16 Pro showcasing live Link-in-Bio theme */}
           <div className="lg:col-span-5">
-            <div className="mx-auto max-w-[21rem]">
+            <IphoneMockup
+              ariaLabel="Live Link-in-Bio preview inside titanium iPhone 16 Pro"
+              maxWidth={292}
+              height={512}
+              screenBg={tokens.bg}
+              screenText={tokens.text}
+            >
               <div
-                className={`bio-frame-card overflow-hidden rounded-[2rem] border ${surfacePatternClass}`}
-                style={{
-                  borderColor: 'var(--color-studio-border)',
-                  ...previewSurfaceStyle,
-                }}
+                className={`flex flex-1 flex-col overflow-hidden ${surfacePatternClass}`}
+                style={{ fontFamily: tokens.bodyFont, color: tokens.text }}
               >
                 <div
-                  className="flex items-center justify-between border-b px-4 py-2.5 text-xs"
-                  style={{ borderColor: hairline }}
+                  className="mx-3.5 mt-1 mb-2 rounded-full px-3 py-1 text-center font-mono-meta text-[10px]"
+                  style={{
+                    backgroundColor:
+                      tokens.colorScheme === 'dark'
+                        ? 'var(--color-bio-vinyl-border)'
+                        : 'var(--color-bio-zine-line)',
+                  }}
                 >
-                  <span className="font-mono-meta truncate">
-                    sprintdm.site/@priya.creates
-                  </span>
-                  <span className="font-medium opacity-75">{tokens.presetLabel}</span>
+                  sprintdm.site/@priya.creates
                 </div>
 
-                <div className="flex flex-col items-center gap-2 px-5 pt-6 pb-4 text-center">
-                  <span
-                    aria-hidden="true"
-                    className="flex h-14 w-14 items-center justify-center text-sm font-semibold"
-                    style={{
-                      borderRadius: tokens.avatarRadius,
-                      backgroundColor: tokens.accent,
-                      color: tokens.accentText,
-                    }}
-                  >
-                    PC
-                  </span>
+                <div className="flex flex-col items-center gap-1.5 px-5 pt-3 pb-3 text-center">
+                  {!avatarFailed ? (
+                    <img
+                      src="/images/creator-avatar.webp"
+                      alt="Priya Kapoor profile"
+                      width={56}
+                      height={56}
+                      onError={() => setAvatarFailed(true)}
+                      className="h-14 w-14 object-cover"
+                      style={{ borderRadius: tokens.avatarRadius }}
+                    />
+                  ) : (
+                    <span
+                      aria-hidden="true"
+                      className="flex h-14 w-14 items-center justify-center text-sm font-semibold"
+                      style={{
+                        borderRadius: tokens.avatarRadius,
+                        backgroundColor: tokens.accent,
+                        color: tokens.accentText,
+                      }}
+                    >
+                      PC
+                    </span>
+                  )}
                   <p
-                    className="mt-1 text-lg font-semibold leading-tight"
+                    className="mt-1 text-base font-semibold leading-tight"
                     style={{ fontFamily: tokens.headingFont }}
                   >
                     Priya Kapoor
                   </p>
-                  <p className="max-w-xs text-xs opacity-80">
-                    Short-form lighting notes, Lightroom packs, and creator systems
+                  <p className="max-w-[14rem] text-[11px] opacity-80">
+                    Lighting notes, presets, and creator systems
                   </p>
                 </div>
 
-                <div className="flex flex-col gap-2.5 px-5 pb-6">
+                <div className="flex flex-1 flex-col gap-2 px-4 pb-4">
                   {SAMPLE_LINKS.map((item, idx) => (
                     <div key={item.title} style={getLinkCardStyle(idx)}>
-                      <span className="flex min-w-0 items-center gap-2.5">
+                      <span className="flex min-w-0 items-center gap-2">
                         {layout === 'vinyl' && (
                           <span
-                            className="font-mono-meta inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[11px]"
+                            className="font-mono-meta inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[10px]"
                             style={{
                               backgroundColor: tokens.accent,
                               color: tokens.accentText,
@@ -276,23 +283,23 @@ export function BioStudioShowcase() {
                         )}
                         <span className="truncate">{item.title}</span>
                       </span>
-                      <ArrowUpRight size={14} className="shrink-0 opacity-75" aria-hidden="true" />
+                      <ArrowUpRight size={13} className="shrink-0 opacity-75" aria-hidden="true" />
                     </div>
                   ))}
                 </div>
 
                 <div
-                  className="flex items-center justify-center px-4 py-2.5 text-[11px] font-medium"
+                  className="mt-auto px-4 py-2 text-center text-[10px] font-medium"
                   style={{
                     backgroundColor: tokens.footerBg,
                     color: tokens.footerText,
                     borderTop: `1px solid ${hairline}`,
                   }}
                 >
-                  sprintdm.site/@priya.creates
+                  {tokens.presetLabel} theme
                 </div>
               </div>
-            </div>
+            </IphoneMockup>
           </div>
         </div>
       </div>
