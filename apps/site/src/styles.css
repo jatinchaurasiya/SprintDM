@@ -849,6 +849,88 @@ h4 {
   border-radius: 999px;
 }
 
+/* Scroll-driven sticky showcase tracks (desktop only; natural flow on mobile/tablet) */
+.scroll-story-track-5,
+.scroll-story-track-4 {
+  position: relative;
+}
+
+.scroll-story-sticky {
+  position: relative;
+}
+
+@media (min-width: 1024px) {
+  .scroll-story-track-5 {
+    height: clamp(185rem, 340vh, 225rem);
+  }
+
+  .scroll-story-track-4 {
+    height: clamp(145rem, 285vh, 190rem);
+  }
+
+  .scroll-story-sticky {
+    position: sticky;
+    top: 4.9rem;
+    height: calc(100svh - 5.5rem);
+    min-height: 36rem;
+    display: flex;
+    align-items: center;
+  }
+}
+
+/* Continuous vertical scroll indicator for the DM playbook rail */
+.scroll-vertical-track {
+  position: absolute;
+  left: 0.2rem;
+  top: 0.6rem;
+  bottom: 0.6rem;
+  width: 2.5px;
+  border-radius: 9999px;
+  background-color: var(--color-border-emphasized);
+  overflow: hidden;
+}
+
+.scroll-vertical-fill {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: 9999px;
+  transform-origin: top center;
+  background-color: var(--color-accent);
+}
+
+/* Playbook scroll step cards */
+.scenario-step-card {
+  position: relative;
+  display: block;
+  width: 100%;
+  padding: 0.85rem 1rem;
+  border-radius: var(--radius-element);
+  border: 1px solid transparent;
+  background-color: transparent;
+  text-align: left;
+  cursor: pointer;
+  opacity: 0.56;
+  transition: opacity 180ms var(--ease-editorial), border-color 180ms var(--ease-editorial);
+}
+
+.scenario-step-card:hover {
+  opacity: 0.88;
+}
+
+.scenario-step-card.is-active {
+  opacity: 1;
+}
+
+.scenario-step-active-bg {
+  position: absolute;
+  inset: 0;
+  border-radius: var(--radius-element);
+  background-color: var(--color-background-surface);
+  border: 1.5px solid var(--color-accent);
+  box-shadow: var(--color-card-shadow);
+}
+
 /* Scenario selector controls */
 .scenario-rail-btn {
   display: flex;
@@ -1114,6 +1196,7 @@ h4 {
   .scenario-rail-btn,
   .site-studio-chip,
   .site-pill-tab,
+  .scenario-step-card,
   .reveal-block {
     transition: none;
   }

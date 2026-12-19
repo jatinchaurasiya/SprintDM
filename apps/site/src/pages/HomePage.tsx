@@ -237,18 +237,8 @@ export function HomePage() {
         </div>
       </section>
 
-      {/* 2. Interactive Titanium iPhone 16 Pro Live Demo Stage */}
-      <motion.section
-        initial={{ opacity: 1, y: 16 }}
-        whileInView={{ opacity: 1, y: 0 }}
-        viewport={{ once: true, amount: 0.12 }}
-        transition={{ duration: 0.48, ease: [0.22, 1, 0.36, 1] }}
-        className="border-b border-border bg-body py-20 md:py-24"
-      >
-        <div className="site-container">
-          <SitePhoneSimulator />
-        </div>
-      </motion.section>
+      {/* 2. Scroll-Driven Interactive Titanium iPhone 16 Pro Stage */}
+      <SitePhoneSimulator />
 
       {/* 3. Light-Mode 14s Launch Film Showcase */}
       <motion.section

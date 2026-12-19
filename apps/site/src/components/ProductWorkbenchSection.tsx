@@ -1,6 +1,14 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { AnimatePresence, motion } from 'framer-motion';
+import {
+  AnimatePresence,
+  motion,
+  useMotionValueEvent,
+  useReducedMotion,
+  useScroll,
+  useSpring,
+  useTransform,
+} from 'framer-motion';
 import {
   ArrowRight,
   BarChart3,
@@ -21,6 +29,7 @@ type WorkbenchTab = 'dashboard' | 'calendar' | 'scheduler' | 'analytics';
 
 const WORKBENCH_TABS: Array<{
   id: WorkbenchTab;
+  step: string;
   label: string;
   headline: string;
   description: string;
@@ -31,6 +40,7 @@ const WORKBENCH_TABS: Array<{
 }> = [
   {
     id: 'dashboard',
+    step: '01',
     label: 'Overview & Rules',
     headline: 'Every DM, follow check, and email lead in one view',
     description:
@@ -46,6 +56,7 @@ const WORKBENCH_TABS: Array<{
   },
   {
     id: 'calendar',
+    step: '02',
     label: 'Content Calendar',
     headline: 'Plan the whole month and tie rules directly to posts',
     description:
@@ -61,6 +72,7 @@ const WORKBENCH_TABS: Array<{
   },
   {
     id: 'scheduler',
+    step: '03',
     label: 'Reel Scheduler',
     headline: 'Upload once, attach a DM rule, and auto-publish',
     description:
@@ -76,6 +88,7 @@ const WORKBENCH_TABS: Array<{
   },
   {
     id: 'analytics',
+    step: '04',
     label: 'Analytics',
     headline: 'Know which Reel actually drove clicks and followers',
     description:
@@ -92,135 +105,226 @@ const WORKBENCH_TABS: Array<{
 ];
 
 export function ProductWorkbenchSection() {
-  const [activeTab, setActiveTab] = useState<WorkbenchTab>('calendar');
-  const current = WORKBENCH_TABS.find((t) => t.id === activeTab) ?? WORKBENCH_TABS[0]!;
+  const trackRef = useRef<HTMLElement | null>(null);
+  const reducedMotion = useReducedMotion();
+  const [activeIndex, setActiveIndex] = useState(0);
+
+  const current = WORKBENCH_TABS[activeIndex] ?? WORKBENCH_TABS[0]!;
+
+  const { scrollYProgress } = useScroll({
+    target: trackRef,
+    offset: ['start start', 'end end'],
+  });
+
+  const smoothProgress = useSpring(scrollYProgress, {
+    stiffness: 220,
+    damping: 32,
+    mass: 0.4,
+  });
+
+  const frameY = useTransform(smoothProgress, [0, 0.5, 1], reducedMotion ? [0, 0, 0] : [12, 0, -10]);
+  const frameScale = useTransform(
+    smoothProgress,
+    [0, 0.14, 0.86, 1],
+    reducedMotion ? [1, 1, 1, 1] : [0.985, 1, 1, 0.99]
+  );
+
+  useMotionValueEvent(scrollYProgress, 'change', (latest) => {
+    if (typeof window === 'undefined' || window.innerWidth < 1024) return;
+    const count = WORKBENCH_TABS.length;
+    const nextIdx = Math.min(count - 1, Math.max(0, Math.floor(latest * count)));
+    if (nextIdx !== activeIndex) {
+      setActiveIndex(nextIdx);
+    }
+  });
+
+  function scrollToTab(index: number) {
+    setActiveIndex(index);
+    if (typeof window === 'undefined' || window.innerWidth < 1024) return;
+    const el = trackRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    const docTop = rect.top + window.scrollY;
+    const scrollable = Math.max(0, el.offsetHeight - window.innerHeight);
+    const targetFrac = (index + 0.5) / WORKBENCH_TABS.length;
+    const targetY = docTop + targetFrac * scrollable;
+    window.scrollTo({
+      top: targetY,
+      behavior: reducedMotion ? 'auto' : 'smooth',
+    });
+  }
 
   return (
-    <motion.section
-      initial={{ opacity: 0, y: 20 }}
-      whileInView={{ opacity: 1, y: 0 }}
-      viewport={{ once: true, amount: 0.12 }}
-      transition={{ duration: 0.5, ease: [0.22, 1, 0.36, 1] }}
-      className="border-t border-border bg-body py-20 md:py-28"
+    <section
+      id="workspace"
+      ref={trackRef}
+      aria-label="Inside the SprintDM workspace"
+      className="scroll-story-track-4 border-t border-border bg-body"
     >
-      <div className="site-container flex flex-col gap-10">
-        <div className="flex flex-col justify-between gap-5 md:flex-row md:items-end">
-          <div className="max-w-2xl">
-            <h2 className="site-section-h2">
-              Built for creators, not flow-builder engineers
-            </h2>
-            <p className="mt-3 text-base leading-relaxed text-secondary">
-              Replace bloated node trees with clear automation rules, a real Content Calendar, Reel scheduling, and built-in analytics—all backed by official Meta Instagram Login.
-            </p>
-          </div>
-          <Link to="/features" className="site-btn-secondary site-btn-compact w-fit shrink-0">
-            Explore all features
-            <ArrowRight size={15} aria-hidden="true" />
-          </Link>
-        </div>
-
-        <div className="flex flex-col gap-6">
-          <div
-            role="tablist"
-            aria-label="Inside the SprintDM workspace"
-            className="site-pill-segment w-fit max-w-full flex-wrap"
-          >
-            {WORKBENCH_TABS.map((tab) => {
-              const Icon = tab.icon;
-              const selected = activeTab === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={selected}
-                  onClick={() => setActiveTab(tab.id)}
-                  className="site-pill-tab relative inline-flex items-center gap-2 px-4 py-2"
-                >
-                  {selected && (
-                    <motion.span
-                      layoutId="workbench-active-pill"
-                      transition={{ type: 'spring', stiffness: 420, damping: 34 }}
-                      className="absolute inset-0 rounded-full bg-surface shadow-sm"
-                      aria-hidden="true"
-                    />
-                  )}
-                  <Icon size={15} strokeWidth={1.7} className="relative z-10" aria-hidden="true" />
-                  <span className="relative z-10">{tab.label}</span>
-                </button>
-              );
-            })}
+      <div className="scroll-story-sticky">
+        <div className="site-container flex flex-col gap-6 py-16 lg:gap-7 lg:py-0">
+          {/* Compact header aligned with floating pill nav clearance */}
+          <div className="flex flex-col justify-between gap-4 md:flex-row md:items-end">
+            <div className="max-w-2xl">
+              <h2 className="site-section-h2">
+                Built for creators, not flow-builder engineers
+              </h2>
+              <p className="mt-2.5 text-sm leading-relaxed text-secondary md:text-base">
+                Scroll to tour the whole workspace—clear rules, a real Content Calendar, Reel scheduling, and built-in analytics backed by official Meta Instagram Login.
+              </p>
+            </div>
+            <Link to="/features" className="site-btn-secondary site-btn-compact w-fit shrink-0">
+              Explore all features
+              <ArrowRight size={15} aria-hidden="true" />
+            </Link>
           </div>
 
-          <AnimatePresence mode="wait">
-            <motion.div
-              key={current.id}
-              role="tabpanel"
-              initial={{ opacity: 0, y: 12 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -8 }}
-              transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
-              className="grid grid-cols-1 gap-8 lg:grid-cols-12 lg:items-center"
+          {/* Clickable chapter rail with live scroll-synced fill bar */}
+          <div className="flex flex-col gap-2">
+            <div
+              role="tablist"
+              aria-label="Inside the SprintDM workspace"
+              className="flex w-fit max-w-full items-center gap-1 overflow-x-auto rounded-full border border-border bg-elevated p-1"
             >
-              <div className="flex flex-col gap-5 lg:col-span-4">
-                <h3 className="text-2xl font-semibold leading-snug text-primary">
-                  {current.headline}
-                </h3>
-                <p className="text-sm leading-relaxed text-secondary">
-                  {current.description}
-                </p>
-                <ul className="flex flex-col gap-3 border-t border-border pt-4 text-sm text-secondary">
-                  {current.bullets.map((b) => (
-                    <li key={b} className="flex items-start gap-2.5">
-                      <Check
-                        size={15}
-                        className="mt-0.5 shrink-0 text-[var(--color-text-accent)]"
+              {WORKBENCH_TABS.map((tab, idx) => {
+                const Icon = tab.icon;
+                const selected = activeIndex === idx;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={selected}
+                    onClick={() => scrollToTab(idx)}
+                    className="site-pill-tab relative inline-flex shrink-0 items-center gap-2 px-3.5 py-2 md:px-4"
+                  >
+                    {selected && (
+                      <motion.span
+                        layoutId="workbench-active-pill"
+                        transition={{ type: 'spring', stiffness: 420, damping: 34 }}
+                        className="absolute inset-0 rounded-full bg-surface shadow-sm"
                         aria-hidden="true"
                       />
-                      <span>{b}</span>
-                    </li>
-                  ))}
-                </ul>
-                <div className="flex flex-wrap items-center gap-x-5 gap-y-2 pt-2 text-xs text-secondary">
-                  <span className="inline-flex items-center gap-1.5">
-                    <ShieldCheck
-                      size={14}
-                      className="text-[var(--color-text-accent)]"
+                    )}
+                    <Icon
+                      size={15}
+                      strokeWidth={1.7}
+                      className="relative z-10"
                       aria-hidden="true"
                     />
-                    <span className="tabular-nums">
-                      {META_PRIVATE_REPLY_HOURLY_SAFE_LIMIT} DMs/hr safe pacing
-                    </span>
-                  </span>
-                  <span className="inline-flex items-center gap-1.5">
-                    <Repeat
-                      size={14}
-                      className="text-[var(--color-text-accent)]"
-                      aria-hidden="true"
-                    />
-                    <span className="tabular-nums">
-                      {META_PUBLIC_REPLY_HOURLY_SAFE_LIMIT} public replies/hr
-                    </span>
-                  </span>
-                </div>
-              </div>
+                    <span className="relative z-10">{tab.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
 
-              <div className="lg:col-span-8">
-                <div className="workbench-screen-frame">
-                  <img
-                    src={current.image}
-                    alt={current.alt}
-                    width={1440}
-                    height={820}
-                    loading="lazy"
-                    className="block h-auto w-full"
+          {/* Main split stage: narrative left + pinned layered screenshot stack right */}
+          <div className="grid grid-cols-1 gap-8 lg:grid-cols-12 lg:items-center">
+            <div className="lg:col-span-4">
+              <AnimatePresence mode="wait">
+                <motion.div
+                  key={current.id}
+                  role="tabpanel"
+                  initial={{ opacity: 0, y: reducedMotion ? 0 : 14 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: reducedMotion ? 0 : -10 }}
+                  transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
+                  className="flex flex-col gap-4"
+                >
+                  <div className="flex items-center gap-2.5">
+                    <span className="font-mono-meta text-xs font-semibold text-[var(--color-text-accent)]">
+                      {current.step} / 0{WORKBENCH_TABS.length}
+                    </span>
+                    <span className="h-px flex-1 bg-border" aria-hidden="true" />
+                  </div>
+                  <h3 className="text-2xl font-semibold leading-snug text-primary">
+                    {current.headline}
+                  </h3>
+                  <p className="text-sm leading-relaxed text-secondary">
+                    {current.description}
+                  </p>
+                  <ul className="flex flex-col gap-2.5 border-t border-border pt-4 text-sm text-secondary">
+                    {current.bullets.map((b) => (
+                      <li key={b} className="flex items-start gap-2.5">
+                        <Check
+                          size={15}
+                          className="mt-0.5 shrink-0 text-[var(--color-text-accent)]"
+                          aria-hidden="true"
+                        />
+                        <span>{b}</span>
+                      </li>
+                    ))}
+                  </ul>
+                  <div className="flex flex-wrap items-center gap-x-5 gap-y-2 pt-1 text-xs text-secondary">
+                    <span className="inline-flex items-center gap-1.5">
+                      <ShieldCheck
+                        size={14}
+                        className="text-[var(--color-text-accent)]"
+                        aria-hidden="true"
+                      />
+                      <span className="tabular-nums">
+                        {META_PRIVATE_REPLY_HOURLY_SAFE_LIMIT} DMs/hr safe pacing
+                      </span>
+                    </span>
+                    <span className="inline-flex items-center gap-1.5">
+                      <Repeat
+                        size={14}
+                        className="text-[var(--color-text-accent)]"
+                        aria-hidden="true"
+                      />
+                      <span className="tabular-nums">
+                        {META_PUBLIC_REPLY_HOURLY_SAFE_LIMIT} public replies/hr
+                      </span>
+                    </span>
+                  </div>
+                </motion.div>
+              </AnimatePresence>
+            </div>
+
+            <motion.div
+              style={{ y: frameY, scale: frameScale }}
+              className="lg:col-span-8"
+            >
+              <div className="workbench-screen-frame relative aspect-[1440/820]">
+                {WORKBENCH_TABS.map((tab, idx) => {
+                  const isActive = activeIndex === idx;
+                  return (
+                    <motion.img
+                      key={tab.id}
+                      src={tab.image}
+                      alt={tab.alt}
+                      width={1440}
+                      height={820}
+                      loading={idx === 0 ? 'eager' : 'lazy'}
+                      initial={false}
+                      animate={{
+                        opacity: isActive ? 1 : 0,
+                        y: reducedMotion ? 0 : isActive ? 0 : idx < activeIndex ? -14 : 16,
+                        scale: reducedMotion ? 1 : isActive ? 1 : 0.985,
+                      }}
+                      transition={{ duration: 0.34, ease: [0.22, 1, 0.36, 1] }}
+                      aria-hidden={!isActive}
+                      className="pointer-events-none absolute inset-0 h-full w-full object-cover"
+                    />
+                  );
+                })}
+
+                {/* Continuous scroll-scrubbed hairline progress bar on desktop */}
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-x-0 bottom-0 hidden h-[3px] bg-black/5 lg:block"
+                >
+                  <motion.span
+                    className="block h-full origin-left bg-[var(--color-accent)]"
+                    style={{ scaleX: smoothProgress }}
                   />
                 </div>
               </div>
             </motion.div>
-          </AnimatePresence>
+          </div>
         </div>
       </div>
-    </motion.section>
+    </section>
   );
 }
