@@ -617,6 +617,32 @@ describe('P2 production hardening suite', () => {
     expect(listBody.posts[0]).not.toHaveProperty('r2KeysJson');
     expect(listBody.posts[0]).not.toHaveProperty('metaCreationId');
     expect(listBody.posts[0]).not.toHaveProperty('userId');
+    expect(listBody.posts[0]?.mediaUrls).toEqual([
+      `https://media.sprintdm.site/${attachedKey}`,
+    ]);
+
+    await db.insert(schema.scheduledPosts).values({
+      id: 'sp_pub',
+      userId: u1,
+      igAccountId: 'a1',
+      mediaType: 'IMAGE',
+      r2KeysJson: JSON.stringify([`uploads/${u1}/published.jpg`]),
+      caption: 'done',
+      scheduledAt: now - 60_000,
+      status: 'published',
+      igMediaId: 'ig_media_1',
+      createdAt: now,
+      updatedAt: now,
+    });
+    const listRes2 = await app.request('/api/scheduler', {
+      headers: { Cookie: c1 },
+    });
+    expect(listRes2.status).toBe(200);
+    const listBody2 = (await listRes2.json()) as {
+      posts: Array<{ id: string; mediaUrls: string[] }>;
+    };
+    const pubPost = listBody2.posts.find((p) => p.id === 'sp_pub');
+    expect(pubPost?.mediaUrls).toEqual([]);
 
     const delPubRes = await app.request('/api/scheduler/sp_1', {
       method: 'DELETE',

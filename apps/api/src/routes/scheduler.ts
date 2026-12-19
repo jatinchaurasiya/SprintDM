@@ -29,12 +29,27 @@ function parseR2Keys(json: string): string[] {
     : [];
 }
 
-function serializeScheduledPost(p: typeof scheduledPosts.$inferSelect) {
+function serializeScheduledPost(
+  p: typeof scheduledPosts.$inferSelect,
+  r2PublicBaseUrl?: string,
+) {
+  const r2Keys = parseR2Keys(p.r2KeysJson);
+  const cleanBase = r2PublicBaseUrl?.trim().replace(/\/$/, '') ?? '';
+  const hasSafeBase =
+    cleanBase.startsWith('https://') || cleanBase.startsWith('http://');
+  const mediaUrls =
+    hasSafeBase && p.status !== 'published'
+      ? r2Keys
+          .filter((k) => k.startsWith('uploads/') && !k.includes('..'))
+          .map((k) => `${cleanBase}/${k}`)
+      : [];
+
   return {
     id: p.id,
     igAccountId: p.igAccountId,
     mediaType: p.mediaType,
-    r2Keys: parseR2Keys(p.r2KeysJson),
+    r2Keys,
+    mediaUrls,
     caption: p.caption,
     scheduledAt: p.scheduledAt,
     status: p.status,
@@ -77,8 +92,9 @@ schedulerRoutes.get('/', async (c) => {
         .where(eq(scheduledPosts.userId, userId))
         .orderBy(desc(scheduledPosts.scheduledAt));
 
+  const r2PublicBaseUrl = c.get('config').r2PublicBaseUrl;
   return c.json({
-    posts: rows.map(serializeScheduledPost),
+    posts: rows.map((row) => serializeScheduledPost(row, r2PublicBaseUrl)),
   });
 });
 
@@ -313,7 +329,7 @@ schedulerRoutes.post(
 
     return c.json(
       {
-        post: serializeScheduledPost(created!),
+        post: serializeScheduledPost(created!, c.get('config').r2PublicBaseUrl),
       },
       201,
     );

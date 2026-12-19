@@ -1,7 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router-dom';
-import { Calendar, CalendarDays, Trash2 } from 'lucide-react';
+import { Calendar, CalendarDays, Eye, Trash2 } from 'lucide-react';
 import { Card } from '@astryxdesign/core/Card';
 import { Heading } from '@astryxdesign/core/Heading';
 import { Text } from '@astryxdesign/core/Text';
@@ -27,15 +27,35 @@ import { HStack } from '@astryxdesign/core/HStack';
 import { List, ListItem } from '@astryxdesign/core/List';
 import { apiFetch, type AuthMeResponse } from '../lib/api';
 import { QueryError } from '../components/QueryError';
+import {
+  formatAspectRatioLabel,
+  formatDuration,
+  formatFileSize,
+  getSchedulerMediaWarning,
+  InstagramPostPreview,
+  type InstagramGridItem,
+  type InstagramMediaMeta,
+  type InstagramPostPreviewView,
+} from '../components/InstagramPostPreview';
 
 interface ScheduledPost {
   id: string;
   mediaType: 'IMAGE' | 'REELS' | 'CAROUSEL';
+  mediaUrls?: string[];
   caption: string;
   scheduledAt: number;
   status: string;
+  igMediaId?: string | null;
   autoAttachRuleId?: string | null;
   errorMessage: string | null;
+}
+
+interface IgMediaItem {
+  id: string;
+  caption?: string;
+  media_type: 'IMAGE' | 'VIDEO' | 'CAROUSEL_ALBUM';
+  media_url?: string;
+  thumbnail_url?: string;
 }
 
 interface AttachableRule {
@@ -81,6 +101,30 @@ export function SchedulerPage({
   const [dateTime, setDateTime] = useState('');
   const [autoAttachRuleId, setAutoAttachRuleId] = useState('none');
   const [file, setFile] = useState<File | null>(null);
+  const [filePreviewUrl, setFilePreviewUrl] = useState<string | null>(null);
+  const [mediaMeta, setMediaMeta] = useState<InstagramMediaMeta | null>(null);
+  const [previewView, setPreviewView] = useState<InstagramPostPreviewView>('reel');
+  const [previewTarget, setPreviewTarget] = useState<ScheduledPost | null>(null);
+  const [queuePreviewView, setQueuePreviewView] =
+    useState<InstagramPostPreviewView>('reel');
+
+  useEffect(() => {
+    if (!file) {
+      setFilePreviewUrl(null);
+      setMediaMeta(null);
+      return;
+    }
+    const url = URL.createObjectURL(file);
+    setFilePreviewUrl(url);
+    setMediaMeta(null);
+    return () => {
+      URL.revokeObjectURL(url);
+    };
+  }, [file]);
+
+  useEffect(() => {
+    setPreviewTarget(null);
+  }, [selectedAccountId]);
 
   useEffect(() => {
     const requestedDate = searchParams.get('date');
@@ -110,6 +154,104 @@ export function SchedulerPage({
       ),
     enabled: Boolean(selectedAccountId),
   });
+
+  const { data: igMediaData, isLoading: igMediaLoading } = useQuery({
+    queryKey: ['ig-media', selectedAccountId],
+    queryFn: () =>
+      apiFetch<{ media: IgMediaItem[] }>(
+        `/api/ig/accounts/${encodeURIComponent(selectedAccountId)}/media`,
+      ),
+    enabled: Boolean(selectedAccountId),
+    retry: 1,
+  });
+
+  const activeAccount = useMemo(
+    () => me.igAccounts.find((a) => a.id === selectedAccountId) ?? null,
+    [me.igAccounts, selectedAccountId],
+  );
+
+  const ruleNameById = useMemo(
+    () => new Map((rulesData?.rules ?? []).map((r) => [r.id, r.name])),
+    [rulesData?.rules],
+  );
+
+  const igMediaById = useMemo(
+    () => new Map((igMediaData?.media ?? []).map((m) => [m.id, m])),
+    [igMediaData?.media],
+  );
+
+  const gridPosts = useMemo<InstagramGridItem[]>(
+    () =>
+      (igMediaData?.media ?? []).map((m) => ({
+        id: m.id,
+        mediaType: m.media_type,
+        thumbnailUrl: m.thumbnail_url || m.media_url,
+      })),
+    [igMediaData?.media],
+  );
+
+  const composerScheduledMs = useMemo(() => {
+    if (!dateTime) return null;
+    const parsed = new Date(dateTime).getTime();
+    return Number.isFinite(parsed) ? parsed : null;
+  }, [dateTime]);
+
+  const composerWarning = useMemo(
+    () =>
+      file ? getSchedulerMediaWarning(mediaType, mediaMeta, file.size) : null,
+    [file, mediaType, mediaMeta],
+  );
+
+  const composerSpecs = useMemo(() => {
+    if (!file) return '';
+    const parts: string[] = [];
+    if (mediaMeta && mediaMeta.width > 0 && mediaMeta.height > 0) {
+      parts.push(`${mediaMeta.width} × ${mediaMeta.height}`);
+      const ratioLabel = formatAspectRatioLabel(
+        mediaMeta.width,
+        mediaMeta.height,
+      );
+      if (ratioLabel) parts.push(ratioLabel);
+      if (typeof mediaMeta.durationSec === 'number') {
+        parts.push(formatDuration(mediaMeta.durationSec));
+      }
+    }
+    const sizeLabel = formatFileSize(file.size);
+    if (sizeLabel) parts.push(sizeLabel);
+    return parts.join(' · ');
+  }, [file, mediaMeta]);
+
+  const previewSubtitle =
+    previewView === 'grid'
+      ? 'Profile grid placement'
+      : previewView === 'reel'
+        ? 'Live Instagram Reel view'
+        : 'Live Instagram Feed view';
+
+  const queuePreviewMediaUrls = useMemo(() => {
+    if (!previewTarget) return [];
+    const liveIg = previewTarget.igMediaId
+      ? igMediaById.get(previewTarget.igMediaId)
+      : undefined;
+    if (previewTarget.status === 'published' && liveIg) {
+      const liveUrl = liveIg.media_url || liveIg.thumbnail_url;
+      return liveUrl ? [liveUrl] : [];
+    }
+    if (previewTarget.mediaUrls?.length) return previewTarget.mediaUrls;
+    if (liveIg) {
+      const liveUrl = liveIg.media_url || liveIg.thumbnail_url;
+      return liveUrl ? [liveUrl] : [];
+    }
+    return [];
+  }, [previewTarget, igMediaById]);
+
+  const queuePreviewGridPosts = useMemo(
+    () =>
+      previewTarget?.igMediaId
+        ? gridPosts.filter((item) => item.id !== previewTarget.igMediaId)
+        : gridPosts,
+    [gridPosts, previewTarget?.igMediaId],
+  );
 
   const { data, isLoading, isError, refetch } = useQuery({
     queryKey: ['scheduler', selectedAccountId],
@@ -252,127 +394,216 @@ export function SchedulerPage({
       </HStack>
 
       <Card padding={6}>
-        <VStack gap={5}>
-          <HStack gap={2} align="center">
-            <Calendar size={18} strokeWidth={1.5} />
-            <Heading level={2}>New scheduled post</Heading>
-          </HStack>
+        <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_324px] gap-6 items-start">
+          <VStack gap={5}>
+            <HStack gap={2} align="center">
+              <Calendar size={18} strokeWidth={1.5} />
+              <Heading level={2}>New scheduled post</Heading>
+            </HStack>
 
-          <Grid columns={{ minWidth: 300, max: 2 }} gap={4}>
-            <VStack gap={2}>
-              <Text type="label" weight="medium">
-                Media format
-              </Text>
+            <Grid columns={{ minWidth: 280, max: 2 }} gap={4}>
+              <VStack gap={2}>
+                <Text type="label" weight="medium">
+                  Media format
+                </Text>
+                <SegmentedControl
+                  label="Media format"
+                  layout="fill"
+                  value={mediaType}
+                  onChange={(val) => {
+                    const nextType = val as 'REELS' | 'IMAGE';
+                    setMediaType(nextType);
+                    setFile(null);
+                    setMediaMeta(null);
+                    setPreviewView((curr) =>
+                      curr === 'grid'
+                        ? 'grid'
+                        : nextType === 'REELS'
+                          ? 'reel'
+                          : 'feed',
+                    );
+                  }}
+                >
+                  <SegmentedControlItem value="REELS" label="Instagram Reel (MP4)" />
+                  <SegmentedControlItem value="IMAGE" label="Feed image (JPG / PNG)" />
+                </SegmentedControl>
+              </VStack>
+
+              <DateTimeInput
+                label="Publish date and time"
+                description="Local timezone — pick a date and choose or type a time"
+                isRequired
+                hasClear
+                presentation="adaptive-bottom-sheet"
+                timeOptionInterval={15}
+                placeholder="Pick date"
+                timePlaceholder="Pick time"
+                min={toLocalIsoDateTime(Date.now() - 60_000)}
+                value={(dateTime || undefined) as ISODateTimeString | undefined}
+                onChange={(val) => setDateTime(val ?? '')}
+                width="100%"
+              />
+            </Grid>
+
+            <FileInput
+              label="Media file"
+              description={
+                mediaType === 'REELS'
+                  ? 'MP4 or MOV video file for Instagram Reels'
+                  : 'JPG, PNG, or WebP image for feed post'
+              }
+              mode="dropzone"
+              accept={
+                mediaType === 'REELS'
+                  ? 'video/mp4,video/quicktime'
+                  : 'image/jpeg,image/png,image/webp'
+              }
+              maxSize={100 * 1024 * 1024}
+              value={file}
+              onChange={(nextFile) => {
+                const selected = Array.isArray(nextFile) ? nextFile[0] ?? null : nextFile;
+                setFile(selected);
+              }}
+              width="100%"
+            />
+
+            <TextArea
+              label="Caption and hashtags"
+              description={`${caption.length} / 2,200 characters`}
+              placeholder="Write your caption and the trigger keyword for comments"
+              rows={4}
+              value={caption}
+              onChange={(val) => setCaption(val.slice(0, 2200))}
+              width="100%"
+            />
+
+            <Selector
+              label="Auto-attach DM rule (optional)"
+              description="Automatically binds this comment automation rule the moment the post publishes"
+              value={autoAttachRuleId}
+              onChange={(val) => setAutoAttachRuleId(val || 'none')}
+              options={[
+                { value: 'none', label: 'None' },
+                ...(rulesData?.rules ?? [])
+                  .filter((r) => r.triggerType === 'comment')
+                  .map((r) => ({ value: r.id, label: r.name })),
+              ]}
+              width="100%"
+            />
+
+            {statusState && (
+              <Banner
+                status={statusState.kind}
+                role={statusState.kind === 'error' ? 'alert' : undefined}
+                title={
+                  statusState.kind === 'error'
+                    ? 'Scheduling failed'
+                    : statusState.kind === 'success'
+                      ? 'Post scheduled'
+                      : 'Uploading media'
+                }
+                description={statusState.text}
+              />
+            )}
+
+            {scheduleMutation.isPending && (
+              <ProgressBar
+                label="Uploading media"
+                isLabelHidden
+                isIndeterminate
+                variant="accent"
+              />
+            )}
+
+            <HStack>
+              <Button
+                variant="primary"
+                size="md"
+                isLoading={scheduleMutation.isPending}
+                label="Schedule post"
+                onClick={() => scheduleMutation.mutate()}
+              />
+            </HStack>
+          </VStack>
+
+          <VStack gap={3} align="center" className="self-start xl:sticky xl:top-6">
+            <VStack gap={2} width="100%" maxWidth={312}>
+              <HStack justify="between" align="center" width="100%">
+                <VStack gap={0.5}>
+                  <Text type="label" weight="medium">
+                    iPhone preview
+                  </Text>
+                  <Text type="supporting" color="secondary">
+                    {previewSubtitle}
+                  </Text>
+                </VStack>
+              </HStack>
+
               <SegmentedControl
-                label="Media format"
+                label="Instagram preview mode"
+                size="sm"
                 layout="fill"
-                value={mediaType}
-                onChange={(val) => {
-                  setMediaType(val as 'REELS' | 'IMAGE');
-                  setFile(null);
-                }}
+                value={
+                  previewView === 'reel' && mediaType !== 'REELS'
+                    ? 'feed'
+                    : previewView
+                }
+                onChange={(val) =>
+                  setPreviewView(val as InstagramPostPreviewView)
+                }
               >
-                <SegmentedControlItem value="REELS" label="Instagram Reel (MP4)" />
-                <SegmentedControlItem value="IMAGE" label="Feed image (JPG / PNG)" />
+                {mediaType === 'REELS' && (
+                  <SegmentedControlItem value="reel" label="Reel" />
+                )}
+                <SegmentedControlItem value="feed" label="Feed" />
+                <SegmentedControlItem value="grid" label="Grid" />
               </SegmentedControl>
             </VStack>
 
-            <DateTimeInput
-              label="Publish date and time"
-              description="Local timezone — pick a date and choose or type a time"
-              isRequired
-              hasClear
-              presentation="adaptive-bottom-sheet"
-              timeOptionInterval={15}
-              placeholder="Pick date"
-              timePlaceholder="Pick time"
-              min={toLocalIsoDateTime(Date.now() - 60_000)}
-              value={(dateTime || undefined) as ISODateTimeString | undefined}
-              onChange={(val) => setDateTime(val ?? '')}
-              width="100%"
-            />
-          </Grid>
-
-          <FileInput
-            label="Media file"
-            description={
-              mediaType === 'REELS'
-                ? 'MP4 or MOV video file for Instagram Reels'
-                : 'JPG, PNG, or WebP image for feed post'
-            }
-            mode="dropzone"
-            accept={
-              mediaType === 'REELS'
-                ? 'video/mp4,video/quicktime'
-                : 'image/jpeg,image/png,image/webp'
-            }
-            maxSize={100 * 1024 * 1024}
-            value={file}
-            onChange={(nextFile) => {
-              const selected = Array.isArray(nextFile) ? nextFile[0] ?? null : nextFile;
-              setFile(selected);
-            }}
-            width="100%"
-          />
-
-          <TextArea
-            label="Caption and hashtags"
-            description={`${caption.length} / 2,200 characters`}
-            placeholder="Write your caption and the trigger keyword for comments"
-            rows={3}
-            value={caption}
-            onChange={(val) => setCaption(val.slice(0, 2200))}
-            width="100%"
-          />
-
-          <Selector
-            label="Auto-attach DM rule (optional)"
-            description="Automatically binds this comment automation rule the moment the post publishes"
-            value={autoAttachRuleId}
-            onChange={(val) => setAutoAttachRuleId(val || 'none')}
-            options={[
-              { value: 'none', label: 'None' },
-              ...(rulesData?.rules ?? [])
-                .filter((r) => r.triggerType === 'comment')
-                .map((r) => ({ value: r.id, label: r.name })),
-            ]}
-            width="100%"
-          />
-
-          {statusState && (
-            <Banner
-              status={statusState.kind}
-              role={statusState.kind === 'error' ? 'alert' : undefined}
-              title={
-                statusState.kind === 'error'
-                  ? 'Scheduling failed'
-                  : statusState.kind === 'success'
-                    ? 'Post scheduled'
-                    : 'Uploading media'
+            <InstagramPostPreview
+              username={activeAccount?.username ?? ''}
+              accountName={me.user.name || activeAccount?.username || ''}
+              profilePicUrl={activeAccount?.profilePicUrl ?? null}
+              mediaType={mediaType}
+              mediaUrls={filePreviewUrl ? [filePreviewUrl] : []}
+              fileName={file?.name}
+              fileSizeBytes={file?.size}
+              caption={caption}
+              scheduledAtMs={composerScheduledMs}
+              autoAttachRuleName={
+                autoAttachRuleId !== 'none'
+                  ? ruleNameById.get(autoAttachRuleId) ?? null
+                  : null
               }
-              description={statusState.text}
+              view={previewView}
+              onViewChange={setPreviewView}
+              existingGridPosts={gridPosts}
+              isGridLoading={igMediaLoading}
+              onMediaMeta={setMediaMeta}
             />
-          )}
 
-          {scheduleMutation.isPending && (
-            <ProgressBar
-              label="Uploading media"
-              isLabelHidden
-              isIndeterminate
-              variant="accent"
-            />
-          )}
+            {composerSpecs && (
+              <Text
+                type="supporting"
+                color="secondary"
+                hasTabularNumbers
+                justify="center"
+              >
+                {composerSpecs}
+              </Text>
+            )}
 
-          <HStack>
-            <Button
-              variant="primary"
-              size="md"
-              isLoading={scheduleMutation.isPending}
-              label="Schedule post"
-              onClick={() => scheduleMutation.mutate()}
-            />
-          </HStack>
-        </VStack>
+            {composerWarning && (
+              <div className="w-full max-w-[312px]">
+                <Banner
+                  status="warning"
+                  title="Media check"
+                  description={composerWarning}
+                />
+              </div>
+            )}
+          </VStack>
+        </div>
       </Card>
 
       <Card padding={5}>
@@ -403,7 +634,12 @@ export function SchedulerPage({
                   { dateStyle: 'medium', timeStyle: 'short' },
                 );
                 const postKindLabel =
-                  post.mediaType === 'REELS' ? 'Instagram Reel' : 'Feed Image';
+                  post.mediaType === 'REELS'
+                    ? 'Instagram Reel'
+                    : post.mediaType === 'CAROUSEL'
+                      ? 'Carousel'
+                      : 'Feed Image';
+                const previewLabel = `Preview ${postKindLabel} scheduled for ${formattedWhen}`;
                 const cancelLabel = post.caption
                   ? `Cancel ${postKindLabel} scheduled for ${formattedWhen}: ${post.caption.slice(0, 30)}`
                   : `Cancel ${postKindLabel} scheduled for ${formattedWhen}`;
@@ -442,18 +678,32 @@ export function SchedulerPage({
                       </VStack>
                     }
                     endContent={
-                      post.status === 'scheduled' ? (
+                      <HStack gap={1} align="center">
                         <IconButton
                           variant="ghost"
                           size="sm"
-                          label={cancelLabel}
-                          icon={<Trash2 size={15} strokeWidth={1.5} />}
+                          label={previewLabel}
+                          icon={<Eye size={15} strokeWidth={1.5} />}
                           onClick={() => {
-                            setDeleteError(null);
-                            setCancelTarget(post);
+                            setQueuePreviewView(
+                              post.mediaType === 'REELS' ? 'reel' : 'feed',
+                            );
+                            setPreviewTarget(post);
                           }}
                         />
-                      ) : undefined
+                        {post.status === 'scheduled' && (
+                          <IconButton
+                            variant="ghost"
+                            size="sm"
+                            label={cancelLabel}
+                            icon={<Trash2 size={15} strokeWidth={1.5} />}
+                            onClick={() => {
+                              setDeleteError(null);
+                              setCancelTarget(post);
+                            }}
+                          />
+                        )}
+                      </HStack>
                     }
                   />
                 );
@@ -462,6 +712,89 @@ export function SchedulerPage({
           )}
         </VStack>
       </Card>
+
+      <Dialog
+        isOpen={Boolean(previewTarget)}
+        onOpenChange={(open) => {
+          if (!open) setPreviewTarget(null);
+        }}
+        purpose="info"
+        width={420}
+        maxHeight="92dvh"
+        padding={5}
+      >
+        {previewTarget && (
+          <VStack gap={4} align="center">
+            <DialogHeader
+              title="Instagram preview"
+              subtitle={`${
+                previewTarget.mediaType === 'REELS'
+                  ? 'Instagram Reel'
+                  : previewTarget.mediaType === 'CAROUSEL'
+                    ? 'Carousel'
+                    : 'Feed Image'
+              } · ${STATUS_LABELS[previewTarget.status] ?? previewTarget.status} · ${new Date(
+                previewTarget.scheduledAt,
+              ).toLocaleString(undefined, {
+                dateStyle: 'medium',
+                timeStyle: 'short',
+              })}`}
+              onOpenChange={(open) => {
+                if (!open) setPreviewTarget(null);
+              }}
+            />
+
+            <VStack gap={3} align="center" width="100%">
+              <SegmentedControl
+                label="Queued post preview mode"
+                size="sm"
+                layout="fill"
+                value={
+                  queuePreviewView === 'reel' &&
+                  previewTarget.mediaType !== 'REELS'
+                    ? 'feed'
+                    : queuePreviewView
+                }
+                onChange={(val) =>
+                  setQueuePreviewView(val as InstagramPostPreviewView)
+                }
+              >
+                {previewTarget.mediaType === 'REELS' && (
+                  <SegmentedControlItem value="reel" label="Reel" />
+                )}
+                <SegmentedControlItem value="feed" label="Feed" />
+                <SegmentedControlItem value="grid" label="Grid" />
+              </SegmentedControl>
+
+              <InstagramPostPreview
+                username={activeAccount?.username ?? ''}
+                accountName={me.user.name || activeAccount?.username || ''}
+                profilePicUrl={activeAccount?.profilePicUrl ?? null}
+                mediaType={previewTarget.mediaType}
+                mediaUrls={queuePreviewMediaUrls}
+                caption={previewTarget.caption}
+                scheduledAtMs={previewTarget.scheduledAt}
+                status={previewTarget.status}
+                autoAttachRuleName={
+                  previewTarget.autoAttachRuleId
+                    ? ruleNameById.get(previewTarget.autoAttachRuleId) ?? null
+                    : null
+                }
+                view={queuePreviewView}
+                onViewChange={setQueuePreviewView}
+                existingGridPosts={queuePreviewGridPosts}
+                isGridLoading={igMediaLoading}
+              />
+
+              {previewTarget.status === 'failed' && previewTarget.errorMessage && (
+                <Text type="supporting" color="secondary" justify="center">
+                  {previewTarget.errorMessage}
+                </Text>
+              )}
+            </VStack>
+          </VStack>
+        )}
+      </Dialog>
 
       <Dialog
         isOpen={Boolean(cancelTarget)}
