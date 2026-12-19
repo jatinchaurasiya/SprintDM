@@ -8,12 +8,13 @@
     "build": "tsc -p tsconfig.json && vite build --outDir dist-client && vite build --ssr src/entry-server.tsx --outDir dist-server && node scripts/prerender.mjs",
     "preview": "vite preview --port 4321",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "node scripts/verify-seo.mjs"
+    "test": "node scripts/verify-seo.mjs && node scripts/verify-no-leaks.mjs"
   },
   "dependencies": {
     "@astryxdesign/core": "^0.7.22",
     "@astryxdesign/theme-neutral": "^0.7.22",
     "@sprintdm/shared": "workspace:*",
+    "framer-motion": "^15.0.3",
     "lucide-react": "^0.474.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",

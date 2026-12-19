@@ -322,7 +322,7 @@ export function SchedulerPage({
           }),
         });
       } catch (err) {
-        // Clean up the orphaned R2 object if creating the post fails.
+        // Clean up the orphaned temporary upload object if creating the post fails.
         await apiFetch(
           `/api/scheduler/uploads?key=${encodeURIComponent(r2Key)}`,
           { method: 'DELETE' },

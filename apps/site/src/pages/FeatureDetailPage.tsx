@@ -123,7 +123,7 @@ const FEATURE_DATA: Record<FeatureSlug, FeatureDetailData> = {
     highlights: [
       'Visual monthly Content Calendar alongside queue status and live published IG media',
       'Supports IMAGE, REELS, and CAROUSEL publishing directly via Meta Content Publish API',
-      'Direct-to-Cloudflare-R2 upload staging with automatic deletion after publish or cancel',
+      'Fast temporary media upload with automatic deletion after publish or cancel',
       'Auto-attach an active Comment-to-DM rule when your scheduled post goes live',
     ],
     workflow: [
@@ -133,14 +133,14 @@ const FEATURE_DATA: Record<FeatureSlug, FeatureDetailData> = {
           'Select your image or MP4 Reel, write your caption, attach an optional DM rule, and choose a future publish slot.',
       },
       {
-        title: '2. Ephemeral R2 staging',
+        title: '2. Temporary secure upload',
         detail:
-          'Media uploads directly via presigned R2 URL without buffering through fragile client memory.',
+          'Media uploads directly without buffering through fragile browser memory.',
       },
       {
         title: '3. Automatic publish and cleanup',
         detail:
-          'At your scheduled minute, SprintDM publishes the Instagram container, binds your rule, and deletes staged R2 media.',
+          'At your scheduled minute, SprintDM publishes the Instagram post, binds your rule, and deletes temporary media.',
       },
     ],
     planNote: `Free Starter includes ${PLAN_POLICIES.free.monthlyPostLimit} scheduled posts per month; Creator Unlimited ($29 one-time) removes all scheduling limits.`,

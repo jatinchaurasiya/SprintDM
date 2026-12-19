@@ -35,7 +35,7 @@ const FEATURES = [
     to: '/features/scheduler',
     title: 'Content Calendar & Reel Scheduler',
     summary:
-      'Plan Posts, Reels, and Carousels on a visual calendar, auto-attach DM automation rules on publish, and stage media ephemerally on Cloudflare R2.',
+      'Plan Posts, Reels, and Carousels on a visual calendar, auto-attach DM automation rules on publish, and keep temporary uploads clean automatically.',
     icon: Calendar,
   },
   {

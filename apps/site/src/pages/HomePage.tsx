@@ -1,32 +1,59 @@
+import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowRight, Check, ChevronDown } from 'lucide-react';
+import { motion } from 'framer-motion';
 import {
-  META_PRIVATE_REPLY_HOURLY_SAFE_LIMIT,
-  META_PUBLIC_REPLY_HOURLY_SAFE_LIMIT,
-  PLAN_POLICIES,
-} from '@sprintdm/shared';
+  ArrowRight,
+  Check,
+  ChevronDown,
+  Pause,
+  Play,
+  ShieldCheck,
+} from 'lucide-react';
+import { PLAN_POLICIES } from '@sprintdm/shared';
 import { HOME_FAQS } from '../seo/metadata';
 import { LOGIN_URL, SIGNUP_URL } from '../lib/urls';
 import { SitePhoneSimulator } from '../components/SitePhoneSimulator';
 import { ProductWorkbenchSection } from '../components/ProductWorkbenchSection';
-import { BioStudioShowcase } from '../components/BioStudioShowcase';
-import { useScrollReveal } from '../lib/useScrollReveal';
 
-const THREE_STEPS = [
+const FOUR_STEPS = [
   {
     num: '01',
-    title: 'Connect Instagram directly',
-    body: 'Official Instagram Login OAuth for Creator and Business accounts. No Facebook Page or ad account required.',
+    title: 'Connect Instagram',
+    body: 'Sign in directly through official Meta Instagram Login. Creator and Business accounts work with zero Facebook Page setup.',
   },
   {
     num: '02',
-    title: 'Pick a keyword or playbook',
-    body: 'Choose Comment-to-DM, Follow-Gate, Email Capture, Story Reply, or Click Reminder in under a minute.',
+    title: 'Pick a word or playbook',
+    body: 'Match any Reel, your next upload, or Stories. Launch Comment-to-DM, Follow-Gate, Email Capture, or Click Reminder.',
   },
   {
     num: '03',
-    title: 'Reply safely and track clicks',
-    body: `Paced automatically at ${META_PRIVATE_REPLY_HOURLY_SAFE_LIMIT} private / ${META_PUBLIC_REPLY_HOURLY_SAFE_LIMIT} public replies per hour with real-time click logs.`,
+    title: 'Schedule on your Calendar',
+    body: 'Plan Posts, Reels, and Carousels ahead of time with your DM automation rule automatically armed for publish.',
+  },
+  {
+    num: '04',
+    title: 'Share your Link-in-Bio',
+    body: 'Send followers from every DM and bio tap to a fast Link-in-Bio page with 12 built-in themes and click tracking.',
+  },
+] as const;
+
+const USE_CASES = [
+  {
+    role: 'Reels creators',
+    detail: 'Turn every "LINK" comment into an instant DM, grow followers with Follow-Gate, and send viewers straight to your Link-in-Bio.',
+  },
+  {
+    role: 'Coaches & educators',
+    detail: 'Deliver checklists and workshops with the Freebie for Email playbook, save leads inside DMs, and follow up if links go unclicked.',
+  },
+  {
+    role: 'Digital sellers',
+    detail: 'Schedule launch Reels across the Content Calendar with auto-attached comment rules and track every click by post.',
+  },
+  {
+    role: 'Small studios',
+    detail: 'Run up to three Instagram accounts under one $29 one-time workspace with clean analytics and zero branding footers.',
   },
 ] as const;
 
@@ -39,35 +66,56 @@ const COMPARISON_ROWS = [
   {
     factor: 'Free monthly volume',
     sprintdm: `${PLAN_POLICIES.free.monthlyDmLimit?.toLocaleString()} DMs and ${PLAN_POLICIES.free.monthlyPostLimit} scheduled posts`,
-    others: 'Tight contact caps or trial ceilings',
+    others: 'Tight contact caps or short trial limits',
   },
   {
-    factor: 'Instagram onboarding',
-    sprintdm: 'Direct Instagram Login OAuth',
-    others: 'Business Portfolio and Facebook Page linking',
+    factor: 'Instagram trust & login',
+    sprintdm: 'Official Meta Instagram Login (no Facebook Page)',
+    others: 'Often requires Business Portfolio & Page maze',
   },
   {
-    factor: 'Growth playbooks',
-    sprintdm: 'Follow-Gate, Email Capture & Link Reminders included',
-    others: 'Split across higher recurring tiers or add-ons',
+    factor: 'Scheduling & Content Calendar',
+    sprintdm: 'Posts, Reels & Carousels with auto-attached rules',
+    others: 'Separate monthly scheduling subscription',
   },
   {
-    factor: 'Creator tools included',
-    sprintdm: 'Reel Calendar Scheduler + 12 Link-in-Bio themes',
-    others: 'Separate monthly subscriptions',
+    factor: 'Link-in-Bio & playbooks',
+    sprintdm: '12-theme Link-in-Bio, Follow-Gate & Email Capture',
+    others: 'Locked behind higher recurring tiers or separate apps',
   },
 ] as const;
 
 export function HomePage() {
   const free = PLAN_POLICIES.free;
   const unlimited = PLAN_POLICIES.lifetime;
-  const stepsReveal = useScrollReveal<HTMLElement>();
-  const pricingReveal = useScrollReveal<HTMLElement>();
-  const faqReveal = useScrollReveal<HTMLElement>();
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const [paused, setPaused] = useState(false);
+
+  useEffect(() => {
+    const v = videoRef.current;
+    if (!v) return;
+    const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    if (reduce) {
+      v.pause();
+      setPaused(true);
+    }
+  }, []);
+
+  function togglePlayback() {
+    const v = videoRef.current;
+    if (!v) return;
+    if (v.paused) {
+      void v.play();
+      setPaused(false);
+    } else {
+      v.pause();
+      setPaused(true);
+    }
+  }
 
   return (
     <>
-      {/* Hero — Hallmark Dusk slate-navy atmosphere + Machined Titanium iPhone 16 Pro */}
+      {/* 1. Hero — MailCheap grievance-led hook + Dusk twilight + Real Titanium iPhone 16 Pro */}
       <section className="site-hero-section py-10 md:py-16">
         <div className="site-hero-backdrop" aria-hidden="true">
           <img
@@ -82,14 +130,17 @@ export function HomePage() {
         </div>
 
         <div className="site-container site-hero-grid">
-          <div className="flex flex-col gap-6">
+          <motion.div
+            initial={{ opacity: 1, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.42, ease: [0.22, 1, 0.36, 1] }}
+            className="flex flex-col gap-6"
+          >
             <h1 className="site-display-h1">
-              Comment a word. Send the link.
+              Turn Instagram comments into DMs without a monthly tax.
             </h1>
-            <p className="max-w-lg text-lg leading-relaxed text-secondary md:text-xl">
-              Instagram DM automation, Follow-Gate, email capture, Reel scheduling, and{' '}
-              <span className="font-mono-meta text-primary">sprintdm.site/@username</span>{' '}
-              without a monthly subscription tax.
+            <p className="max-w-xl text-lg leading-relaxed text-secondary md:text-xl">
+              Automated replies, follow checks, email capture, Reel scheduling, and a built-in Link-in-Bio. Start free with {free.monthlyDmLimit?.toLocaleString()} DMs a month—or pay <strong className="font-medium text-primary">$29 once</strong>.
             </p>
 
             <div className="flex flex-wrap items-center gap-3 pt-1">
@@ -102,73 +153,219 @@ export function HomePage() {
               </Link>
             </div>
 
-            <div className="flex flex-wrap items-center gap-x-6 gap-y-2 pt-3 text-sm text-secondary">
+            <div className="flex flex-wrap items-center gap-x-6 gap-y-2 pt-2 text-sm text-secondary">
               <span className="inline-flex items-center gap-2">
                 <Check size={15} className="text-[var(--color-text-accent)]" aria-hidden="true" />
-                <span className="tabular-nums">
-                  {free.monthlyDmLimit?.toLocaleString()} DMs/mo free
-                </span>
+                <span>No card required</span>
+              </span>
+              <span className="inline-flex items-center gap-2">
+                <ShieldCheck size={15} className="text-[var(--color-text-accent)]" aria-hidden="true" />
+                <span>Official Meta Instagram Login</span>
               </span>
               <span className="inline-flex items-center gap-2">
                 <Check size={15} className="text-[var(--color-text-accent)]" aria-hidden="true" />
                 <span>No Facebook Page needed</span>
               </span>
-              <span className="inline-flex items-center gap-2">
-                <Check size={15} className="text-[var(--color-text-accent)]" aria-hidden="true" />
-                <span>$29 once for Unlimited</span>
-              </span>
             </div>
-          </div>
+          </motion.div>
 
-          <SitePhoneSimulator />
+          <motion.div
+            initial={{ opacity: 1, y: 14 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.5, delay: 0.04, ease: [0.22, 1, 0.36, 1] }}
+          >
+            <SitePhoneSimulator />
+          </motion.div>
         </div>
       </section>
 
-      {/* Clean 3-step visual flow */}
-      <section
-        ref={stepsReveal.ref}
-        className={`reveal-block bg-surface py-16 md:py-20 ${
-          stepsReveal.revealed ? 'is-revealed' : ''
-        }`}
+      {/* 2. saas-animation v2 Product Showcase Film */}
+      <motion.section
+        initial={{ opacity: 1, y: 16 }}
+        whileInView={{ opacity: 1, y: 0 }}
+        viewport={{ once: true, amount: 0.12 }}
+        transition={{ duration: 0.48, ease: [0.22, 1, 0.36, 1] }}
+        className="bg-surface py-16 md:py-24"
       >
-        <div className="site-container">
-          <div className="grid grid-cols-1 divide-y divide-border md:grid-cols-3 md:divide-x md:divide-y-0">
-            {THREE_STEPS.map((step) => (
+        <div className="site-container flex flex-col gap-8">
+          <div className="flex flex-col justify-between gap-4 md:flex-row md:items-end">
+            <div className="max-w-xl">
+              <h2 className="site-section-h2">
+                See the whole workflow in 14 seconds
+              </h2>
+              <p className="mt-2.5 text-secondary">
+                From keyword comment to scheduled Reel, Content Calendar, and click analytics—one fast creator workspace.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={togglePlayback}
+              className="site-btn-secondary site-btn-compact w-fit"
+            >
+              {paused ? <Play size={14} aria-hidden="true" /> : <Pause size={14} aria-hidden="true" />}
+              <span>{paused ? 'Play preview' : 'Pause preview'}</span>
+            </button>
+          </div>
+
+          <div
+            className="showcase-video-frame aspect-video w-full"
+            style={{
+              backgroundImage: 'url(/media/sprintdm-showcase-poster.webp)',
+              backgroundSize: 'cover',
+              backgroundPosition: 'center',
+            }}
+          >
+            <video
+              ref={videoRef}
+              src="/media/sprintdm-showcase.mp4"
+              poster="/media/sprintdm-showcase-poster.webp"
+              autoPlay
+              loop
+              muted
+              playsInline
+              preload="auto"
+              aria-label="SprintDM product walkthrough showing Comment-to-DM, Dashboard, Content Calendar, Reel Scheduler, and Analytics"
+              className="relative z-10 block h-full w-full object-cover"
+            />
+          </div>
+        </div>
+      </motion.section>
+
+      {/* 3. MailCheap-style Problem / Math Band (DM Automation + Scheduling + Content Calendar) */}
+      <motion.section
+        initial={{ opacity: 0, y: 20 }}
+        whileInView={{ opacity: 1, y: 0 }}
+        viewport={{ once: true, amount: 0.16 }}
+        transition={{ duration: 0.5, ease: [0.22, 1, 0.36, 1] }}
+        className="border-t border-border py-20 md:py-28"
+      >
+        <div className="site-container flex flex-col gap-10">
+          <div className="max-w-3xl">
+            <h2 className="site-section-h2">
+              Stop paying every month for your comment section, scheduling, and Content Calendar.
+            </h2>
+            <p className="mt-4 text-base leading-relaxed text-secondary md:text-lg">
+              Most tools punish you when a Reel takes off—charging extra tiers for DMs, separate apps for Reel scheduling and Content Calendars, and another bill for your Link-in-Bio. SprintDM keeps them in one flat workspace you can own once.
+            </p>
+          </div>
+
+          <div className="site-card-grid-2">
+            <div className="site-card flex flex-col gap-4 p-7 md:p-9">
+              <p className="text-sm font-medium text-secondary">
+                Stacking monthly creator tools
+              </p>
+              <ul className="flex flex-col gap-3 border-t border-border pt-4 text-sm text-secondary">
+                <li>Recurring DM automation bill that climbs every time contacts grow</li>
+                <li>Separate monthly tool for Reel scheduling and a Content Calendar</li>
+                <li>Extra paid add-on for Follow-Gate, email capture, or Link-in-Bio</li>
+                <li>Confusing multi-page Business Portfolio setup just to connect</li>
+              </ul>
+            </div>
+
+            <div className="site-card-accent flex flex-col gap-4 p-7 md:p-9">
+              <p className="text-sm font-medium text-[var(--color-text-accent)]">
+                One SprintDM workspace ($0 free or $29 once)
+              </p>
+              <ul className="flex flex-col gap-3 border-t border-border pt-4 text-sm text-primary">
+                <li className="flex items-start gap-2.5">
+                  <Check size={15} className="mt-0.5 shrink-0 text-[var(--color-text-accent)]" aria-hidden="true" />
+                  <span>2,500 DMs/mo free forever, or unlimited DMs with one $29 payment</span>
+                </li>
+                <li className="flex items-start gap-2.5">
+                  <Check size={15} className="mt-0.5 shrink-0 text-[var(--color-text-accent)]" aria-hidden="true" />
+                  <span>Built-in Reel &amp; Carousel Scheduler and monthly Content Calendar</span>
+                </li>
+                <li className="flex items-start gap-2.5">
+                  <Check size={15} className="mt-0.5 shrink-0 text-[var(--color-text-accent)]" aria-hidden="true" />
+                  <span>Follow-Gate, email capture, reminders, and Link-in-Bio included</span>
+                </li>
+                <li className="flex items-start gap-2.5">
+                  <Check size={15} className="mt-0.5 shrink-0 text-[var(--color-text-accent)]" aria-hidden="true" />
+                  <span>Direct official Meta Instagram Login in under 60 seconds</span>
+                </li>
+              </ul>
+            </div>
+          </div>
+        </div>
+      </motion.section>
+
+      {/* 4. LinkPlease-style 4-Step Flow (Link-in-Bio cleanly integrated as Step 04) */}
+      <motion.section
+        id="how-it-works"
+        initial={{ opacity: 0, y: 20 }}
+        whileInView={{ opacity: 1, y: 0 }}
+        viewport={{ once: true, amount: 0.16 }}
+        transition={{ duration: 0.5, ease: [0.22, 1, 0.36, 1] }}
+        className="border-t border-border bg-surface py-16 md:py-24"
+      >
+        <div className="site-container flex flex-col gap-10">
+          <div className="max-w-2xl">
+            <h2 className="site-section-h2">From Reel comment to Link-in-Bio click in four steps</h2>
+          </div>
+
+          <div className="grid grid-cols-1 divide-y divide-border sm:grid-cols-2 lg:grid-cols-4 lg:divide-x lg:divide-y-0">
+            {FOUR_STEPS.map((step) => (
               <div
                 key={step.num}
-                className="flex flex-col gap-2.5 py-6 first:pt-0 last:pb-0 md:px-8 md:py-2 md:first:pl-0 md:last:pr-0"
+                className="flex flex-col gap-2.5 py-6 first:pt-0 last:pb-0 lg:px-7 lg:py-2 lg:first:pl-0 lg:last:pr-0"
               >
                 <span className="font-mono-meta text-xs text-[var(--color-text-accent)]">
                   {step.num}
                 </span>
-                <h2 className="text-lg font-medium text-primary">{step.title}</h2>
+                <h3 className="text-lg font-medium text-primary">{step.title}</h3>
                 <p className="text-sm leading-relaxed text-secondary">{step.body}</p>
               </div>
             ))}
           </div>
         </div>
-      </section>
+      </motion.section>
 
-      {/* Full-width Dusk editorial banner + Interactive Workbench */}
+      {/* 5. Real Populated Workspace Walkthrough (Calendar, Scheduler, Dashboard, Analytics) */}
       <ProductWorkbenchSection />
 
-      {/* 12-Theme Link-in-Bio Studio on real titanium iPhone 16 Pro */}
-      <BioStudioShowcase />
+      {/* 6. Creator Use Cases (mentions Link-in-Bio as a use case, no 12-theme switcher) */}
+      <motion.section
+        initial={{ opacity: 0, y: 20 }}
+        whileInView={{ opacity: 1, y: 0 }}
+        viewport={{ once: true, amount: 0.16 }}
+        transition={{ duration: 0.5, ease: [0.22, 1, 0.36, 1] }}
+        className="border-t border-border bg-surface py-20 md:py-24"
+      >
+        <div className="site-container flex flex-col gap-10">
+          <div className="flex flex-col justify-between gap-4 md:flex-row md:items-end">
+            <div className="max-w-xl">
+              <h2 className="site-section-h2">Made for how creators actually sell and grow</h2>
+            </div>
+            <Link to="/features/link-in-bio" className="site-btn-secondary site-btn-compact w-fit">
+              About Link-in-Bio
+              <ArrowRight size={14} aria-hidden="true" />
+            </Link>
+          </div>
 
-      {/* Pricing & Honest Comparison */}
-      <section
-        ref={pricingReveal.ref}
-        className={`reveal-block border-t border-border py-20 md:py-28 ${
-          pricingReveal.revealed ? 'is-revealed' : ''
-        }`}
+          <div className="site-card-grid-4">
+            {USE_CASES.map((u) => (
+              <div key={u.role} className="site-card flex flex-col gap-2.5 p-6">
+                <h3 className="text-base font-medium text-primary">{u.role}</h3>
+                <p className="text-sm leading-relaxed text-secondary">{u.detail}</p>
+              </div>
+            ))}
+          </div>
+        </div>
+      </motion.section>
+
+      {/* 7. Pricing & Honest Comparison */}
+      <motion.section
+        initial={{ opacity: 0, y: 20 }}
+        whileInView={{ opacity: 1, y: 0 }}
+        viewport={{ once: true, amount: 0.14 }}
+        transition={{ duration: 0.5, ease: [0.22, 1, 0.36, 1] }}
+        className="border-t border-border py-20 md:py-28"
       >
         <div className="site-container flex flex-col gap-12">
           <div className="max-w-2xl">
-            <h2 className="site-section-h2">
-              Pay once instead of every month
-            </h2>
+            <h2 className="site-section-h2">Pay once instead of every month</h2>
             <p className="mt-3 text-secondary">
-              Start free with 2,500 DMs a month. Upgrade once for $29 when you want unlimited volume, Follow-Gate, and three Instagram accounts.
+              Start free with 2,500 DMs and 15 scheduled posts a month. Upgrade once for $29 when you want unlimited volume, Follow-Gate, and three Instagram accounts.
             </p>
           </div>
 
@@ -191,11 +388,11 @@ export function HomePage() {
                   </li>
                   <li className="flex items-center gap-2.5">
                     <Check size={15} className="shrink-0 text-primary" aria-hidden="true" />
-                    <span>{free.monthlyPostLimit} scheduled posts every month</span>
+                    <span>{free.monthlyPostLimit} scheduled posts on your Content Calendar</span>
                   </li>
                   <li className="flex items-center gap-2.5">
                     <Check size={15} className="shrink-0 text-primary" aria-hidden="true" />
-                    <span>All 12 Link-in-Bio themes included</span>
+                    <span>Built-in Link-in-Bio with all 12 themes</span>
                   </li>
                 </ul>
               </div>
@@ -225,7 +422,7 @@ export function HomePage() {
                   </li>
                   <li className="flex items-center gap-2.5">
                     <Check size={15} className="shrink-0 text-[var(--color-text-accent)]" aria-hidden="true" />
-                    <span>Unlimited DMs and scheduled posts</span>
+                    <span>Unlimited DMs, scheduling &amp; Content Calendar</span>
                   </li>
                   <li className="flex items-center gap-2.5">
                     <Check size={15} className="shrink-0 text-[var(--color-text-accent)]" aria-hidden="true" />
@@ -233,7 +430,7 @@ export function HomePage() {
                   </li>
                   <li className="flex items-center gap-2.5">
                     <Check size={15} className="shrink-0 text-[var(--color-text-accent)]" aria-hidden="true" />
-                    <span>Custom Bio colors, zero DM branding, {unlimited.analyticsMaxDays}-day analytics</span>
+                    <span>Custom Link-in-Bio colors, zero DM branding, {unlimited.analyticsMaxDays}-day analytics</span>
                   </li>
                 </ul>
               </div>
@@ -269,14 +466,15 @@ export function HomePage() {
             </table>
           </div>
         </div>
-      </section>
+      </motion.section>
 
-      {/* Open hairline FAQ accordion (no heavy card slabs) */}
-      <section
-        ref={faqReveal.ref}
-        className={`reveal-block border-t border-border bg-surface py-20 md:py-24 ${
-          faqReveal.revealed ? 'is-revealed' : ''
-        }`}
+      {/* 8. Hairline FAQs */}
+      <motion.section
+        initial={{ opacity: 0, y: 20 }}
+        whileInView={{ opacity: 1, y: 0 }}
+        viewport={{ once: true, amount: 0.14 }}
+        transition={{ duration: 0.5, ease: [0.22, 1, 0.36, 1] }}
+        className="border-t border-border bg-surface py-20 md:py-24"
       >
         <div className="site-container grid grid-cols-1 gap-10 lg:grid-cols-12">
           <div className="lg:col-span-4">
@@ -304,15 +502,13 @@ export function HomePage() {
             ))}
           </div>
         </div>
-      </section>
+      </motion.section>
 
-      {/* Quiet final conversion strip */}
+      {/* Final Conversion Strip */}
       <section className="border-t border-border py-20">
         <div className="site-container flex flex-col items-start justify-between gap-6 md:flex-row md:items-center">
           <div className="max-w-xl">
-            <h2 className="site-section-h2">
-              Your first rule takes 60 seconds
-            </h2>
+            <h2 className="site-section-h2">Your first rule takes 60 seconds</h2>
             <p className="mt-2 text-secondary">
               Free Starter includes 2,500 DMs and 15 scheduled posts every month. Sign in with Instagram, Google, or email.
             </p>

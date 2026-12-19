@@ -261,7 +261,41 @@ h4 {
   z-index: 40;
   border-bottom: 1px solid var(--color-border);
   background-color: var(--color-nav-backdrop);
-  backdrop-filter: blur(14px);
+  backdrop-filter: blur(16px);
+}
+
+.bg-elevated {
+  background-color: var(--color-background-elevated);
+}
+
+.mega-menu-panel {
+  border-radius: var(--radius-container);
+  border: 1px solid var(--color-border-emphasized);
+  background-color: var(--color-background-surface);
+  box-shadow: 0 28px 60px -18px rgba(3, 6, 16, 0.65);
+}
+
+.mega-menu-link {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.7rem;
+  padding: 0.6rem 0.65rem;
+  border-radius: var(--radius-element);
+  text-decoration: none;
+  transition: background-color 140ms var(--ease-dusk);
+}
+
+.mega-menu-link:hover {
+  background-color: var(--color-background-elevated);
+}
+
+.showcase-video-frame {
+  position: relative;
+  overflow: hidden;
+  border-radius: var(--radius-page);
+  border: 1px solid var(--color-studio-border);
+  background-color: var(--color-studio-bg);
+  box-shadow: 0 36px 80px -28px rgba(2, 5, 14, 0.78);
 }
 
 /* Buttons */

@@ -65,7 +65,7 @@ export function PrivacyPage() {
           <ul className="list-disc space-y-2 pl-5 text-sm leading-relaxed text-secondary">
             <li>
               <strong className="text-primary">Scheduled Media:</strong>{' '}
-              Uploaded images and videos are stored temporarily in Cloudflare R2 and automatically deleted once published or cancelled.
+              Uploaded images and videos are stored temporarily in encrypted cloud storage and automatically deleted once published or cancelled.
             </li>
             <li>
               <strong className="text-primary">Activity &amp; Dedup Logs:</strong>{' '}
@@ -88,7 +88,7 @@ export function PrivacyPage() {
         <section className="flex flex-col gap-3">
           <h2 className="text-xl font-semibold">4. Sub-Processors</h2>
           <p className="text-sm leading-relaxed text-secondary">
-            SprintDM runs on Cloudflare (Workers, D1, R2, Pages) for application hosting and storage, integrates with Meta Platforms for Instagram API delivery, uses Google OAuth when you choose Google Sign-In, and processes optional Creator Unlimited payments via Dodo Payments.
+            SprintDM runs on global cloud hosting and storage infrastructure, integrates with Meta Platforms for official Instagram API delivery, uses Google Sign-In when selected, and processes optional Creator Unlimited payments via Dodo Payments.
           </p>
         </section>
 
@@ -143,7 +143,7 @@ export function TermsPage() {
         <section className="flex flex-col gap-2.5">
           <h2 className="text-xl font-semibold">4. Availability &amp; Liability</h2>
           <p className="text-sm leading-relaxed text-secondary">
-            SprintDM depends on third-party platform APIs (including Meta Graph API and Cloudflare infrastructure) and is provided &quot;as is&quot; without warranty of uninterrupted availability. To the maximum extent permitted by law, SprintDM&apos;s total liability is limited to the fees you paid in the 12 months preceding a claim.
+            SprintDM depends on third-party platform APIs (including Meta Graph API and cloud hosting infrastructure) and is provided &quot;as is&quot; without warranty of uninterrupted availability. To the maximum extent permitted by law, SprintDM&apos;s total liability is limited to the fees you paid in the 12 months preceding a claim.
           </p>
         </section>
 
