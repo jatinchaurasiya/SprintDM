@@ -24,7 +24,7 @@ export const HOME_FAQS = [
   {
     question: 'What is included in the Free Starter plan?',
     answer:
-      'Free Starter is $0 and includes 1 Instagram account, 2,500 automated DMs per month, 15 scheduled posts per month, comment/story/DM keyword rules, and a Link-in-Bio page on sprintdm.site/@username.',
+      'Free Starter is $0 and includes 1 Instagram account, 2,500 automated DMs per month, 15 scheduled posts per month, comment/story/DM keyword rules, premade playbooks, and a Link-in-Bio page on sprintdm.site/@username with all 12 curated themes.',
   },
   {
     question: 'How does the $29 Creator Unlimited plan work?',
@@ -34,7 +34,12 @@ export const HOME_FAQS = [
   {
     question: 'How does Instagram Follow-Gate verification work?',
     answer:
-      'When someone comments or replies to trigger your rule, SprintDM sends a consent prompt checking is_user_follow_business via the official Meta Graph API. If they follow you, your link DM unlocks automatically; if not, they receive a prompt to follow first and tap to re-verify.',
+      'When someone comments or replies to trigger your rule, SprintDM sends a consent prompt checking is_user_follow_business via the official Meta Graph API. If they follow you, your link DM sends automatically; if not, they receive a prompt to follow first and tap to re-verify.',
+  },
+  {
+    question: 'Can SprintDM capture emails and send click reminders?',
+    answer:
+      'Yes. You can launch the Freebie for Email playbook to ask for and export commenter emails directly inside Instagram DMs, or enable the Link + Reminder playbook to follow up automatically if a user has not tapped your link.',
   },
   {
     question: 'Is SprintDM safe for my Instagram account?',
@@ -287,7 +292,7 @@ export const PUBLIC_ROUTES: RouteSeoMeta[] = [
     path: '/features/link-in-bio',
     title: 'Creator Link-in-Bio on sprintdm.site/@username | SprintDM',
     description:
-      'Publish a fast edge-rendered Link-in-Bio page at sprintdm.site/@username with 6 curated themes, social icons, and real-time click analytics.',
+      'Publish a fast edge-rendered Link-in-Bio page at sprintdm.site/@username with 12 curated themes, 13 social platforms, and real-time click analytics.',
     robots: 'index, follow',
     ogType: 'article',
     changefreq: 'monthly',

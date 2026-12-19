@@ -22,18 +22,18 @@ interface FeatureDetailData {
 const FEATURE_DATA: Record<FeatureSlug, FeatureDetailData> = {
   'comment-to-dm': {
     title: 'Instagram Comment-to-DM Automation',
-    lead: 'Turn comments on Reels and Instagram posts into automated public replies and instant DMs containing your link.',
+    lead: 'Turn comments on Reels and Instagram posts into automated public replies, instant DM link cards, and timed click reminders.',
     highlights: [
       'Match keywords using exact match, contains, or any comment',
-      'Target a specific post/Reel, auto-bind to your next upload, or run globally across every post, Story & Reel',
+      'Target a specific post/Reel, auto-bind your next upload, or cover every post, Story & Reel',
       `Rotate up to ${PLAN_POLICIES.free.maxPublicReplies} public reply variations free (up to ${PLAN_POLICIES.lifetime.maxPublicReplies} on Creator Unlimited)`,
-      'Enforces Meta private-reply and public-reply hourly safety pacing automatically',
+      'Includes Link + Reminder playbook to nudge commenters if they miss your link',
     ],
     workflow: [
       {
-        title: '1. Pick your Reel or post',
+        title: '1. Pick your Reel, next upload, or global scope',
         detail:
-          'Load your recent Instagram posts and Reels inside the rule builder—no manual media ID copying.',
+          'Load recent Instagram posts and Reels inside the rule builder or bind rules automatically to your next publish.',
       },
       {
         title: '2. Set keywords and reply variations',
@@ -49,36 +49,36 @@ const FEATURE_DATA: Record<FeatureSlug, FeatureDetailData> = {
     planNote: `Included in Free Starter (${PLAN_POLICIES.free.monthlyDmLimit?.toLocaleString()} DMs/month) and unlimited in Creator Unlimited ($29 one-time).`,
     related: [
       { to: '/features/follow-gate', label: 'Pair with 2-Step Follow-Gate' },
-      { to: '/features/story-replies', label: 'Automate Story replies' },
+      { to: '/features/story-replies', label: 'Automate Story replies & emails' },
     ],
   },
   'story-replies': {
-    title: 'Instagram Story Reply & DM Keyword Automation',
-    lead: 'Send instant automated links whenever viewers react or reply to your Instagram Stories or DM a keyword.',
+    title: 'Story Reply, Email Capture & DM Keywords',
+    lead: 'Send instant automated links whenever viewers react or reply to Stories, collect email leads inside DMs, or trigger on DM keywords.',
     highlights: [
       'Handles both Story reactions/replies and direct inbox DM keyword triggers',
-      'Supports optional Follow-Gate verification before unlocking gated links',
+      'Freebie for Email playbook captures and validates emails in DM with CSV export',
       'Built-in per-sender cooldown and deduplication prevent repeat DM loops',
-      'Activity logs record every triggered DM and status for 30 days',
+      'Activity logs record every triggered DM and captured lead for 30 days',
     ],
     workflow: [
       {
-        title: '1. Select Story or DM trigger',
+        title: '1. Select Story, DM, or Email Capture playbook',
         detail:
           'Create a rule triggered by Story replies/reactions or incoming direct messages matching your keywords.',
       },
       {
-        title: '2. Customize your link card',
+        title: '2. Customize your prompt and link card',
         detail:
-          'Attach up to 3 CTA link buttons (up to 20 characters each) right inside the Instagram DM.',
+          'Optionally ask for an email address before delivering your freebie, and attach CTA link buttons inside Instagram DM.',
       },
       {
-        title: '3. Track daily conversions',
+        title: '3. Export leads and track conversions',
         detail:
-          'Inspect DMs sent and Follow-Gate outcomes by rule inside Analytics.',
+          'Inspect DMs sent, captured emails, and Follow-Gate outcomes by rule inside Analytics.',
       },
     ],
-    planNote: `Story replies and DM keywords are available on both Free Starter (${PLAN_POLICIES.free.monthlyDmLimit?.toLocaleString()} DMs/mo) and Creator Unlimited ($29 one-time).`,
+    planNote: `Story replies, DM keywords, and Email Capture are available on both Free Starter (${PLAN_POLICIES.free.monthlyDmLimit?.toLocaleString()} DMs/mo) and Creator Unlimited ($29 one-time).`,
     related: [
       { to: '/features/comment-to-dm', label: 'Comment-to-DM automation' },
       { to: '/features/link-in-bio', label: 'Publish Link-in-Bio' },
@@ -86,11 +86,11 @@ const FEATURE_DATA: Record<FeatureSlug, FeatureDetailData> = {
   },
   'follow-gate': {
     title: '2-Step Instagram Follow-Gate Verification',
-    lead: 'Check whether a commenter already follows your Instagram account before unlocking your link.',
+    lead: 'Check whether a commenter already follows your Instagram account before delivering your exclusive link.',
     highlights: [
       'Uses Meta Graph API is_user_follow_business verification after user tap consent',
-      'Sends a polite prompt first, then unlocks your exclusive DM link automatically once verified',
-      'If the user has not followed yet, reminds them to follow and tap again to unlock',
+      'Sends a polite prompt first, then delivers your exclusive DM link automatically once verified',
+      'If the user has not followed yet, reminds them to follow and tap again to verify',
       'Works across Comment-to-DM, Story reply, and DM keyword automations',
     ],
     workflow: [
@@ -100,14 +100,14 @@ const FEATURE_DATA: Record<FeatureSlug, FeatureDetailData> = {
           'Instead of dropping your link blindly, SprintDM sends your Follow-Gate prompt with a verification button.',
       },
       {
-        title: '2. User taps to unlock',
+        title: '2. User taps to verify',
         detail:
           'SprintDM receives the postback event and checks follower status via the Instagram Graph API.',
       },
       {
         title: '3. Followers receive the link',
         detail:
-          'Confirmed followers unlock your DM immediately; non-followers are guided to follow and retry.',
+          'Confirmed followers receive your DM immediately; non-followers are guided to follow and retry.',
       },
     ],
     planNote:
@@ -118,29 +118,29 @@ const FEATURE_DATA: Record<FeatureSlug, FeatureDetailData> = {
     ],
   },
   scheduler: {
-    title: 'Instagram Post, Reel & Carousel Scheduler',
-    lead: 'Upload images, Reels, or carousels ahead of time and let SprintDM publish on schedule automatically.',
+    title: 'Content Calendar & Reel Scheduler',
+    lead: 'Plan images, Reels, and carousels on a visual calendar, auto-attach DM rules, and let SprintDM publish automatically.',
     highlights: [
+      'Visual monthly Content Calendar alongside queue status and live published IG media',
       'Supports IMAGE, REELS, and CAROUSEL publishing directly via Meta Content Publish API',
       'Direct-to-Cloudflare-R2 upload staging with automatic deletion after publish or cancel',
-      'Resumable container polling handles Reel video processing cleanly',
-      'Live publishing queue status tracking inside your workspace',
+      'Auto-attach an active Comment-to-DM rule when your scheduled post goes live',
     ],
     workflow: [
       {
-        title: '1. Upload media and caption',
+        title: '1. Upload media and pick a calendar date',
         detail:
-          'Select your image or MP4 Reel, write your caption, and choose a future publish date and time.',
+          'Select your image or MP4 Reel, write your caption, attach an optional DM rule, and choose a future publish slot.',
       },
       {
         title: '2. Ephemeral R2 staging',
         detail:
-          'Media uploads directly via presigned R2 URL—never buffered through fragile client memory.',
+          'Media uploads directly via presigned R2 URL without buffering through fragile client memory.',
       },
       {
-        title: '3. Automatic publish & cleanup',
+        title: '3. Automatic publish and cleanup',
         detail:
-          'At your scheduled minute, SprintDM creates the Instagram container, publishes the post, and deletes staged R2 media.',
+          'At your scheduled minute, SprintDM publishes the Instagram container, binds your rule, and deletes staged R2 media.',
       },
     ],
     planNote: `Free Starter includes ${PLAN_POLICIES.free.monthlyPostLimit} scheduled posts per month; Creator Unlimited ($29 one-time) removes all scheduling limits.`,
@@ -150,12 +150,12 @@ const FEATURE_DATA: Record<FeatureSlug, FeatureDetailData> = {
     ],
   },
   'link-in-bio': {
-    title: 'Creator Link-in-Bio on sprintdm.site/@username',
-    lead: 'Publish a fast, edge-rendered Link-in-Bio page at sprintdm.site/@username with curated themes and click analytics.',
+    title: '12-Theme Link-in-Bio on sprintdm.site/@username',
+    lead: 'Publish a fast, edge-rendered Link-in-Bio page at sprintdm.site/@username with twelve curated themes and click analytics.',
     highlights: [
       'Clean creator handle URL hosted directly at sprintdm.site/@username',
-      'Six built-in themes (Ink, Paper, Editorial, Dusk, Forest, Mono) plus custom accent colors on Unlimited',
-      'Up to 20 ordered action links and 8 social profile icons (Instagram, YouTube, TikTok, X, LinkedIn, Threads, Email, Website)',
+      '12 built-in themes: 6 creator templates (Portrait, Signature, Vinyl, Window, Lilac, Zine) + 6 minimal themes (Ink, Paper, Editorial, Dusk, Forest, Mono)',
+      'Up to 20 ordered action links and 13 social platforms with brand icons',
       'Bot-filtered view counts and per-link click tracking rolled up into Analytics',
     ],
     workflow: [
@@ -165,9 +165,9 @@ const FEATURE_DATA: Record<FeatureSlug, FeatureDetailData> = {
           'Check handle availability in real time and preview how your URL looks on mobile.',
       },
       {
-        title: '2. Pick a theme & add links',
+        title: '2. Pick from 12 themes and add links',
         detail:
-          'Choose from six preset themes, add social icons, and test your exact live layout in the iPhone preview.',
+          'Choose from creator templates or minimal themes, add social icons, and test your exact layout in the iPhone preview.',
       },
       {
         title: '3. Share sprintdm.site/@username',
@@ -176,7 +176,7 @@ const FEATURE_DATA: Record<FeatureSlug, FeatureDetailData> = {
       },
     ],
     planNote:
-      'Link-in-Bio with all 6 preset themes is free for every creator; custom accent colors unlock in Creator Unlimited ($29 one-time).',
+      'Link-in-Bio with all 12 preset themes is free for every creator; custom accent colors are included in Creator Unlimited ($29 one-time).',
     related: [
       { to: '/features/comment-to-dm', label: 'Send links via Comment-to-DM' },
       { to: '/pricing', label: 'Compare plans' },
@@ -190,8 +190,8 @@ export function FeatureDetailPage({ feature }: { feature: FeatureSlug }) {
   return (
     <div className="py-12 md:py-16">
       <div className="site-container flex flex-col gap-12">
-        <div className="max-w-3xl flex flex-col gap-4">
-          <h1 className="text-3xl font-semibold md:text-4xl">{data.title}</h1>
+        <div className="flex max-w-3xl flex-col gap-4">
+          <h1 className="site-display-h1">{data.title}</h1>
           <p className="text-lg text-secondary">{data.lead}</p>
           <div className="flex flex-wrap items-center gap-3 pt-2">
             <a href={SIGNUP_URL} className="site-btn-primary">
@@ -221,7 +221,7 @@ export function FeatureDetailPage({ feature }: { feature: FeatureSlug }) {
         </section>
 
         <section className="flex flex-col gap-6">
-          <h2 className="text-2xl font-semibold">How it works</h2>
+          <h2 className="site-section-h2">How it works</h2>
           <div className="site-card-grid-3">
             {data.workflow.map((step) => (
               <article key={step.title} className="site-card flex flex-col gap-2.5 p-6">

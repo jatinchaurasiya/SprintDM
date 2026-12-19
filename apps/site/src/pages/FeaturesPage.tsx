@@ -14,35 +14,35 @@ const FEATURES = [
     to: '/features/comment-to-dm',
     title: 'Instagram Comment-to-DM Automation',
     summary:
-      'Trigger DMs from comments on specific Reels/posts or globally across every post. Customize exact, contains, or any-comment keyword matching and rotate public reply variations.',
+      'Trigger DMs from comments on specific Reels, auto-bind your next upload, or run across every post, Story & Reel with rotated public replies and click reminders.',
     icon: MessageSquareMore,
   },
   {
     to: '/features/story-replies',
-    title: 'Story Reply & DM Keyword Automation',
+    title: 'Story Reply, Email Capture & DM Keywords',
     summary:
-      'Respond automatically when viewers react or reply to your Instagram Stories, or when someone sends a keyword straight to your Instagram DM inbox.',
+      'Respond when viewers react or reply to Stories, capture lead emails straight inside DMs with CSV export, or trigger workflows from direct keyword messages.',
     icon: Sparkles,
   },
   {
     to: '/features/follow-gate',
     title: '2-Step Follow-Gate Verification',
     summary:
-      'Turn engagement into followers by checking follower status via Meta Graph API before unlocking your guide, template, or discount link.',
+      'Turn engagement into followers by checking follower status via Meta Graph API before sending your guide, template, or link.',
     icon: Lock,
   },
   {
     to: '/features/scheduler',
-    title: 'Instagram Post, Reel & Carousel Scheduler',
+    title: 'Content Calendar & Reel Scheduler',
     summary:
-      'Upload images, Reels, or carousels directly, schedule publish times in advance, and let SprintDM publish automatically with clean media expiration.',
+      'Plan Posts, Reels, and Carousels on a visual calendar, auto-attach DM automation rules on publish, and stage media ephemerally on Cloudflare R2.',
     icon: Calendar,
   },
   {
     to: '/features/link-in-bio',
-    title: 'Creator Link-in-Bio on sprintdm.site/@username',
+    title: '12-Theme Link-in-Bio on sprintdm.site',
     summary:
-      'Publish a fast, edge-rendered Link-in-Bio page on sprintdm.site with six curated visual themes, social profile buttons, and click analytics.',
+      'Publish a fast, edge-rendered Link-in-Bio page at sprintdm.site/@username with 12 editorial & minimal themes, 13 social icons, and click analytics.',
     icon: Link2,
   },
 ];
@@ -52,11 +52,11 @@ export function FeaturesPage() {
     <div className="py-12 md:py-16">
       <div className="site-container flex flex-col gap-12">
         <div className="max-w-2xl">
-          <h1 className="text-3xl font-semibold md:text-4xl">
-            Instagram automation tools built for speed and creator compliance
+          <h1 className="site-display-h1">
+            Instagram automation tools built for speed and compliance
           </h1>
-          <p className="mt-3 text-lg text-secondary">
-            Every SprintDM workflow connects through official Instagram Login OAuth and Meta Graph API webhooks—without complicated flow trees or monthly SaaS pricing.
+          <p className="mt-4 text-lg text-secondary">
+            Every SprintDM workflow connects through official Instagram Login OAuth and Meta Graph API webhooks without complicated flow trees or monthly SaaS pricing.
           </p>
         </div>
 
@@ -83,10 +83,12 @@ export function FeaturesPage() {
           })}
         </div>
 
-        <div className="site-card flex flex-col items-start justify-between gap-4 p-6 md:flex-row md:items-center md:p-8">
+        <div className="site-studio-panel flex flex-col items-start justify-between gap-4 p-6 md:flex-row md:items-center md:p-8">
           <div>
-            <h2 className="text-xl font-semibold">Ready to try SprintDM on your Instagram account?</h2>
-            <p className="mt-1 text-sm text-secondary">
+            <h2 className="text-xl font-semibold">
+              Ready to try SprintDM on your Instagram account
+            </h2>
+            <p className="mt-1 text-sm text-[var(--color-studio-secondary)]">
               Free Starter includes 2,500 DMs and 15 scheduled posts every month.
             </p>
           </div>

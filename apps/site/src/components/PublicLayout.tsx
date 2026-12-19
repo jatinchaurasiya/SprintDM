@@ -12,8 +12,8 @@ import {
 
 const NAV_LINKS = [
   { to: '/features', label: 'Features' },
-  { to: '/pricing', label: 'Pricing' },
   { to: '/features/link-in-bio', label: 'Link-in-Bio' },
+  { to: '/pricing', label: 'Pricing' },
 ];
 
 export function PublicLayout({
@@ -38,9 +38,7 @@ export function PublicLayout({
 
   return (
     <div className="flex min-h-screen flex-col">
-      <header
-        className="sticky top-0 z-40 border-b border-border bg-surface/95 backdrop-blur-sm"
-      >
+      <header className="site-header">
         <div className="site-container flex h-16 items-center justify-between gap-4">
           <div className="flex items-center gap-8">
             <Link
@@ -56,7 +54,8 @@ export function PublicLayout({
                 const active =
                   location.pathname === item.to ||
                   (item.to === '/features' &&
-                    location.pathname.startsWith('/features'));
+                    location.pathname.startsWith('/features') &&
+                    location.pathname !== '/features/link-in-bio');
                 return (
                   <Link
                     key={item.to}
@@ -91,7 +90,7 @@ export function PublicLayout({
             <div className="hidden items-center gap-2 sm:flex">
               {isSignedIn ? (
                 <a href={DASHBOARD_URL} className="site-btn-primary">
-                  Open Dashboard
+                  Open dashboard
                 </a>
               ) : (
                 <>
@@ -109,7 +108,9 @@ export function PublicLayout({
               type="button"
               onClick={() => setMobileMenuOpen((v) => !v)}
               aria-expanded={mobileMenuOpen}
-              aria-label={mobileMenuOpen ? 'Close navigation menu' : 'Open navigation menu'}
+              aria-label={
+                mobileMenuOpen ? 'Close navigation menu' : 'Open navigation menu'
+              }
               className="site-btn-ghost px-2.5 md:hidden"
             >
               {mobileMenuOpen ? (
@@ -138,7 +139,7 @@ export function PublicLayout({
               <div className="mt-2 flex flex-col gap-2 border-t border-border pt-3">
                 {isSignedIn ? (
                   <a href={DASHBOARD_URL} className="site-btn-primary w-full">
-                    Open Dashboard
+                    Open dashboard
                   </a>
                 ) : (
                   <>
@@ -168,13 +169,13 @@ export function PublicLayout({
                 <li key={crumb.path} className="inline-flex items-center gap-2">
                   {idx > 0 && <span aria-hidden="true">/</span>}
                   {isLast ? (
-                    <span aria-current="page" className="text-primary font-medium">
+                    <span aria-current="page" className="font-medium text-primary">
                       {crumb.name}
                     </span>
                   ) : (
                     <Link
                       to={crumb.path}
-                      className="text-secondary hover:text-primary no-underline"
+                      className="text-secondary no-underline hover:text-primary"
                     >
                       {crumb.name}
                     </Link>
@@ -195,56 +196,89 @@ export function PublicLayout({
               <BrandLogo variant="horizontal" size={26} />
             </Link>
             <p className="text-sm text-secondary">
-              Instagram comment-to-DM automation, Follow-Gate, Reel scheduling, and creator Link-in-Bio pages on sprintdm.site.
+              Instagram comment-to-DM automation, Follow-Gate, Reel calendar scheduler, and 12-theme Link-in-Bio on sprintdm.site.
             </p>
           </div>
 
           <div className="flex flex-col gap-2.5 text-sm">
-            <h2 className="text-sm font-semibold text-primary">Features</h2>
-            <Link to="/features/comment-to-dm" className="text-secondary hover:text-primary no-underline">
+            <h2 className="text-sm font-semibold text-primary">Workflows</h2>
+            <Link
+              to="/features/comment-to-dm"
+              className="text-secondary no-underline hover:text-primary"
+            >
               Comment-to-DM
             </Link>
-            <Link to="/features/story-replies" className="text-secondary hover:text-primary no-underline">
-              Story Reply DMs
+            <Link
+              to="/features/story-replies"
+              className="text-secondary no-underline hover:text-primary"
+            >
+              Story Replies &amp; DM Keywords
             </Link>
-            <Link to="/features/follow-gate" className="text-secondary hover:text-primary no-underline">
-              Follow-Gate
+            <Link
+              to="/features/follow-gate"
+              className="text-secondary no-underline hover:text-primary"
+            >
+              2-Step Follow-Gate
             </Link>
-            <Link to="/features/scheduler" className="text-secondary hover:text-primary no-underline">
-              Post &amp; Reel Scheduler
+            <Link
+              to="/features/scheduler"
+              className="text-secondary no-underline hover:text-primary"
+            >
+              Calendar &amp; Reel Scheduler
             </Link>
-            <Link to="/features/link-in-bio" className="text-secondary hover:text-primary no-underline">
-              Link-in-Bio
+            <Link
+              to="/features/link-in-bio"
+              className="text-secondary no-underline hover:text-primary"
+            >
+              Link-in-Bio Studio
             </Link>
           </div>
 
           <div className="flex flex-col gap-2.5 text-sm">
             <h2 className="text-sm font-semibold text-primary">Product</h2>
-            <Link to="/pricing" className="text-secondary hover:text-primary no-underline">
-              Pricing ($0 &amp; $29)
+            <Link
+              to="/pricing"
+              className="text-secondary no-underline hover:text-primary"
+            >
+              Pricing ($0 and $29)
             </Link>
-            <Link to="/features" className="text-secondary hover:text-primary no-underline">
-              All Features
+            <Link
+              to="/features"
+              className="text-secondary no-underline hover:text-primary"
+            >
+              All features
             </Link>
-            <a href={SIGNUP_URL} className="text-secondary hover:text-primary no-underline">
+            <a
+              href={SIGNUP_URL}
+              className="text-secondary no-underline hover:text-primary"
+            >
               Create free account
             </a>
-            <a href={LOGIN_URL} className="text-secondary hover:text-primary no-underline">
+            <a
+              href={LOGIN_URL}
+              className="text-secondary no-underline hover:text-primary"
+            >
               Creator sign in
             </a>
           </div>
 
           <div className="flex flex-col gap-2.5 text-sm">
             <h2 className="text-sm font-semibold text-primary">Compliance</h2>
-            <Link to="/privacy" className="text-secondary hover:text-primary no-underline">
-              Privacy Policy
+            <Link
+              to="/privacy"
+              className="text-secondary no-underline hover:text-primary"
+            >
+              Privacy policy
             </Link>
-            <Link to="/terms" className="text-secondary hover:text-primary no-underline">
-              Terms of Service
+            <Link
+              to="/terms"
+              className="text-secondary no-underline hover:text-primary"
+            >
+              Terms of service
             </Link>
             <a
               href="mailto:support@sprintdm.site"
-              className="text-secondary hover:text-primary no-underline"
+              className="text-secondary no-underline hover:text-primary"
             >
               support@sprintdm.site
             </a>
@@ -253,7 +287,7 @@ export function PublicLayout({
 
         <div className="site-container mt-10 flex flex-col items-start justify-between gap-3 border-t border-border pt-6 text-xs text-secondary sm:flex-row sm:items-center">
           <p>SprintDM on sprintdm.site</p>
-          <p>Official Instagram Login OAuth &amp; Meta Graph API integration</p>
+          <p>Official Instagram Login OAuth and Meta Graph API webhooks</p>
         </div>
       </footer>
     </div>

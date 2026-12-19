@@ -25,6 +25,11 @@ export function PricingPage() {
       unlimited: 'Unlimited',
     },
     {
+      feature: 'Premade playbooks (Email capture & Link + Reminder)',
+      free: 'Included',
+      unlimited: 'Included',
+    },
+    {
       feature: 'Public comment reply variations',
       free: `Up to ${free.maxPublicReplies} variations`,
       unlimited: `Up to ${unlimited.maxPublicReplies} variations`,
@@ -35,14 +40,14 @@ export function PricingPage() {
       unlimited: 'Included',
     },
     {
-      feature: 'Target scope (Next & Every Post, Story & Reel)',
-      free: 'Specific, Next upload & Every post/Story/Reel',
+      feature: 'Target scope (Specific, Next upload, Every post/Story/Reel)',
+      free: 'Included',
       unlimited: 'Included',
     },
     {
       feature: 'Link-in-Bio on sprintdm.site/@username',
-      free: '6 curated preset themes',
-      unlimited: '6 preset themes + custom accent color',
+      free: 'All 12 preset themes',
+      unlimited: 'All 12 preset themes + custom accent color',
     },
     {
       feature: 'DM branding footer',
@@ -60,11 +65,11 @@ export function PricingPage() {
     <div className="py-12 md:py-16">
       <div className="site-container flex flex-col gap-12">
         <div className="max-w-2xl">
-          <h1 className="text-3xl font-semibold md:text-4xl">
-            Simple creator pricing with zero monthly SaaS tax
+          <h1 className="site-display-h1">
+            Simple creator pricing with zero monthly tax
           </h1>
-          <p className="mt-3 text-lg text-secondary">
-            Start with Free Starter ($0/month). Upgrade once for $29 if you need Follow-Gate, multiple accounts, and unlimited volume.
+          <p className="mt-4 text-lg text-secondary">
+            Start with Free Starter ($0/month). Upgrade once for $29 when you need Follow-Gate, multiple accounts, and unlimited volume.
           </p>
         </div>
 
@@ -77,9 +82,9 @@ export function PricingPage() {
                   Always free
                 </span>
               </div>
-              <p className="text-4xl font-semibold">$0</p>
+              <p className="text-4xl font-semibold tabular-nums">$0</p>
               <p className="text-sm text-secondary">
-                Everything a solo creator needs to automate Reels, stories, and publish a Link-in-Bio page.
+                Everything a solo creator needs to automate Reels, stories, capture leads, and publish a Link-in-Bio page.
               </p>
               <ul className="flex flex-col gap-2.5 border-t border-border pt-4 text-sm text-secondary">
                 <li className="flex items-center gap-2">
@@ -100,7 +105,7 @@ export function PricingPage() {
                 </li>
                 <li className="flex items-center gap-2">
                   <Check size={15} className="shrink-0 text-primary" aria-hidden="true" />
-                  <span>Link-in-Bio at sprintdm.site/@username</span>
+                  <span>All 12 Link-in-Bio themes at sprintdm.site/@username</span>
                 </li>
               </ul>
             </div>
@@ -109,7 +114,7 @@ export function PricingPage() {
             </a>
           </article>
 
-          <article className="site-card flex flex-col justify-between gap-6 border-[var(--color-accent)] p-6 md:p-8">
+          <article className="site-card-accent flex flex-col justify-between gap-6 p-6 md:p-8">
             <div className="flex flex-col gap-4">
               <div className="flex items-center justify-between">
                 <h2 className="text-xl font-semibold text-[var(--color-text-accent)]">
@@ -120,7 +125,7 @@ export function PricingPage() {
                 </span>
               </div>
               <div className="flex items-baseline gap-2">
-                <p className="text-4xl font-semibold">$29</p>
+                <p className="text-4xl font-semibold tabular-nums">$29</p>
                 <span className="text-sm text-secondary">one-time payment via Dodo Payments</span>
               </div>
               <p className="text-sm text-secondary">
@@ -141,7 +146,7 @@ export function PricingPage() {
                 </li>
                 <li className="flex items-center gap-2">
                   <Check size={15} className="shrink-0 text-[var(--color-text-accent)]" aria-hidden="true" />
-                  <span>Up to {unlimited.maxPublicReplies} public reply variations &amp; Follow-Gate</span>
+                  <span>Up to {unlimited.maxPublicReplies} public reply variations &amp; custom Bio accent colors</span>
                 </li>
                 <li className="flex items-center gap-2">
                   <Check size={15} className="shrink-0 text-[var(--color-text-accent)]" aria-hidden="true" />
@@ -157,7 +162,7 @@ export function PricingPage() {
         </div>
 
         <section className="flex flex-col gap-4">
-          <h2 className="text-2xl font-semibold">Full feature comparison</h2>
+          <h2 className="site-section-h2">Full feature comparison</h2>
           <div className="site-card overflow-x-auto">
             <table className="site-table">
               <thead>
@@ -181,7 +186,7 @@ export function PricingPage() {
         </section>
 
         <section className="flex flex-col gap-4">
-          <h2 className="text-2xl font-semibold">Pricing questions</h2>
+          <h2 className="site-section-h2">Pricing questions</h2>
           <div className="flex flex-col gap-3">
             {PRICING_FAQS.map((faq) => (
               <details key={faq.question} className="site-faq-item group">
@@ -203,9 +208,9 @@ export function PricingPage() {
 
         <div className="site-card flex flex-col items-start justify-between gap-4 p-6 md:flex-row md:items-center">
           <div>
-            <h2 className="text-xl font-semibold">Want to explore the tools first?</h2>
+            <h2 className="text-xl font-semibold">Want to explore the tools first</h2>
             <p className="mt-1 text-sm text-secondary">
-              See how Comment-to-DM, Follow-Gate, and Link-in-Bio work together.
+              See how Comment-to-DM, Follow-Gate, Playbooks, and Link-in-Bio work together.
             </p>
           </div>
           <Link to="/features" className="site-btn-secondary">

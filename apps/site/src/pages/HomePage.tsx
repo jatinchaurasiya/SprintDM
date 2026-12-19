@@ -1,74 +1,74 @@
 import { Link } from 'react-router-dom';
 import {
   ArrowRight,
-  Calendar,
   Check,
   ChevronDown,
-  Link2,
-  Lock,
-  MessageSquareMore,
-  Sparkles,
+  Clock,
+  Globe,
+  Instagram,
+  ShieldCheck,
 } from 'lucide-react';
-import { PLAN_POLICIES } from '@sprintdm/shared';
+import {
+  META_PRIVATE_REPLY_HOURLY_SAFE_LIMIT,
+  META_PUBLIC_REPLY_HOURLY_SAFE_LIMIT,
+  PLAN_POLICIES,
+} from '@sprintdm/shared';
 import { HOME_FAQS } from '../seo/metadata';
-import { SIGNUP_URL, LOGIN_URL } from '../lib/urls';
+import { LOGIN_URL, SIGNUP_URL } from '../lib/urls';
 import { SitePhoneSimulator } from '../components/SitePhoneSimulator';
+import { ProductWorkbenchSection } from '../components/ProductWorkbenchSection';
+import { BioStudioShowcase } from '../components/BioStudioShowcase';
 
-const FEATURE_CARDS = [
+const ARCHITECTURE_PILLARS = [
   {
-    to: '/features/comment-to-dm',
-    title: 'Comment-to-DM automation',
-    description:
-      'Match exact, contains, or any comment on posts and Reels, post randomized public replies, and send your link in DM automatically.',
-    icon: MessageSquareMore,
+    icon: Instagram,
+    title: 'Direct Instagram Login',
+    detail: 'Connect Creator or Business accounts without linking a Facebook Page.',
   },
   {
-    to: '/features/story-replies',
-    title: 'Story replies & DM keywords',
-    description:
-      'Turn Instagram Story reactions, Story replies, and direct keyword messages into instant automated responses.',
-    icon: Sparkles,
+    icon: ShieldCheck,
+    title: 'Meta hourly pacing',
+    detail: `Built-in ${META_PRIVATE_REPLY_HOURLY_SAFE_LIMIT} DM/hr and ${META_PUBLIC_REPLY_HOURLY_SAFE_LIMIT} public reply/hr safety queue.`,
   },
   {
-    to: '/features/follow-gate',
-    title: '2-Step Follow-Gate',
-    description:
-      'Verify follower status through Meta Graph API before unlocking exclusive downloads, guides, or links.',
-    icon: Lock,
+    icon: Clock,
+    title: 'Ephemeral R2 media',
+    detail: 'Scheduled Reels stage directly and auto-delete once published.',
   },
   {
-    to: '/features/scheduler',
-    title: 'Post, Reel & Carousel scheduler',
-    description:
-      'Upload images or Reels, pick publish times ahead, and publish straight to Instagram without third-party clutter.',
-    icon: Calendar,
+    icon: Globe,
+    title: 'Edge Link-in-Bio',
+    detail: 'Sub-second sprintdm.site/@username profiles with click analytics.',
   },
-  {
-    to: '/features/link-in-bio',
-    title: 'Link-in-Bio on sprintdm.site',
-    description:
-      'Claim sprintdm.site/@username with six curated themes, social links, and real-time click analytics.',
-    icon: Link2,
-  },
-];
+] as const;
 
-const WORKFLOW_STEPS = [
+const COMPARISON_ROWS = [
   {
-    step: '1',
-    title: 'Connect Instagram in 60 seconds',
-    body: 'Sign in directly with official Instagram Login OAuth. Creator and Business accounts work without linking a Facebook Page.',
+    capability: 'Pricing structure',
+    sprintdm: '$0 free tier, or $29 paid once',
+    monthly: 'Recurring monthly fee per contact or account',
   },
   {
-    step: '2',
-    title: 'Pick a post and keyword',
-    body: 'Choose a Reel, post, story trigger, or DM keyword, write your public reply variations, and attach your DM button link.',
+    capability: 'Monthly free DMs',
+    sprintdm: `${PLAN_POLICIES.free.monthlyDmLimit?.toLocaleString()} DMs and ${PLAN_POLICIES.free.monthlyPostLimit} scheduled posts`,
+    monthly: 'Tight monthly contact caps or trial limits',
   },
   {
-    step: '3',
-    title: 'Deliver DMs and track clicks',
-    body: 'SprintDM replies under official hourly Meta rate limits and logs DMs sent, Follow-Gate passes, and Link-in-Bio clicks.',
+    capability: 'Instagram connection',
+    sprintdm: 'Direct Instagram Login OAuth (no Facebook Page)',
+    monthly: 'Often requires Business Portfolio & Page setup',
   },
-];
+  {
+    capability: 'Follow-Gate, Email & Reminders',
+    sprintdm: 'All three playbooks built into one rule editor',
+    monthly: 'Locked to higher recurring tiers or add-ons',
+  },
+  {
+    capability: 'Scheduler & Link-in-Bio',
+    sprintdm: 'Content calendar + 12 Link-in-Bio themes included',
+    monthly: 'Paid separately on third-party tools',
+  },
+] as const;
 
 export function HomePage() {
   const free = PLAN_POLICIES.free;
@@ -76,16 +76,39 @@ export function HomePage() {
 
   return (
     <>
-      {/* Hero */}
-      <section className="py-12 md:py-20">
+      {/* Hero with Nano Banana optical prism backdrop + live rule simulator */}
+      <section className="site-hero-section py-10 md:py-16">
+        <div className="site-hero-backdrop" aria-hidden="true">
+          <img
+            src="/images/hero-prism-scene.webp"
+            alt=""
+            width={1344}
+            height={756}
+            fetchPriority="high"
+            className="site-hero-img site-hero-img-dark"
+          />
+          <img
+            src="/images/hero-prism-scene-light.webp"
+            alt=""
+            width={1344}
+            height={756}
+            fetchPriority="high"
+            className="site-hero-img site-hero-img-light"
+          />
+          <div className="site-hero-scrim" />
+        </div>
+
         <div className="site-container site-hero-grid">
           <div className="flex flex-col gap-6">
-            <h1 className="text-4xl font-semibold tracking-tight md:text-5xl">
-              Turn Instagram comments and story replies into DMs
+            <h1 className="site-display-h1">
+              Turn Instagram comments into instant DMs
             </h1>
-            <p className="max-w-xl text-lg text-secondary">
-              Automate comment-to-DM replies, verify followers with Follow-Gate, schedule Reels, and publish your Link-in-Bio on{' '}
-              <span className="font-medium text-primary">sprintdm.site</span>.
+            <p className="max-w-xl text-lg text-secondary md:text-xl">
+              Automate replies, verify followers, capture emails, schedule Reels, and host{' '}
+              <span className="font-mono-meta font-medium text-primary">
+                sprintdm.site/@username
+              </span>
+              .
             </p>
 
             <div className="flex flex-wrap items-center gap-3">
@@ -94,24 +117,26 @@ export function HomePage() {
                 <ArrowRight size={16} aria-hidden="true" />
               </a>
               <Link to="/pricing" className="site-btn-secondary">
-                See pricing ($0 &amp; $29)
+                Compare pricing ($0 &amp; $29)
               </Link>
             </div>
 
-            <ul className="flex flex-col gap-2.5 pt-1 text-sm text-secondary">
-              <li className="flex items-center gap-2.5">
-                <Check size={16} className="shrink-0 text-[var(--color-text-accent)]" aria-hidden="true" />
-                <span>{free.monthlyDmLimit?.toLocaleString()} automated DMs and {free.monthlyPostLimit} scheduled posts free every month</span>
-              </li>
-              <li className="flex items-center gap-2.5">
-                <Check size={16} className="shrink-0 text-[var(--color-text-accent)]" aria-hidden="true" />
-                <span>Direct Instagram Login OAuth with no Facebook Page or ad account needed</span>
-              </li>
-              <li className="flex items-center gap-2.5">
-                <Check size={16} className="shrink-0 text-[var(--color-text-accent)]" aria-hidden="true" />
-                <span>One-time $29 Creator Unlimited upgrade instead of monthly SaaS fees</span>
-              </li>
-            </ul>
+            <div className="flex flex-wrap items-center gap-x-6 gap-y-2 border-t border-border pt-4 text-sm text-secondary">
+              <span className="inline-flex items-center gap-2">
+                <Check size={15} className="text-[var(--color-text-accent)]" aria-hidden="true" />
+                <span className="tabular-nums">
+                  {free.monthlyDmLimit?.toLocaleString()} DMs/mo free
+                </span>
+              </span>
+              <span className="inline-flex items-center gap-2">
+                <Check size={15} className="text-[var(--color-text-accent)]" aria-hidden="true" />
+                <span>No Facebook Page needed</span>
+              </span>
+              <span className="inline-flex items-center gap-2">
+                <Check size={15} className="text-[var(--color-text-accent)]" aria-hidden="true" />
+                <span>$29 once for Unlimited</span>
+              </span>
+            </div>
           </div>
 
           <div>
@@ -120,83 +145,43 @@ export function HomePage() {
         </div>
       </section>
 
-      {/* How a rule runs */}
-      <section className="border-t border-border bg-surface py-16">
-        <div className="site-container flex flex-col gap-10">
-          <div className="max-w-2xl">
-            <h2 className="text-2xl font-semibold md:text-3xl">
-              From Instagram comment to link click in three steps
-            </h2>
-            <p className="mt-2 text-secondary">
-              Built for creators and small teams who want reliable Instagram automation without bloated flow builders.
-            </p>
-          </div>
-
-          <div className="site-card-grid-3">
-            {WORKFLOW_STEPS.map((item) => (
-              <article key={item.step} className="site-card flex flex-col gap-3 p-6">
-                <span className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-muted text-sm font-semibold text-primary">
-                  {item.step}
+      {/* Architectural trust strip */}
+      <section className="bg-surface py-10">
+        <div className="site-container site-card-grid-4">
+          {ARCHITECTURE_PILLARS.map((item) => {
+            const Icon = item.icon;
+            return (
+              <div key={item.title} className="flex items-start gap-3">
+                <span className="mt-0.5 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-muted text-[var(--color-text-accent)]">
+                  <Icon size={16} strokeWidth={1.6} aria-hidden="true" />
                 </span>
-                <h3 className="text-lg font-semibold">{item.title}</h3>
-                <p className="text-sm leading-relaxed text-secondary">{item.body}</p>
-              </article>
-            ))}
-          </div>
+                <div>
+                  <h2 className="text-sm font-semibold text-primary">{item.title}</h2>
+                  <p className="mt-0.5 text-xs leading-relaxed text-secondary">
+                    {item.detail}
+                  </p>
+                </div>
+              </div>
+            );
+          })}
         </div>
       </section>
 
-      {/* Core features grid */}
-      <section className="border-t border-border py-16">
-        <div className="site-container flex flex-col gap-10">
-          <div className="flex flex-col justify-between gap-4 md:flex-row md:items-end">
-            <div className="max-w-2xl">
-              <h2 className="text-2xl font-semibold md:text-3xl">
-                Every tool creators use to grow from Instagram comments
-              </h2>
-              <p className="mt-2 text-secondary">
-                Explore each workflow built on official Meta Instagram Graph API webhooks.
-              </p>
-            </div>
-            <Link to="/features" className="site-btn-secondary w-fit">
-              View all features
-            </Link>
-          </div>
+      {/* Interactive Product Workbench */}
+      <ProductWorkbenchSection />
 
-          <div className="site-card-grid-3">
-            {FEATURE_CARDS.map((card) => {
-              const Icon = card.icon;
-              return (
-                <Link key={card.to} to={card.to} className="site-card-link">
-                  <div className="flex flex-col gap-3">
-                    <span className="inline-flex h-10 w-10 items-center justify-center rounded-lg bg-muted text-[var(--color-text-accent)]">
-                      <Icon size={18} strokeWidth={1.7} aria-hidden="true" />
-                    </span>
-                    <h3 className="text-lg font-semibold">{card.title}</h3>
-                    <p className="text-sm leading-relaxed text-secondary">
-                      {card.description}
-                    </p>
-                  </div>
-                  <span className="inline-flex items-center gap-1.5 text-sm font-medium text-[var(--color-text-accent)]">
-                    Learn more
-                    <ArrowRight size={14} aria-hidden="true" />
-                  </span>
-                </Link>
-              );
-            })}
-          </div>
-        </div>
-      </section>
+      {/* 12-Theme Link-in-Bio Studio */}
+      <BioStudioShowcase />
 
-      {/* Pricing Snapshot */}
-      <section className="border-t border-border bg-surface py-16">
-        <div className="site-container flex flex-col gap-10">
+      {/* Pricing & Monthly SaaS Tax Comparison */}
+      <section className="border-t border-border py-16 md:py-24">
+        <div className="site-container flex flex-col gap-12">
           <div className="max-w-2xl">
-            <h2 className="text-2xl font-semibold md:text-3xl">
-              Simple pricing with zero monthly subscription trap
+            <h2 className="site-section-h2">
+              Simple pricing without monthly contact taxes
             </h2>
-            <p className="mt-2 text-secondary">
-              Start free with generous monthly limits, or unlock unlimited automation with a single $29 payment.
+            <p className="mt-3 text-secondary">
+              Start free with generous monthly limits, or upgrade once for $29 to remove caps across three Instagram accounts.
             </p>
           </div>
 
@@ -209,11 +194,11 @@ export function HomePage() {
                     No card required
                   </span>
                 </div>
-                <p className="text-3xl font-semibold">$0</p>
+                <p className="text-4xl font-semibold tabular-nums">$0</p>
                 <ul className="flex flex-col gap-2.5 border-t border-border pt-4 text-sm text-secondary">
                   <li className="flex items-center gap-2">
                     <Check size={15} className="shrink-0 text-primary" aria-hidden="true" />
-                    <span>{free.maxIgAccounts} Instagram account</span>
+                    <span>{free.maxIgAccounts} Instagram Creator or Business account</span>
                   </li>
                   <li className="flex items-center gap-2">
                     <Check size={15} className="shrink-0 text-primary" aria-hidden="true" />
@@ -225,7 +210,7 @@ export function HomePage() {
                   </li>
                   <li className="flex items-center gap-2">
                     <Check size={15} className="shrink-0 text-primary" aria-hidden="true" />
-                    <span>Link-in-Bio at sprintdm.site/@username</span>
+                    <span>All 12 Link-in-Bio themes at sprintdm.site/@username</span>
                   </li>
                 </ul>
               </div>
@@ -234,7 +219,7 @@ export function HomePage() {
               </a>
             </article>
 
-            <article className="site-card flex flex-col justify-between gap-6 border-[var(--color-accent)] p-6 md:p-8">
+            <article className="site-card-accent flex flex-col justify-between gap-6 p-6 md:p-8">
               <div className="flex flex-col gap-4">
                 <div className="flex items-center justify-between">
                   <h3 className="text-lg font-semibold text-[var(--color-text-accent)]">
@@ -245,7 +230,7 @@ export function HomePage() {
                   </span>
                 </div>
                 <div className="flex items-baseline gap-2">
-                  <p className="text-3xl font-semibold">$29</p>
+                  <p className="text-4xl font-semibold tabular-nums">$29</p>
                   <span className="text-sm text-secondary">pay once, keep access</span>
                 </div>
                 <ul className="flex flex-col gap-2.5 border-t border-border pt-4 text-sm text-secondary">
@@ -255,15 +240,15 @@ export function HomePage() {
                   </li>
                   <li className="flex items-center gap-2">
                     <Check size={15} className="shrink-0 text-[var(--color-text-accent)]" aria-hidden="true" />
-                    <span>Unlimited DMs and scheduled posts</span>
+                    <span>Unlimited automated DMs and scheduled posts</span>
                   </li>
                   <li className="flex items-center gap-2">
                     <Check size={15} className="shrink-0 text-[var(--color-text-accent)]" aria-hidden="true" />
-                    <span>Follow-Gate verification and Any-Post rules</span>
+                    <span>2-Step Follow-Gate and up to {unlimited.maxPublicReplies} public reply variations</span>
                   </li>
                   <li className="flex items-center gap-2">
                     <Check size={15} className="shrink-0 text-[var(--color-text-accent)]" aria-hidden="true" />
-                    <span>Custom Link-in-Bio accent colors &amp; {unlimited.analyticsMaxDays}-day analytics</span>
+                    <span>Custom Bio accent colors, zero DM branding, and {unlimited.analyticsMaxDays}-day analytics</span>
                   </li>
                 </ul>
               </div>
@@ -272,21 +257,40 @@ export function HomePage() {
                   Start free, upgrade anytime
                 </a>
                 <Link to="/pricing" className="site-btn-secondary">
-                  Compare plans
+                  Full comparison
                 </Link>
               </div>
             </article>
+          </div>
+
+          <div className="site-card overflow-x-auto">
+            <table className="site-table">
+              <thead>
+                <tr>
+                  <th>Workflow factor</th>
+                  <th>SprintDM</th>
+                  <th>Typical monthly DM tools</th>
+                </tr>
+              </thead>
+              <tbody>
+                {COMPARISON_ROWS.map((row) => (
+                  <tr key={row.capability}>
+                    <td className="font-medium text-primary">{row.capability}</td>
+                    <td className="text-primary">{row.sprintdm}</td>
+                    <td className="text-secondary">{row.monthly}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </div>
         </div>
       </section>
 
       {/* FAQs */}
-      <section className="border-t border-border py-16">
+      <section className="border-t border-border bg-surface py-16 md:py-20">
         <div className="site-container flex flex-col gap-8">
           <div className="max-w-2xl">
-            <h2 className="text-2xl font-semibold md:text-3xl">
-              Frequently asked questions
-            </h2>
+            <h2 className="site-section-h2">Frequently asked questions</h2>
           </div>
           <div className="flex flex-col gap-3">
             {HOME_FAQS.map((faq) => (
@@ -309,14 +313,14 @@ export function HomePage() {
       </section>
 
       {/* Closing CTA */}
-      <section className="border-t border-border bg-surface py-16">
+      <section className="border-t border-border py-16 md:py-20">
         <div className="site-container flex flex-col items-start justify-between gap-6 md:flex-row md:items-center">
           <div className="max-w-xl">
-            <h2 className="text-2xl font-semibold md:text-3xl">
-              Launch your first Instagram rule in under a minute
+            <h2 className="site-section-h2">
+              Launch your first Instagram rule in 60 seconds
             </h2>
             <p className="mt-2 text-secondary">
-              Free Starter includes 2,500 DMs every month. Sign in with Instagram, Google, or email.
+              Free Starter includes 2,500 automated DMs and 15 scheduled posts every month. Sign in with Instagram, Google, or email.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-3">
