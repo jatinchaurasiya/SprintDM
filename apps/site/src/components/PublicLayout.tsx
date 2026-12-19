@@ -76,6 +76,7 @@ export function PublicLayout({
 }) {
   const { mode, toggleMode } = useSiteTheme();
   const location = useLocation();
+  const isHome = location.pathname === '/';
   const [isSignedIn, setIsSignedIn] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -111,19 +112,21 @@ export function PublicLayout({
   return (
     <MotionConfig reducedMotion="user">
       <div className="flex min-h-screen flex-col">
-        {/* Zorcha + Manychat style sticky mega-menu header */}
-        <header className="site-header">
-          <div className="site-container flex h-[4.25rem] items-center justify-between gap-4">
-            <div className="flex items-center gap-8">
+        {/* Zorcha floating frosted-white pill header + Manychat Product mega-menu */}
+        <header className="site-header-float">
+          <div className="site-pill-nav">
+            <div className="flex items-center gap-3 md:gap-4">
               <Link
                 to="/"
                 aria-label="SprintDM home"
-                className="inline-flex items-center rounded-lg focus-visible:outline-none"
+                className="inline-flex shrink-0 items-center rounded-full focus-visible:outline-none"
               >
-                <BrandLogo variant="horizontal" size={26} />
+                <BrandLogo variant="horizontal" size={24} />
               </Link>
 
-              <nav aria-label="Primary" className="hidden items-center gap-1 md:flex">
+              <span className="site-pill-divider hidden md:block" aria-hidden="true" />
+
+              <nav aria-label="Primary" className="hidden items-center gap-0.5 md:flex">
                 <div
                   ref={menuRef}
                   className="relative"
@@ -135,10 +138,10 @@ export function PublicLayout({
                     aria-expanded={menuOpen}
                     aria-haspopup="true"
                     onClick={() => setMenuOpen((v) => !v)}
-                    className={`site-btn-ghost gap-1.5 ${
+                    className={`site-nav-link ${
                       menuOpen || location.pathname.startsWith('/features')
-                        ? 'font-medium text-primary'
-                        : 'text-secondary'
+                        ? 'is-active'
+                        : ''
                     }`}
                   >
                     <span>Product</span>
@@ -158,7 +161,7 @@ export function PublicLayout({
                         animate={{ opacity: 1, y: 0 }}
                         exit={{ opacity: 0, y: 6 }}
                         transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
-                        className="absolute left-0 top-full z-50 pt-2"
+                        className="absolute left-0 top-full z-50 pt-3"
                       >
                         <div className="mega-menu-panel grid w-[40rem] grid-cols-12 gap-4 p-4">
                           <div className="col-span-4 flex flex-col gap-1">
@@ -249,28 +252,21 @@ export function PublicLayout({
                   </AnimatePresence>
                 </div>
 
-                <Link
-                  to="/#how-it-works"
-                  className="site-btn-ghost text-secondary"
-                >
+                <Link to="/#how-it-works" className="site-nav-link">
                   How it works
                 </Link>
                 <Link
                   to="/features/link-in-bio"
-                  className={`site-btn-ghost ${
-                    location.pathname === '/features/link-in-bio'
-                      ? 'font-medium text-primary'
-                      : 'text-secondary'
+                  className={`site-nav-link ${
+                    location.pathname === '/features/link-in-bio' ? 'is-active' : ''
                   }`}
                 >
                   Link-in-Bio
                 </Link>
                 <Link
                   to="/pricing"
-                  className={`site-btn-ghost ${
-                    location.pathname === '/pricing'
-                      ? 'font-medium text-primary'
-                      : 'text-secondary'
+                  className={`site-nav-link ${
+                    location.pathname === '/pricing' ? 'is-active' : ''
                   }`}
                 >
                   Pricing
@@ -278,30 +274,30 @@ export function PublicLayout({
               </nav>
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-1.5">
               <button
                 type="button"
                 onClick={toggleMode}
                 aria-label={
                   mode === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'
                 }
-                className="site-btn-ghost px-2.5"
+                className="site-nav-link px-2.5"
               >
                 {mode === 'dark' ? (
-                  <Sun size={16} strokeWidth={1.6} aria-hidden="true" />
+                  <Sun size={15} strokeWidth={1.7} aria-hidden="true" />
                 ) : (
-                  <Moon size={16} strokeWidth={1.6} aria-hidden="true" />
+                  <Moon size={15} strokeWidth={1.7} aria-hidden="true" />
                 )}
               </button>
 
-              <div className="hidden items-center gap-2 sm:flex">
+              <div className="hidden items-center gap-1.5 sm:flex">
                 {isSignedIn ? (
                   <a href={DASHBOARD_URL} className="site-btn-primary site-btn-compact">
                     Open dashboard
                   </a>
                 ) : (
                   <>
-                    <a href={LOGIN_URL} className="site-btn-ghost">
+                    <a href={LOGIN_URL} className="site-nav-link">
                       Log in
                     </a>
                     <a href={SIGNUP_URL} className="site-btn-primary site-btn-compact">
@@ -318,12 +314,12 @@ export function PublicLayout({
                 aria-label={
                   mobileMenuOpen ? 'Close navigation menu' : 'Open navigation menu'
                 }
-                className="site-btn-ghost px-2.5 md:hidden"
+                className="site-nav-link px-2.5 md:hidden"
               >
                 {mobileMenuOpen ? (
-                  <X size={18} strokeWidth={1.6} aria-hidden="true" />
+                  <X size={18} strokeWidth={1.7} aria-hidden="true" />
                 ) : (
-                  <Menu size={18} strokeWidth={1.6} aria-hidden="true" />
+                  <Menu size={18} strokeWidth={1.7} aria-hidden="true" />
                 )}
               </button>
             </div>
@@ -332,43 +328,41 @@ export function PublicLayout({
           <AnimatePresence>
             {mobileMenuOpen && (
               <motion.div
-                initial={{ opacity: 0, y: -6 }}
+                initial={{ opacity: 0, y: -8 }}
                 animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -6 }}
+                exit={{ opacity: 0, y: -8 }}
                 transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
-                className="border-t border-border bg-surface py-4 md:hidden"
+                className="mobile-pill-drawer md:hidden"
               >
-                <div className="site-container flex flex-col gap-3">
-                  <nav aria-label="Mobile navigation" className="grid grid-cols-1 gap-1">
-                    {[...PRODUCT_AUTOMATE, ...PRODUCT_GROW].map((item) => (
-                      <Link
-                        key={item.to}
-                        to={item.to}
-                        className="site-btn-ghost justify-start"
-                      >
-                        {item.label}
-                      </Link>
-                    ))}
-                    <Link to="/pricing" className="site-btn-ghost justify-start">
-                      Pricing ($0 &amp; $29)
+                <nav aria-label="Mobile navigation" className="grid grid-cols-1 gap-1">
+                  {[...PRODUCT_AUTOMATE, ...PRODUCT_GROW].map((item) => (
+                    <Link
+                      key={item.to}
+                      to={item.to}
+                      className="site-nav-link justify-start"
+                    >
+                      {item.label}
                     </Link>
-                  </nav>
-                  <div className="flex flex-col gap-2 border-t border-border pt-3">
-                    {isSignedIn ? (
-                      <a href={DASHBOARD_URL} className="site-btn-primary w-full">
-                        Open dashboard
+                  ))}
+                  <Link to="/pricing" className="site-nav-link justify-start">
+                    Pricing ($0 &amp; $29)
+                  </Link>
+                </nav>
+                <div className="mt-3 flex flex-col gap-2 border-t border-border pt-3">
+                  {isSignedIn ? (
+                    <a href={DASHBOARD_URL} className="site-btn-primary w-full">
+                      Open dashboard
+                    </a>
+                  ) : (
+                    <>
+                      <a href={LOGIN_URL} className="site-btn-secondary w-full">
+                        Log in
                       </a>
-                    ) : (
-                      <>
-                        <a href={LOGIN_URL} className="site-btn-secondary w-full">
-                          Log in
-                        </a>
-                        <a href={SIGNUP_URL} className="site-btn-primary w-full">
-                          Start free
-                        </a>
-                      </>
-                    )}
-                  </div>
+                      <a href={SIGNUP_URL} className="site-btn-primary w-full">
+                        Start free
+                      </a>
+                    </>
+                  )}
                 </div>
               </motion.div>
             )}
@@ -378,7 +372,7 @@ export function PublicLayout({
         {breadcrumbs && breadcrumbs.length > 1 && (
           <nav
             aria-label="Breadcrumb"
-            className="border-b border-border bg-body py-3 text-sm text-secondary"
+            className="border-b border-border bg-body pt-24 pb-3 text-sm text-secondary"
           >
             <ol className="site-container flex flex-wrap items-center gap-2">
               {breadcrumbs.map((crumb, idx) => {
@@ -405,21 +399,27 @@ export function PublicLayout({
           </nav>
         )}
 
-        <main className="flex-1">{children}</main>
+        <main
+          className={`flex-1 ${
+            !isHome && !(breadcrumbs && breadcrumbs.length > 1) ? 'pt-20' : ''
+          }`}
+        >
+          {children}
+        </main>
 
-        {/* Zorcha-inspired monumental closing footer */}
-        <footer className="site-footer pt-16 md:pt-24">
-          <div className="site-container flex flex-col gap-16">
-            <div className="grid grid-cols-1 gap-12 lg:grid-cols-12">
-              <div className="flex flex-col gap-5 lg:col-span-5">
+        {/* Clean warm editorial footer */}
+        <footer className="site-footer py-14 md:py-16">
+          <div className="site-container flex flex-col gap-12">
+            <div className="grid grid-cols-1 gap-10 lg:grid-cols-12">
+              <div className="flex flex-col gap-4 lg:col-span-5">
                 <Link to="/" className="inline-flex w-fit items-center no-underline">
-                  <BrandLogo variant="horizontal" size={30} />
+                  <BrandLogo variant="horizontal" size={28} />
                 </Link>
                 <p className="max-w-sm text-sm leading-relaxed text-[var(--color-studio-secondary)]">
                   Instagram comment-to-DM automation, Follow-Gate, email capture, Reel calendar scheduling, and built-in Link-in-Bio—paid once, not every month.
                 </p>
                 <div className="flex flex-wrap items-center gap-3 pt-1">
-                  <a href={SIGNUP_URL} className="site-btn-accent site-btn-compact">
+                  <a href={SIGNUP_URL} className="site-btn-primary site-btn-compact">
                     Start free
                     <ArrowRight size={14} aria-hidden="true" />
                   </a>
@@ -433,8 +433,8 @@ export function PublicLayout({
               </div>
 
               <div className="grid grid-cols-2 gap-8 sm:grid-cols-3 lg:col-span-7">
-                <div className="flex flex-col gap-3 text-sm">
-                  <h2 className="text-sm font-medium text-[var(--color-studio-text)]">
+                <div className="flex flex-col gap-2.5 text-sm">
+                  <h2 className="text-sm font-semibold text-[var(--color-studio-text)]">
                     Workflows
                   </h2>
                   <Link
@@ -469,8 +469,8 @@ export function PublicLayout({
                   </Link>
                 </div>
 
-                <div className="flex flex-col gap-3 text-sm">
-                  <h2 className="text-sm font-medium text-[var(--color-studio-text)]">
+                <div className="flex flex-col gap-2.5 text-sm">
+                  <h2 className="text-sm font-semibold text-[var(--color-studio-text)]">
                     Product
                   </h2>
                   <Link
@@ -499,8 +499,8 @@ export function PublicLayout({
                   </a>
                 </div>
 
-                <div className="flex flex-col gap-3 text-sm">
-                  <h2 className="text-sm font-medium text-[var(--color-studio-text)]">
+                <div className="flex flex-col gap-2.5 text-sm">
+                  <h2 className="text-sm font-semibold text-[var(--color-studio-text)]">
                     Trust &amp; Legal
                   </h2>
                   <Link
@@ -515,8 +515,12 @@ export function PublicLayout({
                   >
                     Terms of service
                   </Link>
-                  <span className="inline-flex items-start gap-1.5 text-xs leading-relaxed text-[var(--color-studio-secondary)]">
-                    <ShieldCheck size={14} className="mt-0.5 shrink-0 text-[var(--color-text-accent)]" aria-hidden="true" />
+                  <span className="inline-flex items-start gap-1.5 pt-1 text-xs leading-relaxed text-[var(--color-studio-secondary)]">
+                    <ShieldCheck
+                      size={14}
+                      className="mt-0.5 shrink-0 text-[var(--color-text-accent)]"
+                      aria-hidden="true"
+                    />
                     <span>Built with official Meta Instagram Login &amp; Graph API</span>
                   </span>
                 </div>
@@ -527,10 +531,6 @@ export function PublicLayout({
               <p>SprintDM</p>
               <p>Official Meta Instagram connection for Creator &amp; Business accounts</p>
             </div>
-          </div>
-
-          <div className="site-container mt-6 pb-2" aria-hidden="true">
-            <p className="footer-giant-wordmark">sprintdm</p>
           </div>
         </footer>
       </div>

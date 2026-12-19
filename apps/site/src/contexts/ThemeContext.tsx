@@ -6,7 +6,7 @@ import {
   type ReactNode,
 } from 'react';
 
-const STORAGE_KEY = 'sprintdm_theme_mode';
+const STORAGE_KEY = 'sprintdm_theme_mode_v2';
 
 interface ThemeContextValue {
   mode: 'light' | 'dark';
@@ -14,19 +14,19 @@ interface ThemeContextValue {
 }
 
 const ThemeContext = createContext<ThemeContextValue>({
-  mode: 'dark',
+  mode: 'light',
   toggleMode: () => {},
 });
 
 function readInitialMode(): 'light' | 'dark' {
-  if (typeof window === 'undefined') return 'dark';
+  if (typeof window === 'undefined') return 'light';
   try {
     const stored = window.localStorage.getItem(STORAGE_KEY);
     if (stored === 'light' || stored === 'dark') return stored;
   } catch {
     // Ignore storage restrictions
   }
-  return 'dark';
+  return 'light';
 }
 
 export function SiteThemeProvider({ children }: { children: ReactNode }) {
@@ -42,7 +42,7 @@ export function SiteThemeProvider({ children }: { children: ReactNode }) {
   }, [mode]);
 
   const toggleMode = () =>
-    setMode((prev) => (prev === 'dark' ? 'light' : 'dark'));
+    setMode((prev) => (prev === 'light' ? 'dark' : 'light'));
 
   return (
     <ThemeContext.Provider value={{ mode, toggleMode }}>

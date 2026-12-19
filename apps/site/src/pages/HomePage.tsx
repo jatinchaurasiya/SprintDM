@@ -5,13 +5,14 @@ import {
   ArrowRight,
   Check,
   ChevronDown,
+  ExternalLink,
   Pause,
   Play,
   ShieldCheck,
 } from 'lucide-react';
 import { PLAN_POLICIES } from '@sprintdm/shared';
 import { HOME_FAQS } from '../seo/metadata';
-import { LOGIN_URL, SIGNUP_URL } from '../lib/urls';
+import { SIGNUP_URL } from '../lib/urls';
 import { SitePhoneSimulator } from '../components/SitePhoneSimulator';
 import { ProductWorkbenchSection } from '../components/ProductWorkbenchSection';
 
@@ -115,86 +116,154 @@ export function HomePage() {
 
   return (
     <>
-      {/* 1. Hero — MailCheap grievance-led hook + Dusk twilight + Real Titanium iPhone 16 Pro */}
-      <section className="site-hero-section py-10 md:py-16">
-        <div className="site-hero-backdrop" aria-hidden="true">
-          <img
-            src="/images/dusk-hero-bg.webp"
-            alt=""
-            width={1344}
-            height={756}
-            fetchPriority="high"
-            className="site-hero-img"
-          />
-          <div className="site-hero-scrim" />
-        </div>
+      {/* 1. Zorcha-inspired Full-Bleed Sunlit Lifestyle Hero + Floating Comment -> DM Cards */}
+      <section className="site-lifestyle-hero">
+        <img
+          src="/images/hero-lifestyle-bg.webp"
+          alt="Creator smiling while reading incoming Instagram DMs on a sunlit city street"
+          width={1344}
+          height={756}
+          fetchPriority="high"
+          className="site-lifestyle-hero-img"
+        />
+        <div className="site-lifestyle-hero-scrim" aria-hidden="true" />
 
-        <div className="site-container site-hero-grid">
+        {/* Centered Editorial Headline + High-Contrast White Pill CTA (leaves creator face clear below) */}
+        <div className="site-container relative z-10 flex flex-col items-center pt-24 pb-6 text-center md:pt-24 md:pb-8">
           <motion.div
-            initial={{ opacity: 1, y: 10 }}
+            initial={{ opacity: 1, y: 8 }}
             animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.42, ease: [0.22, 1, 0.36, 1] }}
-            className="flex flex-col gap-6"
+            transition={{ duration: 0.4, ease: [0.22, 1, 0.36, 1] }}
+            className="flex max-w-4xl flex-col items-center gap-3.5"
           >
-            <h1 className="site-display-h1">
-              Turn Instagram comments into DMs without a monthly tax.
+            <h1 className="site-hero-h1">
+              Turn Instagram comments
+              <br className="hidden sm:inline" /> into DMs without a monthly tax.
             </h1>
-            <p className="max-w-xl text-lg leading-relaxed text-secondary md:text-xl">
-              Automated replies, follow checks, email capture, Reel scheduling, and a built-in Link-in-Bio. Start free with {free.monthlyDmLimit?.toLocaleString()} DMs a month—or pay <strong className="font-medium text-primary">$29 once</strong>.
+            <p className="max-w-xl text-sm leading-relaxed text-[var(--color-hero-subtext)] md:text-base">
+              Automated replies, follow checks, email capture, Reel scheduling, and a built-in Link-in-Bio. Free for {free.monthlyDmLimit?.toLocaleString()} DMs/mo—or <strong className="font-semibold text-white">$29 paid once</strong>.
             </p>
 
-            <div className="flex flex-wrap items-center gap-3 pt-1">
-              <a href={SIGNUP_URL} className="site-btn-primary">
-                Start free
-                <ArrowRight size={16} aria-hidden="true" />
+            <div className="flex flex-wrap items-center justify-center gap-2.5 pt-1">
+              <a href={SIGNUP_URL} className="site-btn-hero-white site-btn-compact">
+                <span className="pl-1">Start automating for free</span>
+                <span className="site-btn-arrow-circle" aria-hidden="true">
+                  <ArrowRight size={14} />
+                </span>
               </a>
-              <Link to="/pricing" className="site-btn-secondary">
+              <Link to="/pricing" className="site-btn-hero-glass site-btn-compact">
                 See pricing ($0 &amp; $29)
               </Link>
             </div>
 
-            <div className="flex flex-wrap items-center gap-x-6 gap-y-2 pt-2 text-sm text-secondary">
-              <span className="inline-flex items-center gap-2">
-                <Check size={15} className="text-[var(--color-text-accent)]" aria-hidden="true" />
-                <span>No card required</span>
-              </span>
-              <span className="inline-flex items-center gap-2">
-                <ShieldCheck size={15} className="text-[var(--color-text-accent)]" aria-hidden="true" />
+            <div className="flex flex-wrap items-center justify-center gap-x-5 gap-y-1.5 text-xs font-medium text-white/90">
+              <span className="inline-flex items-center gap-1.5">
+                <ShieldCheck size={13} aria-hidden="true" />
                 <span>Official Meta Instagram Login</span>
               </span>
-              <span className="inline-flex items-center gap-2">
-                <Check size={15} className="text-[var(--color-text-accent)]" aria-hidden="true" />
+              <span className="inline-flex items-center gap-1.5">
+                <Check size={13} aria-hidden="true" />
+                <span>No card required</span>
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <Check size={13} aria-hidden="true" />
                 <span>No Facebook Page needed</span>
               </span>
             </div>
           </motion.div>
+        </div>
 
-          <motion.div
-            initial={{ opacity: 1, y: 14 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.5, delay: 0.04, ease: [0.22, 1, 0.36, 1] }}
-          >
-            <SitePhoneSimulator />
-          </motion.div>
+        {/* Breathing space framing the smiling creator below the CTA */}
+        <div className="min-h-[12rem] flex-1 md:min-h-[14rem]" aria-hidden="true" />
+
+        {/* Flanking Floating Comment -> DM Visual Cards over the Lifestyle Scene */}
+        <div className="site-container relative z-10 pb-7 md:pb-10">
+          <div className="mx-auto grid max-w-5xl grid-cols-1 items-end gap-4 md:grid-cols-12 md:gap-6">
+            <motion.div
+              initial={{ opacity: 1, y: 14 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.48, delay: 0.06, ease: [0.22, 1, 0.36, 1] }}
+              className="flex flex-col gap-2 md:col-span-4"
+            >
+              <div className="flex items-center gap-2 text-xs font-medium text-white drop-shadow">
+                <span className="hero-step-badge">1</span>
+                <span>When someone comments on your Reel</span>
+              </div>
+              <div className="hero-flow-card flex items-start gap-3 p-3.5 text-left">
+                <img
+                  src="/images/creator-avatar.webp"
+                  alt=""
+                  width={34}
+                  height={34}
+                  className="h-8.5 w-8.5 shrink-0 rounded-full object-cover"
+                />
+                <div className="min-w-0 flex-1 text-xs">
+                  <p className="font-semibold text-[var(--color-hero-card-text)]">
+                    aarav.frames
+                  </p>
+                  <p className="mt-0.5 text-[var(--color-hero-card-muted)]">
+                    Send me the link for the{' '}
+                    <span className="inline-block rounded bg-[var(--color-accent-muted)] px-1.5 py-0.5 font-semibold text-[var(--color-text-accent)]">
+                      GUIDE
+                    </span>
+                  </p>
+                </div>
+              </div>
+            </motion.div>
+
+            <div className="hidden md:col-span-4 md:block" aria-hidden="true" />
+
+            <motion.div
+              initial={{ opacity: 1, y: 16 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.52, delay: 0.1, ease: [0.22, 1, 0.36, 1] }}
+              className="flex flex-col gap-2 md:col-span-4"
+            >
+              <div className="flex items-center gap-2 text-xs font-medium text-white drop-shadow">
+                <span className="hero-step-badge">2</span>
+                <span>SprintDM replies straight in DMs</span>
+              </div>
+              <div className="hero-flow-card flex flex-col gap-2.5 p-3.5 text-left">
+                <p className="text-xs leading-snug text-[var(--color-hero-card-text)]">
+                  Here is your Reel hook checklist. Tap below to open.
+                </p>
+                <span className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-border bg-elevated px-3 py-1.5 text-xs font-semibold text-[var(--color-hero-card-text)]">
+                  <span>Open checklist</span>
+                  <ExternalLink size={12} aria-hidden="true" />
+                </span>
+              </div>
+            </motion.div>
+          </div>
         </div>
       </section>
 
-      {/* 2. saas-animation v2 Product Showcase Film */}
+      {/* 2. Interactive Titanium iPhone 16 Pro Live Demo Stage */}
       <motion.section
         initial={{ opacity: 1, y: 16 }}
         whileInView={{ opacity: 1, y: 0 }}
         viewport={{ once: true, amount: 0.12 }}
         transition={{ duration: 0.48, ease: [0.22, 1, 0.36, 1] }}
-        className="bg-surface py-16 md:py-24"
+        className="border-b border-border bg-body py-20 md:py-24"
+      >
+        <div className="site-container">
+          <SitePhoneSimulator />
+        </div>
+      </motion.section>
+
+      {/* 3. Light-Mode 14s Launch Film Showcase */}
+      <motion.section
+        initial={{ opacity: 1, y: 16 }}
+        whileInView={{ opacity: 1, y: 0 }}
+        viewport={{ once: true, amount: 0.12 }}
+        transition={{ duration: 0.48, ease: [0.22, 1, 0.36, 1] }}
+        className="bg-surface py-20 md:py-24"
       >
         <div className="site-container flex flex-col gap-8">
           <div className="flex flex-col justify-between gap-4 md:flex-row md:items-end">
             <div className="max-w-xl">
-              <h2 className="site-section-h2">
-                See the whole workflow in 14 seconds
-              </h2>
+              <h2 className="site-section-h2">See the whole workflow in 14 seconds</h2>
               <p className="mt-2.5 text-secondary">
-                From keyword comment to scheduled Reel, Content Calendar, and click analytics—one fast creator workspace.
+                From keyword comment to scheduled Reel, Content Calendar, and click analytics—one clean light workspace.
               </p>
             </div>
             <button
@@ -231,13 +300,13 @@ export function HomePage() {
         </div>
       </motion.section>
 
-      {/* 3. MailCheap-style Problem / Math Band (DM Automation + Scheduling + Content Calendar) */}
+      {/* 4. MailCheap-style Problem / Math Band (DM Automation + Scheduling + Content Calendar) */}
       <motion.section
         initial={{ opacity: 0, y: 20 }}
         whileInView={{ opacity: 1, y: 0 }}
-        viewport={{ once: true, amount: 0.16 }}
+        viewport={{ once: true, amount: 0.14 }}
         transition={{ duration: 0.5, ease: [0.22, 1, 0.36, 1] }}
-        className="border-t border-border py-20 md:py-28"
+        className="border-t border-border bg-body py-20 md:py-28"
       >
         <div className="site-container flex flex-col gap-10">
           <div className="max-w-3xl">
@@ -251,7 +320,7 @@ export function HomePage() {
 
           <div className="site-card-grid-2">
             <div className="site-card flex flex-col gap-4 p-7 md:p-9">
-              <p className="text-sm font-medium text-secondary">
+              <p className="text-sm font-semibold text-secondary">
                 Stacking monthly creator tools
               </p>
               <ul className="flex flex-col gap-3 border-t border-border pt-4 text-sm text-secondary">
@@ -263,7 +332,7 @@ export function HomePage() {
             </div>
 
             <div className="site-card-accent flex flex-col gap-4 p-7 md:p-9">
-              <p className="text-sm font-medium text-[var(--color-text-accent)]">
+              <p className="text-sm font-semibold text-[var(--color-text-accent)]">
                 One SprintDM workspace ($0 free or $29 once)
               </p>
               <ul className="flex flex-col gap-3 border-t border-border pt-4 text-sm text-primary">
@@ -289,18 +358,20 @@ export function HomePage() {
         </div>
       </motion.section>
 
-      {/* 4. LinkPlease-style 4-Step Flow (Link-in-Bio cleanly integrated as Step 04) */}
+      {/* 5. LinkPlease-style 4-Step Flow (Link-in-Bio as Step 04) */}
       <motion.section
         id="how-it-works"
         initial={{ opacity: 0, y: 20 }}
         whileInView={{ opacity: 1, y: 0 }}
-        viewport={{ once: true, amount: 0.16 }}
+        viewport={{ once: true, amount: 0.14 }}
         transition={{ duration: 0.5, ease: [0.22, 1, 0.36, 1] }}
         className="border-t border-border bg-surface py-16 md:py-24"
       >
         <div className="site-container flex flex-col gap-10">
           <div className="max-w-2xl">
-            <h2 className="site-section-h2">From Reel comment to Link-in-Bio click in four steps</h2>
+            <h2 className="site-section-h2">
+              From Reel comment to Link-in-Bio click in four steps
+            </h2>
           </div>
 
           <div className="grid grid-cols-1 divide-y divide-border sm:grid-cols-2 lg:grid-cols-4 lg:divide-x lg:divide-y-0">
@@ -309,10 +380,10 @@ export function HomePage() {
                 key={step.num}
                 className="flex flex-col gap-2.5 py-6 first:pt-0 last:pb-0 lg:px-7 lg:py-2 lg:first:pl-0 lg:last:pr-0"
               >
-                <span className="font-mono-meta text-xs text-[var(--color-text-accent)]">
+                <span className="font-mono-meta text-xs font-medium text-[var(--color-text-accent)]">
                   {step.num}
                 </span>
-                <h3 className="text-lg font-medium text-primary">{step.title}</h3>
+                <h3 className="text-lg font-semibold text-primary">{step.title}</h3>
                 <p className="text-sm leading-relaxed text-secondary">{step.body}</p>
               </div>
             ))}
@@ -320,14 +391,14 @@ export function HomePage() {
         </div>
       </motion.section>
 
-      {/* 5. Real Populated Workspace Walkthrough (Calendar, Scheduler, Dashboard, Analytics) */}
+      {/* 6. Crisp Light-Mode Populated Workspace Walkthrough */}
       <ProductWorkbenchSection />
 
-      {/* 6. Creator Use Cases (mentions Link-in-Bio as a use case, no 12-theme switcher) */}
+      {/* 7. Creator Use Cases */}
       <motion.section
         initial={{ opacity: 0, y: 20 }}
         whileInView={{ opacity: 1, y: 0 }}
-        viewport={{ once: true, amount: 0.16 }}
+        viewport={{ once: true, amount: 0.14 }}
         transition={{ duration: 0.5, ease: [0.22, 1, 0.36, 1] }}
         className="border-t border-border bg-surface py-20 md:py-24"
       >
@@ -345,7 +416,7 @@ export function HomePage() {
           <div className="site-card-grid-4">
             {USE_CASES.map((u) => (
               <div key={u.role} className="site-card flex flex-col gap-2.5 p-6">
-                <h3 className="text-base font-medium text-primary">{u.role}</h3>
+                <h3 className="text-base font-semibold text-primary">{u.role}</h3>
                 <p className="text-sm leading-relaxed text-secondary">{u.detail}</p>
               </div>
             ))}
@@ -353,13 +424,13 @@ export function HomePage() {
         </div>
       </motion.section>
 
-      {/* 7. Pricing & Honest Comparison */}
+      {/* 8. Pricing ($0 vs $29 once) & Honest Comparison */}
       <motion.section
         initial={{ opacity: 0, y: 20 }}
         whileInView={{ opacity: 1, y: 0 }}
         viewport={{ once: true, amount: 0.14 }}
         transition={{ duration: 0.5, ease: [0.22, 1, 0.36, 1] }}
-        className="border-t border-border py-20 md:py-28"
+        className="border-t border-border bg-body py-20 md:py-28"
       >
         <div className="site-container flex flex-col gap-12">
           <div className="max-w-2xl">
@@ -373,10 +444,10 @@ export function HomePage() {
             <article className="site-card flex flex-col justify-between gap-6 p-7 md:p-9">
               <div className="flex flex-col gap-4">
                 <div className="flex items-center justify-between">
-                  <h3 className="text-lg font-medium">Free Starter</h3>
+                  <h3 className="text-lg font-semibold">Free Starter</h3>
                   <span className="font-mono-meta text-xs text-secondary">No card required</span>
                 </div>
-                <p className="text-5xl font-medium tabular-nums">$0</p>
+                <p className="text-5xl font-semibold tabular-nums">$0</p>
                 <ul className="flex flex-col gap-2.5 border-t border-border pt-5 text-sm text-secondary">
                   <li className="flex items-center gap-2.5">
                     <Check size={15} className="shrink-0 text-primary" aria-hidden="true" />
@@ -404,7 +475,7 @@ export function HomePage() {
             <article className="site-card-accent flex flex-col justify-between gap-6 p-7 md:p-9">
               <div className="flex flex-col gap-4">
                 <div className="flex items-center justify-between">
-                  <h3 className="text-lg font-medium text-[var(--color-text-accent)]">
+                  <h3 className="text-lg font-semibold text-[var(--color-text-accent)]">
                     Creator Unlimited
                   </h3>
                   <span className="font-mono-meta text-xs text-[var(--color-text-accent)]">
@@ -412,7 +483,7 @@ export function HomePage() {
                   </span>
                 </div>
                 <div className="flex items-baseline gap-2.5">
-                  <p className="text-5xl font-medium tabular-nums">$29</p>
+                  <p className="text-5xl font-semibold tabular-nums">$29</p>
                   <span className="text-sm text-secondary">paid once</span>
                 </div>
                 <ul className="flex flex-col gap-2.5 border-t border-border pt-5 text-sm text-secondary">
@@ -445,7 +516,7 @@ export function HomePage() {
             </article>
           </div>
 
-          <div className="overflow-x-auto border-t border-border pt-2">
+          <div className="site-card overflow-x-auto">
             <table className="site-table">
               <thead>
                 <tr>
@@ -468,7 +539,7 @@ export function HomePage() {
         </div>
       </motion.section>
 
-      {/* 8. Hairline FAQs */}
+      {/* 9. Hairline FAQs */}
       <motion.section
         initial={{ opacity: 0, y: 20 }}
         whileInView={{ opacity: 1, y: 0 }}
@@ -504,24 +575,41 @@ export function HomePage() {
         </div>
       </motion.section>
 
-      {/* Final Conversion Strip */}
-      <section className="border-t border-border py-20">
-        <div className="site-container flex flex-col items-start justify-between gap-6 md:flex-row md:items-center">
-          <div className="max-w-xl">
-            <h2 className="site-section-h2">Your first rule takes 60 seconds</h2>
-            <p className="mt-2 text-secondary">
-              Free Starter includes 2,500 DMs and 15 scheduled posts every month. Sign in with Instagram, Google, or email.
-            </p>
-          </div>
-          <div className="flex flex-wrap items-center gap-3">
-            <a href={SIGNUP_URL} className="site-btn-primary">
-              Start free
-              <ArrowRight size={16} aria-hidden="true" />
+      {/* 10. Zorcha-Inspired Closing Band: Centered CTA + Giant sprintdm Wordmark Behind Cutout Creatives */}
+      <section className="zorcha-closing-band border-t border-border pt-20 md:pt-28">
+        <div className="site-container flex flex-col items-center text-center">
+          <h2 className="site-display-h1 max-w-2xl">
+            Where creators win their comments back
+          </h2>
+          <p className="mt-4 max-w-lg text-base leading-relaxed text-secondary md:text-lg">
+            Automate DMs, schedule Reels, and share your Link-in-Bio from one clean workspace—free to start, or $29 paid once.
+          </p>
+          <div className="mt-7 flex flex-col items-center gap-3">
+            <a href={SIGNUP_URL} className="site-btn-primary pr-2">
+              <span>Start for free</span>
+              <span className="site-btn-arrow-circle-inv" aria-hidden="true">
+                <ArrowRight size={14} />
+              </span>
             </a>
-            <a href={LOGIN_URL} className="site-btn-secondary">
-              Sign in
-            </a>
+            <span className="inline-flex items-center gap-1.5 text-xs font-medium text-secondary">
+              <ShieldCheck size={14} className="text-[var(--color-text-accent)]" aria-hidden="true" />
+              <span>Official Meta Instagram Login &amp; Graph API</span>
+            </span>
           </div>
+        </div>
+
+        <div className="zorcha-wordmark-stage px-4 md:px-8">
+          <p className="zorcha-giant-wordmark" aria-hidden="true">
+            sprintdm
+          </p>
+          <img
+            src="/images/footer-creatives-group.webp"
+            alt="Group of independent creators, photographers, designers, and musicians"
+            width={1293}
+            height={491}
+            loading="lazy"
+            className="zorcha-creatives-cutout"
+          />
         </div>
       </section>
     </>

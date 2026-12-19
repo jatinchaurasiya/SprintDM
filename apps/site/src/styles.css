@@ -1,6 +1,4 @@
-/* Hallmark · v2.0.0 · built: apps/site · redesign: full · scope: public-seo · genre: modern-minimal · theme: dusk · nav: quiet edge-aligned bar + zorcha-style giant wordmark footer */
-/* Hallmark · pre-emit critique: P5 H5 E5 S5 R5 V5 · Dusk slate-navy (#101623) atmospheric surfaces, luminous violet-blue (#8B7CF6) signal, real titanium iPhone 16 Pro mockup, animated Reel-to-DM engine, monumental wordmark footer */
-
+/* SprintDM public marketing site — Premium Light Editorial default with optional Dark mode */
 @import "@astryxdesign/core/reset.css";
 @import "@astryxdesign/theme-neutral/fonts.css";
 
@@ -11,88 +9,108 @@
 @tailwind utilities;
 
 :root,
-[data-theme="dark"] {
+[data-theme="light"] {
   --font-sans: "Figtree", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   --font-mono: ui-monospace, "SF Mono", Menlo, Monaco, Consolas, "Liberation Mono", monospace;
 
-  /* Hallmark Dusk slate-navy palette */
-  --color-background-body: #0c111d;
-  --color-background-surface: #101623;
-  --color-background-card: #161e31;
-  --color-background-elevated: #1c263e;
-  --color-background-muted: #202c46;
+  /* Warm Editorial Light Palette */
+  --color-background-body: #faf9f6;
+  --color-background-surface: #ffffff;
+  --color-background-card: #ffffff;
+  --color-background-elevated: #f2f0eb;
+  --color-background-muted: #ebe8e1;
 
-  --color-border: rgba(238, 241, 248, 0.08);
-  --color-border-emphasized: rgba(238, 241, 248, 0.16);
+  --color-border: rgba(15, 21, 35, 0.085);
+  --color-border-emphasized: rgba(15, 21, 35, 0.16);
 
-  --color-text-primary: #eef1f8;
-  --color-text-secondary: #9faac3;
-  --color-text-disabled: #6f7c98;
+  --color-text-primary: #0f1523;
+  --color-text-secondary: #525b70;
+  --color-text-disabled: #7d8597;
 
-  --color-accent: #8b7cf6;
-  --color-accent-hover: #a093fb;
-  --color-accent-muted: rgba(139, 124, 246, 0.14);
-  --color-on-accent: #0d1220;
-  --color-text-accent: #b7adff;
-  --focus-outline-color: #a498ff;
+  /* Restrained brand violet accent (never neon) */
+  --color-accent: #5b2eff;
+  --color-accent-hover: #4922d9;
+  --color-accent-muted: rgba(91, 46, 255, 0.09);
+  --color-on-accent: #ffffff;
+  --color-text-accent: #4c23de;
+  --focus-outline-color: #5b2eff;
 
-  /* Deliberate primary button: crisp mist-white on dark dusk, slate-navy on light dusk */
-  --color-cta-primary: #eef1f8;
-  --color-cta-primary-hover: #ffffff;
-  --color-cta-primary-text: #0f1625;
+  /* Signature dark editorial pill CTA */
+  --color-cta-primary: #0f1523;
+  --color-cta-primary-hover: #1f293d;
+  --color-cta-primary-text: #ffffff;
 
-  --color-nav-backdrop: rgba(12, 17, 29, 0.78);
-  --color-hero-scrim-a: rgba(12, 17, 29, 0.88);
-  --color-hero-scrim-b: rgba(16, 22, 35, 0.48);
-  --color-card-shadow: 0 18px 44px -22px rgba(3, 6, 14, 0.72);
-  --color-btn-inset: inset 0 1px 0 rgba(255, 255, 255, 0.12);
+  /* Floating frosted pill navbar */
+  --color-nav-pill-bg: rgba(255, 255, 255, 0.86);
+  --color-nav-pill-border: rgba(15, 21, 35, 0.09);
+  --color-nav-pill-shadow: 0 12px 34px -14px rgba(15, 21, 35, 0.18), 0 2px 8px rgba(15, 21, 35, 0.05);
+  --color-nav-ink: #0f1523;
+  --color-nav-ink-muted: #4a5368;
+  --color-nav-hover: rgba(15, 21, 35, 0.05);
 
-  --color-success-bg: #152b24;
-  --color-success-text: #7ae0b0;
-  --color-warning-bg: #2d2614;
-  --color-warning-text: #f0ca75;
+  /* Hero sunlit lifestyle photo overlays */
+  --color-hero-scrim-top: rgba(10, 15, 28, 0.56);
+  --color-hero-scrim-mid: rgba(14, 21, 38, 0.24);
+  --color-hero-scrim-bottom: rgba(10, 15, 28, 0.18);
+  --color-hero-text: #ffffff;
+  --color-hero-subtext: rgba(255, 255, 255, 0.9);
+  --color-hero-card-bg: rgba(255, 255, 255, 0.96);
+  --color-hero-card-text: #0f1523;
+  --color-hero-card-muted: #525b70;
+  --color-hero-card-border: rgba(255, 255, 255, 0.72);
+  --color-hero-card-shadow: 0 18px 40px -14px rgba(10, 15, 28, 0.26);
 
-  /* Dusk atmospheric studio canvas (remains twilight-grounded in light mode) */
-  --color-studio-bg: #101623;
-  --color-studio-card: #172035;
-  --color-studio-border: rgba(238, 241, 248, 0.12);
-  --color-studio-text: #eef1f8;
-  --color-studio-secondary: #a2aec6;
-  --color-footer-bg: #080c15;
-  --color-footer-wordmark: rgba(159, 170, 195, 0.14);
+  /* Soft ambient elevation */
+  --color-card-shadow: 0 10px 30px -18px rgba(15, 21, 35, 0.12), 0 1px 2px rgba(15, 21, 35, 0.04);
+  --color-screen-shadow: 0 24px 60px -24px rgba(15, 21, 35, 0.18), 0 2px 8px rgba(15, 21, 35, 0.05);
+  --color-btn-inset: inset 0 1px 0 rgba(255, 255, 255, 0.14);
 
-  /* Machined titanium iPhone 16 Pro hardware tokens (from apps/web IphoneMockup) */
-  --color-iphone-btn-top: #5e6678;
-  --color-iphone-btn-btm: #262c3a;
-  --color-iphone-shell-1: #5a6173;
-  --color-iphone-shell-2: #2b3242;
-  --color-iphone-shell-3: #181e2c;
-  --color-iphone-shell-4: #444b5d;
-  --color-iphone-shell-ring: rgba(255, 255, 255, 0.1);
-  --color-iphone-bezel: #06090f;
-  --color-iphone-bezel-ring: rgba(255, 255, 255, 0.08);
-  --color-iphone-shadow: rgba(2, 5, 12, 0.85);
+  --color-success-bg: #e3f5ec;
+  --color-success-text: #0f5c3a;
+  --color-warning-bg: #fdf1d4;
+  --color-warning-text: #6e5008;
+
+  /* Light-first studio & showcase panels (no dark slabs in light mode) */
+  --color-studio-bg: #f2f0eb;
+  --color-studio-card: #ffffff;
+  --color-studio-border: rgba(15, 21, 35, 0.09);
+  --color-studio-text: #0f1523;
+  --color-studio-secondary: #525b70;
+  --color-footer-bg: #f2f0eb;
+  --color-footer-wordmark: #0f1523;
+
+  /* Machined titanium iPhone 16 Pro hardware tokens */
+  --color-iphone-btn-top: #6d7485;
+  --color-iphone-btn-btm: #323846;
+  --color-iphone-shell-1: #6b7280;
+  --color-iphone-shell-2: #353c4c;
+  --color-iphone-shell-3: #1c2230;
+  --color-iphone-shell-4: #4b5263;
+  --color-iphone-shell-ring: rgba(15, 21, 35, 0.16);
+  --color-iphone-bezel: #070a10;
+  --color-iphone-bezel-ring: rgba(255, 255, 255, 0.1);
+  --color-iphone-shadow: rgba(15, 21, 35, 0.28);
   --color-iphone-island: #000000;
   --color-iphone-lens-1: rgba(139, 175, 255, 0.65);
   --color-iphone-lens-2: rgba(30, 58, 138, 0.55);
   --color-iphone-lens-3: #070912;
   --color-iphone-indicator-dark: rgba(255, 255, 255, 0.36);
-  --color-iphone-indicator-light: rgba(0, 0, 0, 0.28);
+  --color-iphone-indicator-light: rgba(0, 0, 0, 0.26);
 
   /* Instagram preview inner surfaces */
-  --color-ig-screen: #0d111a;
-  --color-ig-card: #192030;
-  --color-ig-bubble: #232c42;
-  --color-ig-accent: #8b7cf6;
-  --color-ig-text: #eef1f8;
-  --color-ig-secondary: #98a4be;
-  --color-ig-blue: #4c9eff;
+  --color-ig-screen: #ffffff;
+  --color-ig-card: #f4f3ef;
+  --color-ig-bubble: #eceef4;
+  --color-ig-accent: #5b2eff;
+  --color-ig-text: #0f1523;
+  --color-ig-secondary: #586277;
+  --color-ig-blue: #2563eb;
   --color-ig-reel-overlay: rgba(8, 12, 21, 0.72);
-  --color-ig-reel-scrim-top: rgba(8, 12, 21, 0.56);
-  --color-ig-reel-text: #f7f9fc;
-  --color-ig-border: rgba(238, 241, 248, 0.1);
+  --color-ig-reel-scrim-top: rgba(8, 12, 21, 0.52);
+  --color-ig-reel-text: #f8fafc;
+  --color-ig-border: rgba(15, 21, 35, 0.09);
 
-  /* Link-in-Bio template helper tokens */
+  /* Link-in-Bio pattern tokens */
   --color-bio-signature-dot: rgba(42, 36, 32, 0.06);
   --color-bio-window-top: #91a8c3;
   --color-bio-window-mid: #c6d3e1;
@@ -105,83 +123,84 @@
   --color-bio-hairline-light: rgba(0, 0, 0, 0.12);
   --color-bio-vinyl-border: rgba(255, 255, 255, 0.1);
 
-  /* Dusk chart gradient tokens */
-  --color-chart-line: #8b7cf6;
-  --color-chart-fill-top: rgba(139, 124, 246, 0.28);
-  --color-chart-fill-btm: rgba(139, 124, 246, 0);
-  --color-chart-grid: rgba(238, 241, 248, 0.07);
-
   /* Radii & motion */
-  --radius-chip: 0.375rem;
-  --radius-element: 0.625rem;
-  --radius-container: 1rem;
+  --radius-chip: 0.45rem;
+  --radius-element: 0.75rem;
+  --radius-container: 1.125rem;
   --radius-page: 1.5rem;
-  --ease-dusk: cubic-bezier(0.22, 1, 0.36, 1);
-
-  color-scheme: dark;
-}
-
-[data-theme="light"] {
-  --color-background-body: #f3f5fa;
-  --color-background-surface: #ffffff;
-  --color-background-card: #ffffff;
-  --color-background-elevated: #ebeff7;
-  --color-background-muted: #e5eaf3;
-
-  --color-border: rgba(16, 22, 35, 0.09);
-  --color-border-emphasized: rgba(16, 22, 35, 0.18);
-
-  --color-text-primary: #101623;
-  --color-text-secondary: #4e5972;
-  --color-text-disabled: #77829b;
-
-  --color-accent: #5b4ce6;
-  --color-accent-hover: #4c3cd4;
-  --color-accent-muted: rgba(91, 76, 230, 0.1);
-  --color-on-accent: #ffffff;
-  --color-text-accent: #4c3cd4;
-  --focus-outline-color: #5b4ce6;
-
-  --color-cta-primary: #101623;
-  --color-cta-primary-hover: #1d273c;
-  --color-cta-primary-text: #f4f6fb;
-
-  --color-nav-backdrop: rgba(243, 245, 250, 0.84);
-  --color-hero-scrim-a: rgba(243, 245, 250, 0.94);
-  --color-hero-scrim-b: rgba(243, 245, 250, 0.56);
-  --color-card-shadow: 0 12px 32px -18px rgba(16, 22, 35, 0.14);
-  --color-btn-inset: inset 0 1px 0 rgba(255, 255, 255, 0.08);
-
-  --color-success-bg: #dff4ea;
-  --color-success-text: #12583a;
-  --color-warning-bg: #fbf0cf;
-  --color-warning-text: #6d5207;
-
-  --color-studio-bg: #101623;
-  --color-studio-card: #172035;
-  --color-studio-border: rgba(238, 241, 248, 0.12);
-  --color-studio-text: #eef1f8;
-  --color-studio-secondary: #a2aec6;
-  --color-footer-bg: #0c111d;
-  --color-footer-wordmark: rgba(238, 241, 248, 0.12);
-
-  --color-iphone-shadow: rgba(16, 22, 35, 0.34);
-
-  --color-ig-screen: #ffffff;
-  --color-ig-card: #f2f4f8;
-  --color-ig-bubble: #e9edf5;
-  --color-ig-accent: #5b4ce6;
-  --color-ig-text: #101623;
-  --color-ig-secondary: #58637c;
-  --color-ig-blue: #2d7ff9;
-  --color-ig-border: rgba(16, 22, 35, 0.1);
-
-  --color-chart-line: #5b4ce6;
-  --color-chart-fill-top: rgba(91, 76, 230, 0.2);
-  --color-chart-fill-btm: rgba(91, 76, 230, 0);
-  --color-chart-grid: rgba(16, 22, 35, 0.08);
+  --ease-editorial: cubic-bezier(0.22, 1, 0.36, 1);
 
   color-scheme: light;
+}
+
+[data-theme="dark"] {
+  --color-background-body: #0c111d;
+  --color-background-surface: #111827;
+  --color-background-card: #161f32;
+  --color-background-elevated: #1c263e;
+  --color-background-muted: #222e4a;
+
+  --color-border: rgba(238, 241, 248, 0.09);
+  --color-border-emphasized: rgba(238, 241, 248, 0.18);
+
+  --color-text-primary: #eef1f8;
+  --color-text-secondary: #a1acc4;
+  --color-text-disabled: #6f7c98;
+
+  --color-accent: #8b7cf6;
+  --color-accent-hover: #a093fb;
+  --color-accent-muted: rgba(139, 124, 246, 0.16);
+  --color-on-accent: #0d1220;
+  --color-text-accent: #b7adff;
+  --focus-outline-color: #a498ff;
+
+  --color-cta-primary: #eef1f8;
+  --color-cta-primary-hover: #ffffff;
+  --color-cta-primary-text: #0f1523;
+
+  --color-nav-pill-bg: rgba(17, 24, 39, 0.86);
+  --color-nav-pill-border: rgba(238, 241, 248, 0.14);
+  --color-nav-pill-shadow: 0 14px 36px -14px rgba(2, 5, 14, 0.72);
+  --color-nav-ink: #eef1f8;
+  --color-nav-ink-muted: #b0bad0;
+  --color-nav-hover: rgba(238, 241, 248, 0.08);
+
+  --color-hero-scrim-top: rgba(8, 12, 22, 0.68);
+  --color-hero-scrim-mid: rgba(10, 15, 28, 0.34);
+  --color-hero-scrim-bottom: rgba(12, 17, 29, 0.45);
+  --color-hero-card-bg: rgba(22, 31, 50, 0.94);
+  --color-hero-card-text: #eef1f8;
+  --color-hero-card-muted: #a1acc4;
+  --color-hero-card-border: rgba(238, 241, 248, 0.16);
+
+  --color-card-shadow: 0 18px 44px -22px rgba(2, 5, 14, 0.72);
+  --color-screen-shadow: 0 28px 70px -26px rgba(2, 5, 14, 0.82);
+
+  --color-success-bg: #152b24;
+  --color-success-text: #7ae0b0;
+  --color-warning-bg: #2d2614;
+  --color-warning-text: #f0ca75;
+
+  --color-studio-bg: #111827;
+  --color-studio-card: #182238;
+  --color-studio-border: rgba(238, 241, 248, 0.11);
+  --color-studio-text: #eef1f8;
+  --color-studio-secondary: #a1acc4;
+  --color-footer-bg: #080c15;
+  --color-footer-wordmark: rgba(238, 241, 248, 0.92);
+
+  --color-iphone-shadow: rgba(2, 5, 12, 0.85);
+
+  --color-ig-screen: #0d111a;
+  --color-ig-card: #192030;
+  --color-ig-bubble: #232c42;
+  --color-ig-accent: #8b7cf6;
+  --color-ig-text: #eef1f8;
+  --color-ig-secondary: #98a4be;
+  --color-ig-blue: #4c9eff;
+  --color-ig-border: rgba(238, 241, 248, 0.1);
+
+  color-scheme: dark;
 }
 
 html,
@@ -211,17 +230,26 @@ h4 {
 }
 
 .site-display-h1 {
-  font-size: clamp(2.5rem, 4.7vw, 4.1rem);
-  line-height: 1.03;
+  font-size: clamp(2.5rem, 5vw, 4.25rem);
+  line-height: 1.04;
+  letter-spacing: -0.038em;
+  font-weight: 600;
+}
+
+.site-hero-h1 {
+  font-size: clamp(2.05rem, 4.1vw, 3.5rem);
+  line-height: 1.06;
   letter-spacing: -0.036em;
-  font-weight: 500;
+  font-weight: 600;
+  color: var(--color-hero-text);
+  text-shadow: 0 2px 24px rgba(10, 15, 28, 0.34);
 }
 
 .site-section-h2 {
-  font-size: clamp(1.85rem, 3.1vw, 2.75rem);
-  line-height: 1.1;
-  letter-spacing: -0.03em;
-  font-weight: 500;
+  font-size: clamp(1.9rem, 3.2vw, 2.85rem);
+  line-height: 1.09;
+  letter-spacing: -0.032em;
+  font-weight: 600;
 }
 
 .font-mono-meta {
@@ -254,72 +282,154 @@ h4 {
   }
 }
 
-/* Header */
-.site-header {
-  position: sticky;
-  top: 0;
-  z-index: 40;
-  border-bottom: 1px solid var(--color-border);
-  background-color: var(--color-nav-backdrop);
-  backdrop-filter: blur(16px);
-}
-
 .bg-elevated {
   background-color: var(--color-background-elevated);
+}
+
+.bg-surface {
+  background-color: var(--color-background-surface);
+}
+
+.bg-body {
+  background-color: var(--color-background-body);
+}
+
+.bg-muted {
+  background-color: var(--color-background-muted);
+}
+
+.text-primary {
+  color: var(--color-text-primary);
+}
+
+.text-secondary {
+  color: var(--color-text-secondary);
+}
+
+.border-border {
+  border-color: var(--color-border);
+}
+
+/* Zorcha-inspired centered floating frosted pill header */
+.site-header-float {
+  position: fixed;
+  top: 0.9rem;
+  left: 0;
+  right: 0;
+  z-index: 50;
+  pointer-events: none;
+  padding-left: 1rem;
+  padding-right: 1rem;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.site-pill-nav {
+  pointer-events: auto;
+  width: 100%;
+  max-width: 58rem;
+  height: 3.5rem;
+  padding: 0 0.5rem 0 1.15rem;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  border-radius: 9999px;
+  border: 1px solid var(--color-nav-pill-border);
+  background-color: var(--color-nav-pill-bg);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  box-shadow: var(--color-nav-pill-shadow);
+}
+
+.site-pill-divider {
+  height: 1.25rem;
+  width: 1px;
+  background-color: var(--color-border-emphasized);
+  flex-shrink: 0;
+}
+
+.site-nav-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.45rem 0.75rem;
+  border-radius: 9999px;
+  font-size: 0.875rem;
+  font-weight: 500;
+  color: var(--color-nav-ink-muted);
+  white-space: nowrap;
+  text-decoration: none;
+  cursor: pointer;
+  background: transparent;
+  border: 0;
+  transition: background-color 140ms var(--ease-editorial), color 140ms var(--ease-editorial);
+}
+
+.site-nav-link:hover,
+.site-nav-link[aria-expanded="true"],
+.site-nav-link.is-active {
+  color: var(--color-nav-ink);
+  background-color: var(--color-nav-hover);
 }
 
 .mega-menu-panel {
   border-radius: var(--radius-container);
   border: 1px solid var(--color-border-emphasized);
   background-color: var(--color-background-surface);
-  box-shadow: 0 28px 60px -18px rgba(3, 6, 16, 0.65);
+  box-shadow: 0 26px 64px -18px rgba(15, 21, 35, 0.24);
 }
 
 .mega-menu-link {
   display: flex;
   align-items: flex-start;
   gap: 0.7rem;
-  padding: 0.6rem 0.65rem;
+  padding: 0.65rem 0.7rem;
   border-radius: var(--radius-element);
   text-decoration: none;
-  transition: background-color 140ms var(--ease-dusk);
+  transition: background-color 140ms var(--ease-editorial);
 }
 
 .mega-menu-link:hover {
   background-color: var(--color-background-elevated);
 }
 
-.showcase-video-frame {
-  position: relative;
-  overflow: hidden;
-  border-radius: var(--radius-page);
-  border: 1px solid var(--color-studio-border);
-  background-color: var(--color-studio-bg);
-  box-shadow: 0 36px 80px -28px rgba(2, 5, 14, 0.78);
+.mobile-pill-drawer {
+  pointer-events: auto;
+  width: 100%;
+  max-width: 30rem;
+  margin-top: 0.6rem;
+  border-radius: var(--radius-container);
+  border: 1px solid var(--color-border-emphasized);
+  background-color: var(--color-background-surface);
+  box-shadow: 0 24px 60px -18px rgba(15, 21, 35, 0.26);
+  padding: 1rem;
 }
 
 /* Buttons */
 .site-btn-primary,
 .site-btn-secondary,
 .site-btn-accent,
+.site-btn-hero-white,
 .site-btn-ghost {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 0.5rem;
-  min-height: 2.75rem;
-  padding: 0.625rem 1.25rem;
-  border-radius: var(--radius-element);
+  min-height: 2.8rem;
+  padding: 0.65rem 1.35rem;
+  border-radius: 9999px;
   font-size: 0.9375rem;
   font-weight: 500;
   white-space: nowrap;
   text-decoration: none;
   cursor: pointer;
   transition:
-    background-color 160ms var(--ease-dusk),
-    border-color 160ms var(--ease-dusk),
-    color 160ms var(--ease-dusk),
-    transform 160ms var(--ease-dusk);
+    background-color 160ms var(--ease-editorial),
+    border-color 160ms var(--ease-editorial),
+    color 160ms var(--ease-editorial),
+    transform 160ms var(--ease-editorial);
 }
 
 .site-btn-primary {
@@ -332,6 +442,42 @@ h4 {
 .site-btn-primary:hover {
   background-color: var(--color-cta-primary-hover);
   border-color: var(--color-cta-primary-hover);
+}
+
+.site-btn-hero-white {
+  background-color: #ffffff;
+  color: #0f1523;
+  border: 1px solid rgba(255, 255, 255, 0.9);
+  box-shadow: 0 12px 30px -12px rgba(10, 15, 28, 0.4);
+  padding-right: 0.55rem;
+}
+
+.site-btn-hero-white:hover {
+  background-color: #f4f3ef;
+}
+
+.site-btn-arrow-circle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2rem;
+  height: 2rem;
+  border-radius: 9999px;
+  background-color: #0f1523;
+  color: #ffffff;
+  flex-shrink: 0;
+}
+
+.site-btn-arrow-circle-inv {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.9rem;
+  height: 1.9rem;
+  border-radius: 9999px;
+  background-color: var(--color-cta-primary-text);
+  color: var(--color-cta-primary);
+  flex-shrink: 0;
 }
 
 .site-btn-accent {
@@ -355,6 +501,31 @@ h4 {
   background-color: var(--color-background-elevated);
 }
 
+.site-btn-hero-glass {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  min-height: 2.8rem;
+  padding: 0.65rem 1.35rem;
+  border-radius: 9999px;
+  font-size: 0.9375rem;
+  font-weight: 500;
+  white-space: nowrap;
+  text-decoration: none;
+  color: #ffffff;
+  background-color: rgba(15, 21, 35, 0.36);
+  border: 1px solid rgba(255, 255, 255, 0.36);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  transition: background-color 160ms var(--ease-editorial), border-color 160ms var(--ease-editorial);
+}
+
+.site-btn-hero-glass:hover {
+  background-color: rgba(15, 21, 35, 0.56);
+  border-color: rgba(255, 255, 255, 0.58);
+}
+
 .site-btn-ghost {
   background-color: transparent;
   color: var(--color-text-secondary);
@@ -369,82 +540,102 @@ h4 {
 }
 
 .site-btn-compact {
-  min-height: 2.25rem;
-  padding: 0.4rem 0.95rem;
+  min-height: 2.35rem;
+  padding: 0.42rem 1rem;
   font-size: 0.875rem;
 }
 
 .site-btn-primary:active,
 .site-btn-secondary:active,
+.site-btn-hero-white:active,
 .site-btn-accent:active {
   transform: scale(0.98);
 }
 
-/* Hero atmospheric stage */
-.site-hero-section {
+/* Zorcha-style full-bleed sunlit creator hero */
+.site-lifestyle-hero {
   position: relative;
+  width: 100%;
+  min-height: clamp(46rem, 96svh, 58rem);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
   overflow: clip;
-  border-bottom: 1px solid var(--color-border);
-  background-color: var(--color-background-surface);
+  background-color: #162032;
 }
 
-.site-hero-backdrop {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-}
-
-.site-hero-img {
+.site-lifestyle-hero-img {
   position: absolute;
   inset: 0;
   width: 100%;
   height: 100%;
   object-fit: cover;
-  object-position: 68% 45%;
-  opacity: 0.76;
+  object-position: 50% 24%;
 }
 
-[data-theme="light"] .site-hero-img {
-  opacity: 0.16;
-  filter: saturate(0.85) brightness(1.4);
-}
-
-.site-hero-scrim {
+.site-lifestyle-hero-scrim {
   position: absolute;
   inset: 0;
   background:
-    linear-gradient(180deg, var(--color-hero-scrim-a) 0%, var(--color-hero-scrim-b) 55%, var(--color-background-body) 100%);
+    linear-gradient(
+      180deg,
+      rgba(10, 15, 28, 0.62) 0%,
+      rgba(12, 18, 32, 0.42) 32%,
+      rgba(12, 18, 32, 0.08) 58%,
+      rgba(10, 15, 28, 0.22) 100%
+    );
 }
 
-@media (min-width: 1024px) {
-  .site-hero-scrim {
-    background:
-      linear-gradient(90deg, var(--color-hero-scrim-a) 0%, var(--color-hero-scrim-b) 48%, transparent 86%),
-      linear-gradient(180deg, transparent 74%, var(--color-background-body) 100%);
-  }
+/* Floating Zorcha comment -> DM preview cards */
+.hero-flow-card {
+  border-radius: 1rem;
+  border: 1px solid var(--color-hero-card-border);
+  background-color: var(--color-hero-card-bg);
+  color: var(--color-hero-card-text);
+  box-shadow: var(--color-hero-card-shadow);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
 }
 
-.site-hero-grid {
-  position: relative;
-  z-index: 1;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 2.5rem;
+.hero-step-badge {
+  display: inline-flex;
   align-items: center;
+  justify-content: center;
+  width: 1.5rem;
+  height: 1.5rem;
+  border-radius: 9999px;
+  background-color: #ffffff;
+  color: #0f1523;
+  font-size: 0.75rem;
+  font-weight: 700;
+  box-shadow: 0 4px 12px rgba(10, 15, 28, 0.18);
+  flex-shrink: 0;
 }
 
-@media (min-width: 1024px) {
-  .site-hero-grid {
-    grid-template-columns: minmax(0, 1.04fr) minmax(0, 0.96fr);
-    gap: 3rem;
-  }
+/* Video showcase frame */
+.showcase-video-frame {
+  position: relative;
+  overflow: hidden;
+  border-radius: var(--radius-page);
+  border: 1px solid var(--color-border-emphasized);
+  background-color: var(--color-background-elevated);
+  box-shadow: var(--color-screen-shadow);
+}
+
+/* Light-mode product screenshot stage */
+.workbench-screen-frame {
+  overflow: hidden;
+  border-radius: var(--radius-page);
+  border: 1px solid var(--color-border-emphasized);
+  background-color: #ffffff;
+  box-shadow: var(--color-screen-shadow);
 }
 
 /* Grids */
 .site-card-grid-4 {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 1.5rem;
+  gap: 1.25rem;
 }
 
 @media (min-width: 640px) {
@@ -462,7 +653,7 @@ h4 {
 .site-card-grid-3 {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 1.5rem;
+  gap: 1.25rem;
 }
 
 @media (min-width: 768px) {
@@ -493,7 +684,7 @@ h4 {
 
 .site-card-accent {
   background-color: var(--color-background-card);
-  border: 1px solid var(--color-accent);
+  border: 1.5px solid var(--color-accent);
   border-radius: var(--radius-container);
   box-shadow: var(--color-card-shadow);
 }
@@ -507,11 +698,10 @@ h4 {
   background-color: var(--color-background-card);
   border: 1px solid var(--color-border);
   border-radius: var(--radius-container);
+  box-shadow: var(--color-card-shadow);
   text-decoration: none;
   color: inherit;
-  transition:
-    border-color 160ms var(--ease-dusk),
-    transform 160ms var(--ease-dusk);
+  transition: border-color 160ms var(--ease-editorial), transform 160ms var(--ease-editorial);
 }
 
 .site-card-link:hover {
@@ -533,36 +723,6 @@ h4 {
 .site-studio-panel h3,
 .site-studio-panel h4 {
   color: var(--color-studio-text);
-}
-
-/* Dusk editorial studio banner */
-.dusk-banner-frame {
-  position: relative;
-  overflow: hidden;
-  border-radius: var(--radius-page);
-  border: 1px solid var(--color-studio-border);
-  background-color: var(--color-studio-bg);
-  min-height: 20rem;
-}
-
-.dusk-banner-img {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  object-position: center;
-}
-
-.dusk-banner-scrim {
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(
-    90deg,
-    rgba(11, 16, 27, 0.92) 0%,
-    rgba(16, 22, 35, 0.72) 48%,
-    rgba(16, 22, 35, 0.25) 100%
-  );
 }
 
 /* Machined Titanium iPhone 16 Pro Hardware Mockup */
@@ -621,7 +781,7 @@ h4 {
     var(--color-iphone-shell-4) 100%
   );
   box-shadow:
-    0 32px 64px -18px var(--color-iphone-shadow),
+    0 32px 64px -20px var(--color-iphone-shadow),
     0 0 0 1px var(--color-iphone-shell-ring);
 }
 
@@ -693,60 +853,32 @@ h4 {
 .scenario-rail-btn {
   display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: 0.75rem;
   width: 100%;
-  padding: 0.75rem 0.875rem;
+  padding: 0.85rem 1rem;
   border-radius: var(--radius-element);
   border: 1px solid var(--color-border);
-  background-color: transparent;
+  background-color: var(--color-background-card);
   color: var(--color-text-secondary);
   text-align: left;
   cursor: pointer;
   transition:
-    background-color 150ms var(--ease-dusk),
-    border-color 150ms var(--ease-dusk),
-    color 150ms var(--ease-dusk);
+    background-color 150ms var(--ease-editorial),
+    border-color 150ms var(--ease-editorial),
+    color 150ms var(--ease-editorial);
 }
 
 .scenario-rail-btn:hover {
-  background-color: var(--color-background-card);
+  border-color: var(--color-border-emphasized);
   color: var(--color-text-primary);
 }
 
 .scenario-rail-btn[aria-selected="true"] {
-  background-color: var(--color-background-elevated);
+  background-color: var(--color-background-surface);
   border-color: var(--color-accent);
   color: var(--color-text-primary);
-}
-
-.site-tab-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.5rem;
-  padding: 0.625rem 1rem;
-  border-radius: var(--radius-element);
-  border: 1px solid transparent;
-  background-color: transparent;
-  color: var(--color-text-secondary);
-  font-size: 0.9375rem;
-  font-weight: 500;
-  white-space: nowrap;
-  cursor: pointer;
-  transition:
-    background-color 150ms var(--ease-dusk),
-    border-color 150ms var(--ease-dusk),
-    color 150ms var(--ease-dusk);
-}
-
-.site-tab-btn:hover {
-  color: var(--color-text-primary);
-  background-color: var(--color-background-card);
-}
-
-.site-tab-btn[aria-selected="true"] {
-  color: var(--color-text-primary);
-  background-color: var(--color-background-elevated);
-  border-color: var(--color-accent);
+  box-shadow: var(--color-card-shadow);
 }
 
 .site-studio-chip {
@@ -762,9 +894,9 @@ h4 {
   font-weight: 500;
   cursor: pointer;
   transition:
-    background-color 140ms var(--ease-dusk),
-    border-color 140ms var(--ease-dusk),
-    color 140ms var(--ease-dusk);
+    background-color 140ms var(--ease-editorial),
+    border-color 140ms var(--ease-editorial),
+    color 140ms var(--ease-editorial);
 }
 
 .site-studio-chip:hover {
@@ -783,22 +915,22 @@ h4 {
   align-items: center;
   gap: 0.25rem;
   padding: 0.25rem;
-  border-radius: var(--radius-element);
+  border-radius: 9999px;
   border: 1px solid var(--color-border);
-  background-color: var(--color-background-surface);
+  background-color: var(--color-background-elevated);
 }
 
 .site-pill-tab {
-  border-radius: var(--radius-chip);
-  padding: 0.375rem 0.65rem;
-  font-size: 0.75rem;
+  border-radius: 9999px;
+  padding: 0.42rem 0.9rem;
+  font-size: 0.8125rem;
   font-weight: 500;
   white-space: nowrap;
   color: var(--color-text-secondary);
   cursor: pointer;
-  transition:
-    background-color 140ms var(--ease-dusk),
-    color 140ms var(--ease-dusk);
+  background: transparent;
+  border: 0;
+  transition: background-color 140ms var(--ease-editorial), color 140ms var(--ease-editorial);
 }
 
 .site-pill-tab:hover {
@@ -806,8 +938,9 @@ h4 {
 }
 
 .site-pill-tab[aria-selected="true"] {
-  background-color: var(--color-accent);
-  color: var(--color-on-accent);
+  background-color: var(--color-background-surface);
+  color: var(--color-text-primary);
+  box-shadow: 0 2px 8px rgba(15, 21, 35, 0.08);
 }
 
 /* Link-in-Bio pattern helpers */
@@ -835,7 +968,7 @@ h4 {
   );
 }
 
-/* FAQ hairline rows (no bulky card slabs) */
+/* FAQ hairline rows */
 .site-faq-row {
   border-bottom: 1px solid var(--color-border);
 }
@@ -870,7 +1003,7 @@ h4 {
 
 .site-table th,
 .site-table td {
-  padding: 0.95rem 1.15rem;
+  padding: 1rem 1.15rem;
   text-align: left;
   border-bottom: 1px solid var(--color-border);
 }
@@ -884,7 +1017,51 @@ h4 {
   border-bottom: none;
 }
 
-/* Zorcha-inspired monumental footer */
+/* Zorcha-inspired above-footer creator-group band */
+.zorcha-closing-band {
+  position: relative;
+  background-color: var(--color-background-body);
+  overflow: clip;
+}
+
+.zorcha-wordmark-stage {
+  position: relative;
+  width: 100%;
+  max-width: 78rem;
+  margin-left: auto;
+  margin-right: auto;
+  padding-top: clamp(2rem, 5vw, 4rem);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+}
+
+.zorcha-giant-wordmark {
+  position: relative;
+  z-index: 1;
+  font-size: clamp(4.2rem, 17vw, 14.5rem);
+  font-weight: 700;
+  letter-spacing: -0.055em;
+  line-height: 0.78;
+  color: var(--color-footer-wordmark);
+  user-select: none;
+  white-space: nowrap;
+  margin-bottom: -0.05em;
+  text-align: center;
+}
+
+.zorcha-creatives-cutout {
+  position: relative;
+  z-index: 2;
+  width: min(100%, 74rem);
+  height: auto;
+  display: block;
+  margin-top: clamp(-5.5rem, -7.8vw, -1.6rem);
+  pointer-events: none;
+}
+
+/* Clean warm-stone footer */
 .site-footer {
   background-color: var(--color-footer-bg);
   color: var(--color-studio-text);
@@ -892,18 +1069,8 @@ h4 {
   overflow: clip;
 }
 
-.footer-giant-wordmark {
-  font-size: clamp(3.75rem, 16vw, 14.5rem);
-  font-weight: 600;
-  letter-spacing: -0.055em;
-  line-height: 0.84;
-  color: var(--color-footer-wordmark);
-  user-select: none;
-  white-space: nowrap;
-}
-
-/* Motion — restrained Dusk choreography */
-@keyframes dusk-bubble-in {
+/* Motion — restrained editorial choreography */
+@keyframes dm-bubble-in {
   from {
     opacity: 0;
     transform: translateY(8px) scale(0.985);
@@ -915,7 +1082,7 @@ h4 {
 }
 
 .dm-bubble-enter {
-  animation: dusk-bubble-in 320ms var(--ease-dusk) both;
+  animation: dm-bubble-in 320ms var(--ease-editorial) both;
 }
 
 .dm-bubble-delay-1 {
@@ -929,9 +1096,7 @@ h4 {
 .reveal-block {
   opacity: 0;
   transform: translateY(16px);
-  transition:
-    opacity 520ms var(--ease-dusk),
-    transform 520ms var(--ease-dusk);
+  transition: opacity 520ms var(--ease-editorial), transform 520ms var(--ease-editorial);
 }
 
 .reveal-block.is-revealed {
@@ -943,10 +1108,10 @@ h4 {
   .site-btn-primary,
   .site-btn-secondary,
   .site-btn-accent,
+  .site-btn-hero-white,
   .site-btn-ghost,
   .site-card-link,
   .scenario-rail-btn,
-  .site-tab-btn,
   .site-studio-chip,
   .site-pill-tab,
   .reveal-block {
@@ -961,6 +1126,7 @@ h4 {
   }
   .site-btn-primary:active,
   .site-btn-secondary:active,
+  .site-btn-hero-white:active,
   .site-btn-accent:active,
   .site-card-link:hover {
     transform: none;
