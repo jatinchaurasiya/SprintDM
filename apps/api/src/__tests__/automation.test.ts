@@ -618,6 +618,37 @@ describe('automation engine integration', () => {
     };
     expect(allJson.rule.targetScope).toBe('all_media');
     expect(allJson.rule.includeStories).toBe(true);
+
+    // specific_media succeeds with explicit nulls for disabled optional prompts/buttons
+    const nullPromptsRes = await app.request('/api/rules', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookie },
+      body: JSON.stringify({
+        igAccountId: 'acct_1',
+        name: 'Test',
+        templateId: null,
+        triggerType: 'comment',
+        targetScope: 'specific_media',
+        includeStories: false,
+        mediaId: '18012119886007922',
+        scheduledPostId: null,
+        matchType: 'contains',
+        keywords: ['sound'],
+        publicReplies: ['Check your Dm bro'],
+        dmText: 'thanks for commenting bro',
+        dmButtons: [],
+        captureEmail: false,
+        emailPrompt: null,
+        requireFollowGate: false,
+        followGatePrompt: null,
+        notFollowingMessage: null,
+        reminderEnabled: false,
+        reminderDelayMinutes: 30,
+        reminderText: null,
+        isEnabled: true,
+      }),
+    });
+    expect(nullPromptsRes.status).toBe(201);
     expect(allJson.rule.mediaId).toBeNull();
   });
 

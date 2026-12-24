@@ -40,13 +40,13 @@ export const createRuleSchema = z
     dmText: z.string().trim().min(1).max(950),
     dmButtons: z.array(dmButtonSchema).max(3).default([]),
     captureEmail: z.boolean().default(false),
-    emailPrompt: z.string().trim().max(400).optional(),
+    emailPrompt: z.string().trim().max(400).nullable().optional(),
     requireFollowGate: z.boolean().default(false),
-    followGatePrompt: z.string().trim().max(400).optional(),
-    notFollowingMessage: z.string().trim().max(400).optional(),
+    followGatePrompt: z.string().trim().max(400).nullable().optional(),
+    notFollowingMessage: z.string().trim().max(400).nullable().optional(),
     reminderEnabled: z.boolean().default(false),
     reminderDelayMinutes: z.number().int().min(1).max(1320).default(30),
-    reminderText: z.string().trim().max(500).optional(),
+    reminderText: z.string().trim().max(500).nullable().optional(),
     isEnabled: z.boolean().default(true),
   })
   .superRefine((data, ctx) => {
