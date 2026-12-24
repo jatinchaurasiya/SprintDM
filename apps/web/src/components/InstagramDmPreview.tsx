@@ -20,6 +20,11 @@ import {
 } from '@sprintdm/shared';
 import { Button } from '@astryxdesign/core/Button';
 import { useThemeMode } from '../contexts/ThemeModeContext';
+import {
+  formatSlideCountLabel,
+  formatShortDateTime,
+  isVideoMediaUrl,
+} from '../lib/media';
 import { IphoneMockup } from './IphoneMockup';
 
 export interface InstagramDmPreviewProps {
@@ -44,6 +49,9 @@ export interface InstagramDmPreviewProps {
   reminderText?: string;
   selectedMediaUrl?: string;
   selectedMediaCaption?: string;
+  selectedMediaIsVideo?: boolean;
+  selectedMediaScheduledAt?: number | null;
+  selectedMediaSlideCount?: number | null;
   view?: 'dm' | 'post';
   onViewChange?: (next: 'dm' | 'post') => void;
 }
@@ -139,6 +147,9 @@ export function InstagramDmPreview({
   reminderText = '',
   selectedMediaUrl,
   selectedMediaCaption,
+  selectedMediaIsVideo,
+  selectedMediaScheduledAt,
+  selectedMediaSlideCount,
   view = 'dm',
   onViewChange,
 }: InstagramDmPreviewProps) {
@@ -201,6 +212,30 @@ export function InstagramDmPreview({
   const fullMessageText = footerText ? `${bodyText}\n\n${footerText}` : bodyText;
   const usesGenericCard = hasButton && fullMessageText.length <= 80;
   const showPostView = triggerType === 'comment' && view === 'post';
+  const [selectedMediaFailed, setSelectedMediaFailed] = useState(false);
+
+  useEffect(() => {
+    setSelectedMediaFailed(false);
+  }, [selectedMediaUrl]);
+
+  const mediaIsVideo = Boolean(
+    selectedMediaUrl &&
+      (selectedMediaIsVideo ?? isVideoMediaUrl(selectedMediaUrl)),
+  );
+  const hasRenderableMedia = Boolean(selectedMediaUrl && !selectedMediaFailed);
+  const scheduledLabel =
+    selectedMediaScheduledAt && Number.isFinite(selectedMediaScheduledAt)
+      ? formatShortDateTime(selectedMediaScheduledAt)
+      : null;
+  const slideCountText =
+    selectedMediaSlideCount && selectedMediaSlideCount > 1
+      ? formatSlideCountLabel(selectedMediaSlideCount)
+      : null;
+  const scheduledBadgeText = scheduledLabel
+    ? slideCountText
+      ? `Scheduled Carousel (${slideCountText}) · ${scheduledLabel}`
+      : `Scheduled · ${scheduledLabel}`
+    : null;
 
   function handleSimulateSubmit(e: FormEvent) {
     e.preventDefault();
@@ -281,16 +316,59 @@ export function InstagramDmPreview({
                       flexShrink: 0,
                     }}
                   >
-                    {targetScope === 'specific_media' && selectedMediaUrl ? (
-                      <img
-                        src={selectedMediaUrl}
-                        alt=""
+                    {targetScope === 'specific_media' && hasRenderableMedia ? (
+                      <div
                         style={{
+                          position: 'relative',
                           width: '100%',
                           height: '100%',
-                          objectFit: 'cover',
                         }}
-                      />
+                      >
+                        {mediaIsVideo ? (
+                          <video
+                            src={selectedMediaUrl}
+                            muted
+                            playsInline
+                            preload="metadata"
+                            onError={() => setSelectedMediaFailed(true)}
+                            style={{
+                              width: '100%',
+                              height: '100%',
+                              objectFit: 'cover',
+                              display: 'block',
+                            }}
+                          />
+                        ) : (
+                          <img
+                            src={selectedMediaUrl}
+                            alt=""
+                            onError={() => setSelectedMediaFailed(true)}
+                            style={{
+                              width: '100%',
+                              height: '100%',
+                              objectFit: 'cover',
+                              display: 'block',
+                            }}
+                          />
+                        )}
+                        {scheduledBadgeText && (
+                          <span
+                            style={{
+                              position: 'absolute',
+                              top: 8,
+                              left: 8,
+                              padding: '2px 7px',
+                              borderRadius: 999,
+                              backgroundColor: 'rgba(0,0,0,0.68)',
+                              color: '#FFFFFF',
+                              fontSize: 9.5,
+                              fontWeight: 600,
+                            }}
+                          >
+                            {scheduledBadgeText}
+                          </span>
+                        )}
+                      </div>
                     ) : (
                       <div
                         style={{
@@ -309,7 +387,9 @@ export function InstagramDmPreview({
                             ? `Next post or Reel on @${cleanHandle}`
                             : targetScope === 'all_media'
                               ? `Every post, Story & Reel on @${cleanHandle}`
-                              : `Pick a post or Reel for @${cleanHandle}`}
+                              : scheduledLabel
+                                ? `Scheduled Reel · ${scheduledLabel}`
+                                : `Pick a post or Reel for @${cleanHandle}`}
                         </span>
                       </div>
                     )}
@@ -668,7 +748,8 @@ export function InstagramDmPreview({
                           }}
                         >
                           <div style={{ fontSize: 10, color: mutedText, paddingRight: 4 }}>
-                            Commented on your {selectedMediaUrl ? 'post' : 'Reel'}
+                            {scheduledBadgeText ??
+                              `Commented on your ${selectedMediaUrl ? 'post' : 'Reel'}`}
                           </div>
                           <div
                             style={{
@@ -682,18 +763,36 @@ export function InstagramDmPreview({
                               textAlign: 'left',
                             }}
                           >
-                            {selectedMediaUrl ? (
-                              <img
-                                src={selectedMediaUrl}
-                                alt=""
-                                style={{
-                                  width: 32,
-                                  height: 32,
-                                  borderRadius: 7,
-                                  objectFit: 'cover',
-                                  flexShrink: 0,
-                                }}
-                              />
+                            {hasRenderableMedia ? (
+                              mediaIsVideo ? (
+                                <video
+                                  src={selectedMediaUrl}
+                                  muted
+                                  playsInline
+                                  preload="metadata"
+                                  onError={() => setSelectedMediaFailed(true)}
+                                  style={{
+                                    width: 32,
+                                    height: 32,
+                                    borderRadius: 7,
+                                    objectFit: 'cover',
+                                    flexShrink: 0,
+                                  }}
+                                />
+                              ) : (
+                                <img
+                                  src={selectedMediaUrl}
+                                  alt=""
+                                  onError={() => setSelectedMediaFailed(true)}
+                                  style={{
+                                    width: 32,
+                                    height: 32,
+                                    borderRadius: 7,
+                                    objectFit: 'cover',
+                                    flexShrink: 0,
+                                  }}
+                                />
+                              )
                             ) : (
                               <span
                                 aria-hidden="true"
@@ -762,7 +861,7 @@ export function InstagramDmPreview({
                               borderRadius: 12,
                               overflow: 'hidden',
                               position: 'relative',
-                              background: selectedMediaUrl
+                              background: hasRenderableMedia
                                 ? undefined
                                 : isDark
                                   ? 'linear-gradient(160deg, #27272A 0%, #18181B 100%)'
@@ -774,10 +873,28 @@ export function InstagramDmPreview({
                               justifyContent: 'space-between',
                             }}
                           >
-                            {selectedMediaUrl && (
+                            {hasRenderableMedia && !mediaIsVideo && (
                               <img
                                 src={selectedMediaUrl}
                                 alt=""
+                                onError={() => setSelectedMediaFailed(true)}
+                                style={{
+                                  position: 'absolute',
+                                  inset: 0,
+                                  width: '100%',
+                                  height: '100%',
+                                  objectFit: 'cover',
+                                  opacity: 0.75,
+                                }}
+                              />
+                            )}
+                            {hasRenderableMedia && mediaIsVideo && (
+                              <video
+                                src={selectedMediaUrl}
+                                muted
+                                playsInline
+                                preload="metadata"
+                                onError={() => setSelectedMediaFailed(true)}
                                 style={{
                                   position: 'absolute',
                                   inset: 0,
@@ -806,7 +923,7 @@ export function InstagramDmPreview({
                                 style={{
                                   fontSize: 8.5,
                                   fontWeight: 600,
-                                  color: selectedMediaUrl ? '#FFFFFF' : screenText,
+                                  color: hasRenderableMedia ? '#FFFFFF' : screenText,
                                   overflow: 'hidden',
                                   textOverflow: 'ellipsis',
                                   whiteSpace: 'nowrap',
@@ -819,7 +936,7 @@ export function InstagramDmPreview({
                               style={{
                                 position: 'relative',
                                 fontSize: 8.5,
-                                color: selectedMediaUrl ? '#FFFFFF' : mutedText,
+                                color: hasRenderableMedia ? '#FFFFFF' : mutedText,
                                 textAlign: 'left',
                               }}
                             >

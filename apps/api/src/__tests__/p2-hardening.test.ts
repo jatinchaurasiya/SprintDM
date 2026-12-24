@@ -722,7 +722,7 @@ describe('P2 production hardening suite', () => {
     expect(delRes.status).toBe(200);
     const delBody = (await delRes.json()) as { url: string; confirmation_code: string };
     expect(delBody.url).toBe(
-      `https://sprintdm.site/deletion-status?code=${delBody.confirmation_code}`,
+      `http://localhost:8787/deletion-status?code=${delBody.confirmation_code}`,
     );
 
     const statusHtmlRes = await app.request(

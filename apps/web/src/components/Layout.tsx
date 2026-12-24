@@ -252,7 +252,11 @@ export function Layout({
               label={
                 me.igAccounts.length === 0 ? 'Connect Instagram' : 'Add account'
               }
-              href={`${API_BASE}/api/ig/connect`}
+              href={
+                me.igAccounts.length === 0
+                  ? `${API_BASE}/api/ig/connect`
+                  : `${API_BASE}/api/ig/connect?force=1`
+              }
             />
           </span>
           <span className="md:hidden">
@@ -266,7 +270,11 @@ export function Layout({
                   ? 'Connect Instagram'
                   : 'Add Instagram account'
               }
-              href={`${API_BASE}/api/ig/connect`}
+              href={
+                me.igAccounts.length === 0
+                  ? `${API_BASE}/api/ig/connect`
+                  : `${API_BASE}/api/ig/connect?force=1`
+              }
             />
           </span>
 

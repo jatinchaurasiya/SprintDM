@@ -1,9 +1,12 @@
-import { eq, inArray } from 'drizzle-orm';
+import { eq, inArray, or } from 'drizzle-orm';
 import type { AppConfig, RuntimeAdapters } from '../adapters/types.js';
 import type { AppDb } from '../db/index.js';
 import {
+  automationDeliveries,
   automationRules,
+  capturedLeads,
   dailyAnalytics,
+  emailCaptureSessions,
   igAccounts,
   linkInBioLinks,
   linkInBioPages,
@@ -12,6 +15,7 @@ import {
   recentActivityLogs,
   scheduledPosts,
   users,
+  webhookEvents,
 } from '../db/schema.js';
 import { decryptSecret } from '../lib/crypto.js';
 import { safeJsonParse } from '../lib/db-errors.js';
@@ -23,6 +27,7 @@ export interface IgAccountTarget {
   id: string;
   userId: string;
   igUserId: string;
+  igAppScopedId?: string | null;
   accessTokenEncrypted: string;
   tokenMode: 'instagram' | 'unified';
 }
@@ -93,6 +98,15 @@ export async function deleteInstagramAccountData(
     .delete(linkInBioPages)
     .where(eq(linkInBioPages.igAccountId, account.id));
   await db
+    .delete(emailCaptureSessions)
+    .where(eq(emailCaptureSessions.igAccountId, account.id));
+  await db
+    .delete(capturedLeads)
+    .where(eq(capturedLeads.igAccountId, account.id));
+  await db
+    .delete(automationDeliveries)
+    .where(eq(automationDeliveries.igAccountId, account.id));
+  await db
     .delete(automationRules)
     .where(eq(automationRules.igAccountId, account.id));
   await db
@@ -104,9 +118,19 @@ export async function deleteInstagramAccountData(
   await db
     .delete(recentActivityLogs)
     .where(eq(recentActivityLogs.igAccountId, account.id));
+  await db
+    .delete(webhookEvents)
+    .where(
+      or(
+        eq(webhookEvents.igUserId, account.igUserId),
+        ...(account.igAppScopedId
+          ? [eq(webhookEvents.igUserId, account.igAppScopedId)]
+          : []),
+      ),
+    );
   await db.delete(igAccounts).where(eq(igAccounts.id, account.id));
 
-  await invalidateAccountCache(adapters, account.igUserId);
+  await invalidateAccountCache(adapters, account.igUserId, account.igAppScopedId);
 
   // 4. For Meta data-deletion/deauthorize, remove Instagram-only users who have
   //    no remaining IG accounts and no email/Google login credentials.

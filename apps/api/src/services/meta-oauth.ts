@@ -1,4 +1,4 @@
-import { eq, lt, and, sql } from 'drizzle-orm';
+import { eq, lt, and, ne, sql } from 'drizzle-orm';
 import {
   META_OAUTH_SCOPES,
   PLAN_POLICIES,
@@ -19,22 +19,98 @@ import {
   recentActivityLogs,
   rateCounters,
   authAttempts,
+  webhookEvents,
 } from '../db/schema.js';
 import { decryptSecret, encryptSecret } from '../lib/crypto.js';
-import { resolveGraphBaseUrl } from './meta-graph.js';
+import { deleteR2Objects } from '../lib/r2.js';
+import {
+  resolveGraphBaseUrl,
+  subscribeAccountWebhooks,
+} from './meta-graph.js';
+import { parseR2Keys } from './scheduler-links.js';
 
 function fetchWithTimeout(
   url: string,
   init?: RequestInit,
   timeoutMs = 20_000,
 ): Promise<Response> {
+  const headers = new Headers(init?.headers);
+  if (!headers.has('Accept')) headers.set('Accept', 'application/json');
+  if (!headers.has('User-Agent')) {
+    headers.set('User-Agent', 'SprintDM/1.0 (+https://sprintdm.site)');
+  }
   return fetch(url, {
     ...init,
+    headers,
     signal: init?.signal ?? AbortSignal.timeout(timeoutMs),
   });
 }
 
-export function buildInstagramAuthUrl(config: AppConfig, state: string): string {
+async function fetchOAuthJson<T>(
+  url: string,
+  init: RequestInit | undefined,
+  stepLabel: string,
+): Promise<T> {
+  const res = await fetchWithTimeout(url, init);
+  if (res.status >= 300 && res.status < 400) {
+    const location = res.headers.get('location') ?? '';
+    console.error(
+      `[oauth] Unexpected redirect (${res.status}) during ${stepLabel} -> ${location}`,
+    );
+    throw new Error(
+      `Instagram redirected unexpectedly during ${stepLabel} (HTTP ${res.status}). Please try signing in again.`,
+    );
+  }
+
+  const rawText = await res.text();
+  const contentType = res.headers.get('content-type') ?? '';
+  let parsed: unknown = null;
+  let parseErr: unknown = null;
+  try {
+    parsed = rawText ? JSON.parse(rawText) : {};
+  } catch (err) {
+    parseErr = err;
+  }
+
+  if (!res.ok) {
+    const errObj =
+      parsed && typeof parsed === 'object'
+        ? (parsed as {
+            error_message?: string;
+            error_description?: string;
+            error?: { message?: string } | string;
+          })
+        : null;
+    const detail =
+      errObj?.error_message ||
+      errObj?.error_description ||
+      (typeof errObj?.error === 'string'
+        ? errObj.error
+        : errObj?.error?.message) ||
+      (parseErr ? `HTTP ${res.status} (${contentType || 'non-JSON'})` : rawText.slice(0, 200));
+    throw new Error(`${stepLabel} failed: ${detail}`);
+  }
+
+  if (parseErr || parsed === null || typeof parsed !== 'object') {
+    const looksHtml = /^\s*</.test(rawText);
+    console.error(
+      `[oauth] Non-JSON response on ${stepLabel}: status=${res.status} contentType=${contentType} finalUrl=${res.url} body=${rawText.slice(0, 200)}`,
+    );
+    throw new Error(
+      looksHtml
+        ? `Instagram returned an HTML page instead of JSON during ${stepLabel} (HTTP ${res.status}). Please retry connecting your account.`
+        : `Instagram returned invalid data during ${stepLabel}. Please retry connecting your account.`,
+    );
+  }
+
+  return parsed as T;
+}
+
+export function buildInstagramAuthUrl(
+  config: AppConfig,
+  state: string,
+  opts?: { forceReauth?: boolean },
+): string {
   // Mode 1: Meta Unified Login (Facebook Login for Business with config_id)
   if (config.metaLoginConfigId) {
     const params = new URLSearchParams({
@@ -50,18 +126,21 @@ export function buildInstagramAuthUrl(config: AppConfig, state: string): string 
 
   // Mode 2: Standalone Instagram API with Instagram Login
   const params = new URLSearchParams({
-    force_reauth: 'true',
     client_id: config.instagramAppId,
     redirect_uri: config.metaOauthRedirectUri,
     response_type: 'code',
     scope: META_OAUTH_SCOPES.join(','),
     state,
   });
+  if (opts?.forceReauth) {
+    params.set('force_reauth', 'true');
+  }
   return `https://www.instagram.com/oauth/authorize?${params.toString()}`;
 }
 
 interface ResolvedInstagramProfile {
   igScopedUserId: string;
+  igAppScopedId: string | null;
   username: string;
   accountType: 'CREATOR' | 'BUSINESS';
   profilePicUrl: string | null;
@@ -183,6 +262,7 @@ async function exchangeUnifiedLoginToken(
 
   return {
     igScopedUserId: targetId,
+    igAppScopedId: null,
     username: username ?? `ig_${targetId.slice(-6)}`,
     accountType: 'CREATOR',
     profilePicUrl,
@@ -204,22 +284,19 @@ async function exchangeStandaloneInstagramToken(
     code: cleanCode,
   });
 
-  const shortRes = await fetchWithTimeout(
+  const shortRaw = await fetchOAuthJson<{
+    access_token?: string;
+    data?: Array<{ access_token?: string }>;
+  }>(
     'https://api.instagram.com/oauth/access_token',
     {
       method: 'POST',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       body: form.toString(),
+      redirect: 'manual',
     },
+    'Instagram short-lived token exchange',
   );
-  if (!shortRes.ok) {
-    const errText = await shortRes.text();
-    throw new Error(`Instagram short-lived token exchange failed: ${errText}`);
-  }
-  const shortRaw = (await shortRes.json()) as {
-    access_token?: string;
-    data?: Array<{ access_token?: string }>;
-  };
   const shortToken = shortRaw.access_token ?? shortRaw.data?.[0]?.access_token;
   if (!shortToken) {
     throw new Error('Instagram short-lived token exchange returned no access_token');
@@ -231,27 +308,17 @@ async function exchangeStandaloneInstagramToken(
     `?grant_type=ig_exchange_token` +
     `&client_secret=${encodeURIComponent(config.instagramAppSecret)}` +
     `&access_token=${encodeURIComponent(shortToken)}`;
-  const longRes = await fetchWithTimeout(longUrl);
-  if (!longRes.ok) {
-    const errText = await longRes.text();
-    throw new Error(`Instagram long-lived token exchange failed: ${errText}`);
-  }
-  const longData = (await longRes.json()) as {
+  const longData = await fetchOAuthJson<{
     access_token: string;
     expires_in?: number;
-  };
+  }>(longUrl, { redirect: 'manual' }, 'Instagram long-lived token exchange');
 
-  // 3. Fetch profile
+  // 3. Fetch profile (both `id` app-scoped and `user_id` professional account ID)
   const meUrl =
     `https://graph.instagram.com/${config.metaGraphVersion}/me` +
-    `?fields=user_id,username,account_type,profile_picture_url` +
+    `?fields=id,user_id,username,account_type,profile_picture_url` +
     `&access_token=${encodeURIComponent(longData.access_token)}`;
-  const meRes = await fetchWithTimeout(meUrl);
-  if (!meRes.ok) {
-    const errText = await meRes.text();
-    throw new Error(`Instagram /me fetch failed: ${errText}`);
-  }
-  const meRaw = (await meRes.json()) as {
+  const meRaw = await fetchOAuthJson<{
     id?: string;
     user_id?: string;
     username?: string;
@@ -264,15 +331,17 @@ async function exchangeStandaloneInstagramToken(
       account_type?: string;
       profile_picture_url?: string;
     }>;
-  };
+  }>(meUrl, { redirect: 'manual' }, 'Instagram profile fetch');
   const me = meRaw.data?.[0] ?? meRaw;
   const igScopedUserId = String(me.user_id ?? me.id ?? '');
+  const igAppScopedId = me.id ? String(me.id) : null;
   if (!igScopedUserId || !me.username) {
     throw new Error('Instagram /me response missing user_id or username');
   }
 
   return {
     igScopedUserId,
+    igAppScopedId,
     username: me.username,
     accountType:
       me.account_type?.toUpperCase() === 'BUSINESS' ? 'BUSINESS' : 'CREATOR',
@@ -355,6 +424,7 @@ export async function completeInstagramOAuth(
       .update(igAccounts)
       .set({
         userId,
+        igAppScopedId: profile.igAppScopedId,
         username: profile.username,
         profilePicUrl: profile.profilePicUrl,
         accountType: profile.accountType,
@@ -403,7 +473,7 @@ export async function completeInstagramOAuth(
     // connect callbacks cannot exceed maxIgAccounts.
     await db.run(sql`
       INSERT INTO ig_accounts (
-        id, user_id, ig_user_id, username, profile_pic_url, account_type,
+        id, user_id, ig_user_id, ig_app_scoped_id, username, profile_pic_url, account_type,
         access_token_encrypted, token_mode, token_expires_at, last_refreshed_at,
         is_active, created_at
       )
@@ -411,6 +481,7 @@ export async function completeInstagramOAuth(
         ${igAccountId},
         ${userId},
         ${profile.igScopedUserId},
+        ${profile.igAppScopedId},
         ${profile.username},
         ${profile.profilePicUrl},
         ${profile.accountType},
@@ -472,27 +543,27 @@ export async function completeInstagramOAuth(
       .onConflictDoNothing();
   }
 
-  // Subscribe IG account to comments & messages webhooks. A failed
+  // Subscribe IG account to comments, messages & postback webhooks. A failed
   // subscription means no events will ever arrive — surface it so the
   // user sees the error on the connect redirect and can retry, instead
   // of a dashboard that looks connected but never fires.
   const graphBaseUrl = resolveGraphBaseUrl(config, tokenMode);
-  const subRes = await fetchWithTimeout(
-    `${graphBaseUrl}/${config.metaGraphVersion}/${encodeURIComponent(
+  try {
+    await subscribeAccountWebhooks(
       profile.igScopedUserId,
-    )}/subscribed_apps?subscribed_fields=comments,messages&access_token=${encodeURIComponent(
       profile.accessToken,
-    )}`,
-    { method: 'POST' },
-  );
-  if (!subRes.ok) {
-    const body = await subRes.text().catch(() => '');
-    throw new Error(
-      `Webhook subscription failed (${subRes.status}): ${body.slice(0, 300)}`,
+      config.metaGraphVersion,
+      graphBaseUrl,
     );
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    throw new Error(`Webhook subscription failed: ${msg.slice(0, 300)}`);
   }
 
   await adapters.cacheDelete(`acct_ctx:${profile.igScopedUserId}`);
+  if (profile.igAppScopedId && profile.igAppScopedId !== profile.igScopedUserId) {
+    await adapters.cacheDelete(`acct_ctx:${profile.igAppScopedId}`);
+  }
   return { userId, igAccountId, username: profile.username };
 }
 
@@ -599,6 +670,44 @@ export async function runDailyMaintenanceCron(
           db
             .delete(authAttempts)
             .where(lt(authAttempts.createdAt, now - 30 * 24 * 60 * 60 * 1000)),
+      ],
+      [
+        'webhook_events',
+        () =>
+          db
+            .delete(webhookEvents)
+            .where(lt(webhookEvents.createdAt, now - EVENT_DEDUP_RETENTION_MS)),
+      ],
+      [
+        'expired_failed_post_media',
+        async () => {
+          const aged = await db
+            .select({ id: scheduledPosts.id, r2KeysJson: scheduledPosts.r2KeysJson })
+            .from(scheduledPosts)
+            .where(
+              and(
+                eq(scheduledPosts.status, 'failed'),
+                lt(scheduledPosts.updatedAt, now - 30 * 24 * 60 * 60 * 1000),
+                ne(scheduledPosts.r2KeysJson, '[]'),
+              ),
+            )
+            .limit(50);
+          for (const row of aged) {
+            const keys = parseR2Keys(row.r2KeysJson);
+            if (keys.length > 0) {
+              await deleteR2Objects(config, keys).catch(() => {});
+            }
+            await db
+              .update(scheduledPosts)
+              .set({ r2KeysJson: '[]', updatedAt: now })
+              .where(
+                and(
+                  eq(scheduledPosts.id, row.id),
+                  eq(scheduledPosts.status, 'failed'),
+                ),
+              );
+          }
+        },
       ],
     ];
     for (const [label, runCleanup] of cleanups) {

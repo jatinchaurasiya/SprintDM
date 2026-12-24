@@ -1,7 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router-dom';
-import { Plus, Trash2, Lock, Send, Check, Mail, Clock, Download, Sparkles } from 'lucide-react';
+import { Plus, Trash2, Lock, Send, Check, Mail, Clock, Download, Sparkles, Pencil, Calendar } from 'lucide-react';
 import {
   AUTOMATION_TEMPLATES,
   AUTOMATION_TEMPLATE_IDS,
@@ -37,9 +37,22 @@ import { VStack } from '@astryxdesign/core/VStack';
 import { HStack } from '@astryxdesign/core/HStack';
 import { Thumbnail } from '@astryxdesign/core/Thumbnail';
 import { List, ListItem } from '@astryxdesign/core/List';
+import { Link } from '@astryxdesign/core/Link';
+import { ClickableCard } from '@astryxdesign/core/ClickableCard';
 import { useAnnounce } from '@astryxdesign/core/hooks';
 import { API_BASE, apiFetch, type AuthMeResponse } from '../lib/api';
+import {
+  formatPostKindLabel,
+  formatShortDateTime,
+  formatSlideCountLabel,
+  getScheduledStatusBadgeVariant,
+  getScheduledStatusLabel,
+  isVideoMediaUrl,
+  type ScheduledPostItem,
+  type ScheduledPostSummary,
+} from '../lib/media';
 import { InstagramDmPreview } from '../components/InstagramDmPreview';
+import { MediaThumb } from '../components/MediaThumb';
 import { Notice } from '../components/Notice';
 import { QueryError } from '../components/QueryError';
 
@@ -51,6 +64,9 @@ interface RuleItem {
   targetScope: RuleTargetScope;
   includeStories: boolean;
   mediaId: string | null;
+  scheduledPostId: string | null;
+  scheduledPost: ScheduledPostSummary | null;
+  mediaCaptionPreview: string | null;
   matchType: 'exact' | 'contains' | 'any';
   keywords: string[];
   publicReplies: string[];
@@ -59,8 +75,11 @@ interface RuleItem {
   captureEmail: boolean;
   emailPrompt: string | null;
   requireFollowGate: boolean;
+  followGatePrompt: string | null;
+  notFollowingMessage: string | null;
   reminderEnabled: boolean;
   reminderDelayMinutes: number;
+  reminderText: string | null;
   isEnabled: boolean;
 }
 
@@ -95,7 +114,7 @@ const TARGET_SCOPE_OPTIONS: Array<{
   {
     value: 'specific_media',
     title: 'Specific post or Reel',
-    description: 'Pick one existing post or Reel',
+    description: 'Pick a published or scheduled post',
   },
   {
     value: 'next_media',
@@ -121,6 +140,9 @@ function formatRuleTargetSummary(rule: RuleItem): string {
       ? 'next post or Reel (bound)'
       : 'next post or Reel (waiting)';
   }
+  if (rule.scheduledPostId && !rule.mediaId) {
+    return 'scheduled post or Reel';
+  }
   return 'one post or Reel';
 }
 
@@ -143,8 +165,19 @@ export function AutomationsPage({
   const announce = useAnnounce();
   const [searchParams, setSearchParams] = useSearchParams();
   const [showBuilder, setShowBuilder] = useState(
-    () => searchParams.get('new') === '1',
+    () =>
+      searchParams.get('new') === '1' ||
+      Boolean(searchParams.get('scheduledPostId')),
   );
+  const [editingRuleId, setEditingRuleId] = useState<string | null>(null);
+  const [editingRuleIsEnabled, setEditingRuleIsEnabled] = useState(true);
+  const [editingRuleLinkedPost, setEditingRuleLinkedPost] =
+    useState<ScheduledPostSummary | null>(null);
+  const [pendingEditRuleId, setPendingEditRuleId] = useState<string | null>(
+    () => searchParams.get('edit'),
+  );
+  const builderContainerRef = useRef<HTMLDivElement | null>(null);
+  const prevAccountIdRef = useRef(selectedAccountId);
   const [deleteTarget, setDeleteTarget] = useState<RuleItem | null>(null);
   const [notice, setNotice] = useState<{
     kind: 'success' | 'error';
@@ -163,7 +196,16 @@ export function AutomationsPage({
   >('comment');
   const [targetScope, setTargetScope] =
     useState<RuleTargetScope>('specific_media');
+  const [mediaSourceTab, setMediaSourceTab] = useState<'published' | 'scheduled'>(
+    () => (searchParams.get('scheduledPostId') ? 'scheduled' : 'published'),
+  );
+  const [scheduledFormatFilter, setScheduledFormatFilter] = useState<
+    'all' | 'REELS' | 'IMAGE' | 'CAROUSEL'
+  >('all');
   const [mediaId, setMediaId] = useState<string>('');
+  const [scheduledPostId, setScheduledPostId] = useState<string>(
+    () => searchParams.get('scheduledPostId') ?? '',
+  );
   const [matchType, setMatchType] = useState<'exact' | 'contains' | 'any'>(
     'contains',
   );
@@ -182,12 +224,87 @@ export function AutomationsPage({
   const [previewTab, setPreviewTab] = useState<'dm' | 'post'>('dm');
   const [error, setError] = useState<string | null>(null);
 
+  function scrollToBuilder() {
+    requestAnimationFrame(() => {
+      builderContainerRef.current?.scrollIntoView({
+        behavior: 'smooth',
+        block: 'start',
+      });
+    });
+  }
+
+  function resetBuilderState() {
+    setEditingRuleId(null);
+    setEditingRuleIsEnabled(true);
+    setEditingRuleLinkedPost(null);
+    setName('');
+    setTemplateId(null);
+    setTriggerType('comment');
+    setTargetScope('specific_media');
+    setMediaSourceTab('published');
+    setScheduledFormatFilter('all');
+    setMediaId('');
+    setScheduledPostId('');
+    setMatchType('contains');
+    setKeywordsText('');
+    setPublicRepliesText('');
+    setDmText('');
+    setBtnTitle('');
+    setBtnUrl('');
+    setCaptureEmail(false);
+    setEmailPrompt('');
+    setRequireFollowGate(false);
+    setReminderEnabled(false);
+    setReminderDelayMinutes(30);
+    setReminderText('');
+    setPreviewTab('dm');
+    setError(null);
+  }
+
+  function openEditRule(rule: RuleItem) {
+    setEditingRuleId(rule.id);
+    setEditingRuleIsEnabled(rule.isEnabled);
+    setEditingRuleLinkedPost(rule.scheduledPost ?? null);
+    setName(rule.name);
+    setTemplateId(rule.templateId);
+    setTriggerType(rule.triggerType);
+    setTargetScope(rule.targetScope);
+    const useScheduledTab = Boolean(rule.scheduledPostId && !rule.mediaId);
+    setMediaSourceTab(useScheduledTab ? 'scheduled' : 'published');
+    setScheduledFormatFilter('all');
+    setMediaId(rule.mediaId ?? '');
+    setScheduledPostId(rule.scheduledPostId ?? '');
+    setMatchType(rule.matchType);
+    setKeywordsText(rule.keywords.join(', '));
+    setPublicRepliesText(rule.publicReplies.join('\n'));
+    setDmText(rule.dmText);
+    const firstBtn = rule.dmButtons[0];
+    setBtnTitle(firstBtn?.title ?? '');
+    setBtnUrl(firstBtn?.url ?? '');
+    setCaptureEmail(rule.captureEmail);
+    setEmailPrompt(rule.emailPrompt ?? '');
+    setRequireFollowGate(rule.requireFollowGate);
+    setReminderEnabled(rule.reminderEnabled);
+    setReminderDelayMinutes(rule.reminderDelayMinutes || 30);
+    setReminderText(rule.reminderText ?? '');
+    setSectionTab('rules');
+    setShowBuilder(true);
+    setError(null);
+    announce(`Editing ${rule.name}.`);
+    scrollToBuilder();
+  }
+
   function applyTemplatePreset(id: AutomationTemplateId) {
     const tpl = AUTOMATION_TEMPLATES[id];
+    setEditingRuleId(null);
+    setEditingRuleIsEnabled(true);
+    setEditingRuleLinkedPost(null);
     setTemplateId(tpl.id);
     setName(tpl.name);
     setTriggerType(tpl.triggerType);
     setTargetScope(tpl.targetScope);
+    setMediaId('');
+    setScheduledPostId('');
     setMatchType(tpl.matchType);
     setKeywordsText(tpl.keywords.join(', '));
     setPublicRepliesText(tpl.publicReplies.join('\n'));
@@ -204,15 +321,46 @@ export function AutomationsPage({
     setSectionTab('rules');
     setError(null);
     announce(`${tpl.title} template loaded.`);
+    scrollToBuilder();
   }
 
   useEffect(() => {
-    if (searchParams.get('new') === '1') {
-      setShowBuilder(true);
-      searchParams.delete('new');
-      setSearchParams(searchParams, { replace: true });
+    const nextNew = searchParams.get('new') === '1';
+    const nextScheduledId = searchParams.get('scheduledPostId');
+    const nextEditId = searchParams.get('edit');
+    if (!nextNew && !nextScheduledId && !nextEditId) return;
+
+    const updated = new URLSearchParams(searchParams);
+    if (nextEditId) {
+      setPendingEditRuleId(nextEditId);
+      setSectionTab('rules');
+      updated.delete('edit');
     }
+    if (nextNew || nextScheduledId) {
+      resetBuilderState();
+      if (nextScheduledId) {
+        setTriggerType('comment');
+        setTargetScope('specific_media');
+        setMediaSourceTab('scheduled');
+        setScheduledPostId(nextScheduledId);
+      }
+      setSectionTab('rules');
+      setShowBuilder(true);
+      updated.delete('new');
+      updated.delete('scheduledPostId');
+      scrollToBuilder();
+    }
+    setSearchParams(updated, { replace: true });
   }, [searchParams, setSearchParams]);
+
+  useEffect(() => {
+    const prev = prevAccountIdRef.current;
+    prevAccountIdRef.current = selectedAccountId;
+    if (prev && prev !== selectedAccountId) {
+      resetBuilderState();
+      setShowBuilder(false);
+    }
+  }, [selectedAccountId]);
 
   const {
     data: rulesData,
@@ -246,58 +394,127 @@ export function AutomationsPage({
     enabled: Boolean(selectedAccountId) && showBuilder,
   });
 
-  const createMutation = useMutation({
-    mutationFn: () =>
-      apiFetch('/api/rules', {
+  const {
+    data: scheduledData,
+    isLoading: scheduledLoading,
+    isError: scheduledError,
+  } = useQuery({
+    queryKey: ['scheduler', selectedAccountId],
+    queryFn: () =>
+      apiFetch<{ posts: ScheduledPostItem[] }>(
+        `/api/scheduler?igAccountId=${encodeURIComponent(selectedAccountId)}`,
+      ),
+    enabled: Boolean(selectedAccountId) && showBuilder,
+    refetchInterval: (query) => {
+      const posts = query.state.data?.posts ?? [];
+      return posts.some((p) => p.status === 'publishing') ? 10_000 : false;
+    },
+  });
+
+  useEffect(() => {
+    if (!pendingEditRuleId || !rulesData?.rules) return;
+    const match = rulesData.rules.find((r) => r.id === pendingEditRuleId);
+    setPendingEditRuleId(null);
+    if (match) {
+      openEditRule(match);
+    }
+  }, [pendingEditRuleId, rulesData?.rules]);
+
+  const saveRuleMutation = useMutation({
+    mutationFn: () => {
+      const isSpecificComment =
+        triggerType === 'comment' && targetScope === 'specific_media';
+      const useScheduledTarget =
+        isSpecificComment &&
+        mediaSourceTab === 'scheduled' &&
+        Boolean(scheduledPostId.trim());
+      const resolvedMediaId =
+        isSpecificComment && !useScheduledTarget
+          ? mediaId.trim() || null
+          : null;
+      const resolvedScheduledPostId = useScheduledTarget
+        ? scheduledPostId.trim()
+        : null;
+
+      const commonPayload = {
+        name,
+        templateId,
+        triggerType,
+        targetScope:
+          triggerType === 'comment' ? targetScope : 'specific_media',
+        includeStories:
+          triggerType === 'comment' && targetScope === 'all_media',
+        mediaId: resolvedMediaId,
+        scheduledPostId: resolvedScheduledPostId,
+        matchType,
+        keywords: keywordsText
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean),
+        publicReplies:
+          triggerType === 'comment'
+            ? publicRepliesText
+                .split('\n')
+                .map((s) => s.trim())
+                .filter(Boolean)
+            : [],
+        dmText,
+        dmButtons:
+          btnTitle.trim() && btnUrl.trim()
+            ? [{ title: btnTitle.trim(), url: btnUrl.trim() }]
+            : [],
+        captureEmail,
+        emailPrompt: captureEmail ? emailPrompt.trim() : null,
+        requireFollowGate,
+        reminderEnabled,
+        reminderDelayMinutes,
+        reminderText: reminderEnabled ? reminderText.trim() : null,
+        isEnabled: editingRuleId ? editingRuleIsEnabled : true,
+      };
+
+      if (editingRuleId) {
+        return apiFetch(`/api/rules/${editingRuleId}`, {
+          method: 'PATCH',
+          body: JSON.stringify(commonPayload),
+        });
+      }
+
+      return apiFetch('/api/rules', {
         method: 'POST',
         body: JSON.stringify({
           igAccountId: selectedAccountId,
-          name,
-          templateId,
-          triggerType,
-          targetScope:
-            triggerType === 'comment' ? targetScope : 'specific_media',
-          includeStories:
-            triggerType === 'comment' && targetScope === 'all_media',
-          mediaId:
-            triggerType === 'comment' && targetScope === 'specific_media'
-              ? mediaId.trim() || null
-              : null,
-          matchType,
-          keywords: keywordsText
-            .split(',')
-            .map((s) => s.trim())
-            .filter(Boolean),
-          publicReplies:
-            triggerType === 'comment'
-              ? publicRepliesText
-                  .split('\n')
-                  .map((s) => s.trim())
-                  .filter(Boolean)
-              : [],
-          dmText,
-          dmButtons:
-            btnTitle.trim() && btnUrl.trim()
-              ? [{ title: btnTitle.trim(), url: btnUrl.trim() }]
-              : [],
-          captureEmail,
-          emailPrompt: captureEmail ? emailPrompt.trim() : undefined,
-          requireFollowGate,
-          reminderEnabled,
-          reminderDelayMinutes,
-          reminderText: reminderEnabled ? reminderText.trim() : undefined,
-          isEnabled: true,
+          ...commonPayload,
         }),
-      }),
+      });
+    },
     onSuccess: () => {
+      const wasEditing = Boolean(editingRuleId);
+      const savedName = name;
       setError(null);
       setShowBuilder(false);
-      setNotice({ kind: 'success', text: `Rule "${name}" is live.` });
-      announce(`Rule ${name} created and activated.`);
+      resetBuilderState();
+      setNotice({
+        kind: 'success',
+        text: wasEditing
+          ? `Rule "${savedName}" updated.`
+          : `Rule "${savedName}" is live.`,
+      });
+      announce(
+        wasEditing
+          ? `Rule ${savedName} updated.`
+          : `Rule ${savedName} created and activated.`,
+      );
       void qc.invalidateQueries({ queryKey: ['rules', selectedAccountId] });
+      void qc.invalidateQueries({ queryKey: ['scheduler', selectedAccountId] });
     },
     onError: (err) => {
-      setError(err instanceof Error ? err.message : 'Failed to create rule');
+      setError(
+        err instanceof Error
+          ? err.message
+          : editingRuleId
+            ? 'Failed to update rule'
+            : 'Failed to create rule',
+      );
     },
   });
 
@@ -317,6 +534,7 @@ export function AutomationsPage({
       });
       announce(msg);
       void qc.invalidateQueries({ queryKey: ['rules', selectedAccountId] });
+      void qc.invalidateQueries({ queryKey: ['scheduler', selectedAccountId] });
     },
     onError: (err) => {
       setNotice({
@@ -328,11 +546,16 @@ export function AutomationsPage({
 
   const deleteMutation = useMutation({
     mutationFn: (id: string) => apiFetch(`/api/rules/${id}`, { method: 'DELETE' }),
-    onSuccess: () => {
+    onSuccess: (_res, deletedId) => {
+      if (editingRuleId === deletedId) {
+        setShowBuilder(false);
+        resetBuilderState();
+      }
       setDeleteTarget(null);
       setNotice({ kind: 'success', text: 'Automation rule deleted.' });
       announce('Automation rule deleted.');
       void qc.invalidateQueries({ queryKey: ['rules', selectedAccountId] });
+      void qc.invalidateQueries({ queryKey: ['scheduler', selectedAccountId] });
     },
     onError: (err) => {
       setNotice({
@@ -382,7 +605,9 @@ export function AutomationsPage({
   const missingMediaTarget =
     triggerType === 'comment' &&
     targetScope === 'specific_media' &&
-    mediaId.trim().length === 0;
+    (mediaSourceTab === 'scheduled'
+      ? scheduledPostId.trim().length === 0
+      : mediaId.trim().length === 0);
   const missingEmailPrompt = captureEmail && emailPrompt.trim().length === 0;
   const missingReminderButton =
     reminderEnabled && (!btnTitle.trim() || !btnUrl.trim() || buttonUrlInvalid);
@@ -400,7 +625,9 @@ export function AutomationsPage({
     !missingEmailPrompt &&
     !missingReminderButton;
   const saveHint = missingMediaTarget
-    ? 'Pick a post or Reel below or paste a Media ID.'
+    ? mediaSourceTab === 'scheduled'
+      ? 'Select a scheduled Reel or post below, or switch to Published.'
+      : 'Pick a published post or Reel below, switch to Scheduled, or paste a Media ID.'
     : missingEmailPrompt
       ? 'Enter the DM prompt asking for their email address.'
       : missingReminderButton
@@ -420,13 +647,65 @@ export function AutomationsPage({
               : buttonUrlInvalid
                 ? 'Button URL must start with https:// or http://.'
                 : 'Add a rule name and DM text to save.';
+  const selectableScheduledPosts = useMemo(() => {
+    const allPosts = scheduledData?.posts ?? [];
+    const upcoming: ScheduledPostSummary[] = allPosts
+      .filter(
+        (p) =>
+          p.status === 'scheduled' ||
+          p.status === 'publishing' ||
+          p.status === 'draft',
+      )
+      .sort((a, b) => a.scheduledAt - b.scheduledAt);
+    if (
+      editingRuleLinkedPost &&
+      !upcoming.some((p) => p.id === editingRuleLinkedPost.id)
+    ) {
+      upcoming.unshift(editingRuleLinkedPost);
+    }
+    return upcoming;
+  }, [scheduledData?.posts, editingRuleLinkedPost]);
+
+  const filteredScheduledPosts = useMemo(() => {
+    return selectableScheduledPosts.filter((p) => {
+      if (scheduledFormatFilter === 'all') return true;
+      return p.mediaType === scheduledFormatFilter;
+    });
+  }, [selectableScheduledPosts, scheduledFormatFilter]);
+
+  const selectedScheduledPost = useMemo(
+    () =>
+      selectableScheduledPosts.find((p) => p.id === scheduledPostId) ?? null,
+    [selectableScheduledPosts, scheduledPostId],
+  );
+
   const mediaWithImages = (mediaData?.media ?? []).filter(
     (m) => m.thumbnail_url || m.media_url,
   );
   const activeAccount = me.igAccounts.find((a) => a.id === selectedAccountId);
   const selectedMedia = (mediaData?.media ?? []).find((m) => m.id === mediaId);
-  const selectedMediaUrl =
-    selectedMedia?.thumbnail_url || selectedMedia?.media_url;
+  const usingScheduledPreview =
+    mediaSourceTab === 'scheduled' && Boolean(selectedScheduledPost);
+  const selectedMediaUrl = usingScheduledPreview
+    ? selectedScheduledPost?.mediaUrls?.[0]
+    : selectedMedia?.thumbnail_url || selectedMedia?.media_url;
+  const selectedMediaCaption = usingScheduledPreview
+    ? selectedScheduledPost?.caption
+    : selectedMedia?.caption;
+  const selectedMediaIsVideo = usingScheduledPreview
+    ? isVideoMediaUrl(
+        selectedScheduledPost?.mediaUrls?.[0],
+        selectedScheduledPost?.mediaType,
+      )
+    : undefined;
+  const selectedMediaScheduledAt = usingScheduledPreview
+    ? selectedScheduledPost?.scheduledAt
+    : null;
+  const selectedMediaSlideCount = usingScheduledPreview
+    ? (selectedScheduledPost?.slideCount ??
+      selectedScheduledPost?.mediaUrls?.length ??
+      null)
+    : null;
 
   function dismissDmAccessBanner() {
     setShowDmAccessBanner(false);
@@ -486,7 +765,13 @@ export function AutomationsPage({
             label={showBuilder ? 'Close builder' : 'New rule'}
             onClick={() => {
               setSectionTab('rules');
-              setShowBuilder(!showBuilder);
+              if (showBuilder) {
+                setShowBuilder(false);
+                resetBuilderState();
+              } else {
+                resetBuilderState();
+                setShowBuilder(true);
+              }
             }}
           />
         </HStack>
@@ -562,11 +847,24 @@ export function AutomationsPage({
       )}
 
       {showBuilder && sectionTab === 'rules' && (
+        <div ref={builderContainerRef}>
         <Card padding={6}>
           <Grid columns={{ minWidth: 280, max: 3 }} gap={6}>
             <GridSpan columns={2}>
               <VStack gap={5}>
-                <Heading level={2}>Create automation rule</Heading>
+                <HStack justify="between" align="center" wrap="wrap" gap={2}>
+                  <Heading level={2}>
+                    {editingRuleId
+                      ? 'Edit automation rule'
+                      : 'Create automation rule'}
+                  </Heading>
+                  {editingRuleId && (
+                    <Badge
+                      variant={editingRuleIsEnabled ? 'success' : 'neutral'}
+                      label={editingRuleIsEnabled ? 'Active' : 'Paused'}
+                    />
+                  )}
+                </HStack>
 
                 {error && (
                   <Banner
@@ -650,48 +948,238 @@ export function AutomationsPage({
                       </SelectableCardGroup>
 
                       {targetScope === 'specific_media' && (
-                        <VStack gap={2}>
-                          <TextInput
-                            label="Target post or Reel"
-                            description="Pick a recent post or Reel below, or paste its Media ID"
-                            placeholder="Paste a Media ID or pick a post below"
-                            value={mediaId}
-                            onChange={(val) => setMediaId(val)}
-                            width="100%"
-                          />
-                          {mediaError && (
+                        <VStack gap={3}>
+                          <HStack justify="between" align="center" wrap="wrap" gap={2}>
+                            <SegmentedControl
+                              label="Post source"
+                              size="sm"
+                              value={mediaSourceTab}
+                              onChange={(val) => {
+                                const next = val as 'published' | 'scheduled';
+                                setMediaSourceTab(next);
+                              }}
+                            >
+                              <SegmentedControlItem
+                                value="published"
+                                label="Published"
+                              />
+                              <SegmentedControlItem
+                                value="scheduled"
+                                label={`Scheduled (${selectableScheduledPosts.length})`}
+                              />
+                            </SegmentedControl>
+
+                            {mediaSourceTab === 'scheduled' &&
+                              selectableScheduledPosts.length > 0 && (
+                                <SegmentedControl
+                                  label="Filter scheduled format"
+                                  size="sm"
+                                  value={scheduledFormatFilter}
+                                  onChange={(val) =>
+                                    setScheduledFormatFilter(
+                                      val as 'all' | 'REELS' | 'IMAGE' | 'CAROUSEL',
+                                    )
+                                  }
+                                >
+                                  <SegmentedControlItem value="all" label="All" />
+                                  <SegmentedControlItem value="REELS" label="Reels" />
+                                  <SegmentedControlItem value="IMAGE" label="Images" />
+                                  <SegmentedControlItem
+                                    value="CAROUSEL"
+                                    label="Carousels"
+                                  />
+                                </SegmentedControl>
+                              )}
+                          </HStack>
+
+                          {mediaSourceTab === 'published' ? (
+                            <VStack gap={2}>
+                              <TextInput
+                                label="Target post or Reel"
+                                description="Pick a recent published post or Reel below, or paste its Media ID"
+                                placeholder="Paste a Media ID or pick a post below"
+                                value={mediaId}
+                                onChange={(val) => {
+                                  setMediaId(val);
+                                  if (val.trim()) setScheduledPostId('');
+                                }}
+                                width="100%"
+                              />
+                              {mediaError && (
+                                <Banner
+                                  status="warning"
+                                  title="Could not load recent posts"
+                                  description="You can still paste a Media ID manually or switch to Scheduled / Next / Every content."
+                                />
+                              )}
+                              {mediaWithImages.length > 0 && (
+                                <HStack gap={2} isScrollable>
+                                  {mediaWithImages.slice(0, 12).map((m) => {
+                                    const selected =
+                                      mediaId === m.id && !scheduledPostId;
+                                    const caption =
+                                      m.caption?.slice(0, 32) || m.id;
+                                    return (
+                                      <Thumbnail
+                                        key={m.id}
+                                        src={m.thumbnail_url || m.media_url}
+                                        alt={m.caption || 'Instagram media'}
+                                        label={
+                                          selected
+                                            ? `Selected post: ${caption}`
+                                            : `Select post: ${caption}`
+                                        }
+                                        onClick={() => {
+                                          setMediaId(m.id);
+                                          setScheduledPostId('');
+                                        }}
+                                        style={{
+                                          outline: selected
+                                            ? '2px solid var(--color-accent)'
+                                            : '2px solid transparent',
+                                          outlineOffset: 2,
+                                        }}
+                                      />
+                                    );
+                                  })}
+                                </HStack>
+                              )}
+                            </VStack>
+                          ) : scheduledLoading ? (
+                            <Skeleton height={88} />
+                          ) : scheduledError ? (
                             <Banner
                               status="warning"
-                              title="Could not load recent posts"
-                              description="You can still paste a Media ID manually or switch to Next / Every content."
+                              title="Could not load scheduled posts"
+                              description="Refresh the page or switch to Published / Next post or Reel."
                             />
-                          )}
-                          {mediaWithImages.length > 0 && (
-                            <HStack gap={2} isScrollable>
-                              {mediaWithImages.slice(0, 8).map((m) => {
-                                const selected = mediaId === m.id;
-                                const caption = m.caption?.slice(0, 32) || m.id;
-                                return (
-                                  <Thumbnail
-                                    key={m.id}
-                                    src={m.thumbnail_url || m.media_url}
-                                    alt={m.caption || 'Instagram media'}
-                                    label={
-                                      selected
-                                        ? `Selected post: ${caption}`
-                                        : `Select post: ${caption}`
-                                    }
-                                    onClick={() => setMediaId(m.id)}
-                                    style={{
-                                      outline: selected
-                                        ? '2px solid var(--color-accent)'
-                                        : '2px solid transparent',
-                                      outlineOffset: 2,
-                                    }}
+                          ) : filteredScheduledPosts.length === 0 ? (
+                            <EmptyState
+                              isCompact
+                              title={
+                                selectableScheduledPosts.length === 0
+                                  ? 'No scheduled Reels or posts yet'
+                                  : 'No matching scheduled items'
+                              }
+                              description={
+                                selectableScheduledPosts.length === 0
+                                  ? 'Schedule a Reel in the Scheduler first, then attach this automation directly to it.'
+                                  : 'Switch the format filter above to see your other scheduled content.'
+                              }
+                              actions={
+                                selectableScheduledPosts.length === 0 ? (
+                                  <Button
+                                    variant="secondary"
+                                    size="sm"
+                                    icon={<Calendar size={14} strokeWidth={1.5} />}
+                                    label="Open Scheduler"
+                                    href="/scheduler"
                                   />
-                                );
-                              })}
-                            </HStack>
+                                ) : undefined
+                              }
+                            />
+                          ) : (
+                            <VStack gap={2}>
+                              <Text type="supporting" color="secondary">
+                                This automation stays ready and attaches automatically the moment your scheduled Reel or post publishes.
+                              </Text>
+                              <Grid columns={{ minWidth: 220, max: 2 }} gap={2}>
+                                {filteredScheduledPosts.map((post) => {
+                                  const selected = scheduledPostId === post.id;
+                                  const statusLabel = getScheduledStatusLabel(
+                                    post.status,
+                                  );
+                                  const when = formatShortDateTime(
+                                    post.scheduledAt,
+                                  );
+                                  return (
+                                    <ClickableCard
+                                      key={post.id}
+                                      padding={3}
+                                      width="100%"
+                                      label={`Select scheduled ${formatPostKindLabel(post.mediaType)} for ${when}`}
+                                      onClick={() => {
+                                        setScheduledPostId(post.id);
+                                        setMediaId('');
+                                      }}
+                                      style={{
+                                        outline: selected
+                                          ? '2px solid var(--color-accent)'
+                                          : undefined,
+                                        outlineOffset: selected ? -2 : undefined,
+                                      }}
+                                    >
+                                      <HStack gap={3} align="center" width="100%">
+                                        <MediaThumb
+                                          src={post.mediaUrls?.[0]}
+                                          mediaType={post.mediaType}
+                                          sizeClassName="h-12 w-12"
+                                        />
+                                        <VStack gap={1} className="min-w-0 flex-1">
+                                          <HStack
+                                            justify="between"
+                                            align="center"
+                                            gap={2}
+                                          >
+                                            <Text
+                                              type="label"
+                                              weight="medium"
+                                              maxLines={1}
+                                            >
+                                              {formatPostKindLabel(post.mediaType)}
+                                            </Text>
+                                            {selected && (
+                                              <Check size={14} strokeWidth={2} />
+                                            )}
+                                          </HStack>
+                                          <HStack gap={1.5} align="center" wrap="wrap">
+                                            <Badge
+                                              variant={getScheduledStatusBadgeVariant(
+                                                post.status,
+                                              )}
+                                              label={statusLabel}
+                                            />
+                                            {post.mediaType === 'CAROUSEL' &&
+                                              (post.slideCount ??
+                                                post.mediaUrls?.length ??
+                                                0) > 0 && (
+                                                <Badge
+                                                  variant="neutral"
+                                                  label={formatSlideCountLabel(
+                                                    post.slideCount ??
+                                                      post.mediaUrls?.length,
+                                                  )}
+                                                />
+                                              )}
+                                            <Text
+                                              type="supporting"
+                                              color="secondary"
+                                              hasTabularNumbers
+                                            >
+                                              {when}
+                                            </Text>
+                                          </HStack>
+                                          <Text
+                                            type="supporting"
+                                            color="secondary"
+                                            maxLines={1}
+                                          >
+                                            {post.caption || 'No caption added'}
+                                          </Text>
+                                        </VStack>
+                                      </HStack>
+                                    </ClickableCard>
+                                  );
+                                })}
+                              </Grid>
+                              {selectedScheduledPost?.status === 'failed' && (
+                                <Banner
+                                  status="warning"
+                                  title="Linked post failed to publish"
+                                  description="Reschedule this post in Scheduler or Calendar so this automation can go live."
+                                />
+                              )}
+                            </VStack>
                           )}
                         </VStack>
                       )}
@@ -898,16 +1386,23 @@ export function AutomationsPage({
                     <Button
                       variant="primary"
                       size="md"
-                      isLoading={createMutation.isPending}
+                      isLoading={saveRuleMutation.isPending}
                       isDisabled={!canSave}
-                      label="Save and activate rule"
-                      onClick={() => createMutation.mutate()}
+                      label={
+                        editingRuleId
+                          ? 'Save changes'
+                          : 'Save and activate rule'
+                      }
+                      onClick={() => saveRuleMutation.mutate()}
                     />
                     <Button
                       variant="ghost"
                       size="md"
                       label="Cancel"
-                      onClick={() => setShowBuilder(false)}
+                      onClick={() => {
+                        setShowBuilder(false);
+                        resetBuilderState();
+                      }}
                     />
                   </HStack>
                   {!canSave && (
@@ -963,7 +1458,10 @@ export function AutomationsPage({
                 reminderDelayMinutes={reminderDelayMinutes}
                 reminderText={reminderText}
                 selectedMediaUrl={selectedMediaUrl}
-                selectedMediaCaption={selectedMedia?.caption}
+                selectedMediaCaption={selectedMediaCaption}
+                selectedMediaIsVideo={selectedMediaIsVideo}
+                selectedMediaScheduledAt={selectedMediaScheduledAt}
+                selectedMediaSlideCount={selectedMediaSlideCount}
                 view={previewTab}
                 onViewChange={setPreviewTab}
               />
@@ -983,6 +1481,7 @@ export function AutomationsPage({
             </VStack>
           </Grid>
         </Card>
+        </div>
       )}
 
       {sectionTab === 'leads' ? (
@@ -1081,6 +1580,51 @@ export function AutomationsPage({
                       <Text type="supporting" color="secondary">
                         {MATCH_LABELS[rule.matchType]}, {formatRuleTargetSummary(rule)}
                       </Text>
+                      {rule.triggerType === 'comment' &&
+                        rule.scheduledPost &&
+                        !rule.mediaId && (
+                          <HStack gap={2} align="center" wrap="wrap">
+                            <Link href="/scheduler">
+                              <Badge
+                                variant={getScheduledStatusBadgeVariant(
+                                  rule.scheduledPost.status,
+                                )}
+                                icon={<Calendar size={11} strokeWidth={1.5} />}
+                                label={
+                                  rule.scheduledPost.status === 'failed'
+                                    ? 'Publish failed — reschedule'
+                                    : `${getScheduledStatusLabel(rule.scheduledPost.status)} · ${formatShortDateTime(rule.scheduledPost.scheduledAt)}`
+                                }
+                              />
+                            </Link>
+                            {rule.scheduledPost.mediaType === 'CAROUSEL' &&
+                              (rule.scheduledPost.slideCount ?? 0) > 0 && (
+                                <Badge
+                                  variant="neutral"
+                                  label={`Carousel · ${formatSlideCountLabel(rule.scheduledPost.slideCount)}`}
+                                />
+                              )}
+                            {rule.scheduledPost.caption && (
+                              <Text
+                                type="supporting"
+                                color="secondary"
+                                maxLines={1}
+                              >
+                                “{rule.scheduledPost.caption}”
+                              </Text>
+                            )}
+                          </HStack>
+                        )}
+                      {rule.triggerType === 'comment' && rule.mediaId && (
+                        <HStack gap={2} align="center" wrap="wrap">
+                          <Text type="supporting" color="secondary" maxLines={1}>
+                            Target: {rule.mediaCaptionPreview ? `"${rule.mediaCaptionPreview}"` : `Media ${rule.mediaId}`}
+                          </Text>
+                          {rule.scheduledPostId && (
+                            <Badge variant="neutral" label="From schedule" />
+                          )}
+                        </HStack>
+                      )}
                     </VStack>
                     <Switch
                       label={`Toggle ${rule.name}`}
@@ -1141,13 +1685,22 @@ export function AutomationsPage({
                         />
                       )}
                     </HStack>
-                    <IconButton
-                      variant="ghost"
-                      size="sm"
-                      label={`Delete ${rule.name}`}
-                      icon={<Trash2 size={15} strokeWidth={1.5} />}
-                      onClick={() => setDeleteTarget(rule)}
-                    />
+                    <HStack gap={1} align="center">
+                      <IconButton
+                        variant="ghost"
+                        size="sm"
+                        label={`Edit ${rule.name}`}
+                        icon={<Pencil size={15} strokeWidth={1.5} />}
+                        onClick={() => openEditRule(rule)}
+                      />
+                      <IconButton
+                        variant="ghost"
+                        size="sm"
+                        label={`Delete ${rule.name}`}
+                        icon={<Trash2 size={15} strokeWidth={1.5} />}
+                        onClick={() => setDeleteTarget(rule)}
+                      />
+                    </HStack>
                   </HStack>
                 </VStack>
               </VStack>

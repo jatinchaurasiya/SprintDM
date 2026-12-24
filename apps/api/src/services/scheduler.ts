@@ -18,11 +18,52 @@ const STALE_PUBLISHING_MS = 10 * 60_000;
 const POLL_ATTEMPTS = 30;
 const POLL_DELAY_MS = 10_000;
 
+interface CarouselChildEntry {
+  key: string;
+  id: string;
+}
+
+function parseCarouselChildIds(json: string | null | undefined): Map<string, string> {
+  const map = new Map<string, string>();
+  if (!json) return map;
+  const parsed = safeJsonParse<unknown>(
+    json,
+    [],
+    'scheduled_posts.meta_child_ids_json',
+  );
+  if (!Array.isArray(parsed)) return map;
+  for (const item of parsed) {
+    if (
+      item &&
+      typeof item === 'object' &&
+      typeof (item as CarouselChildEntry).key === 'string' &&
+      typeof (item as CarouselChildEntry).id === 'string' &&
+      (item as CarouselChildEntry).id.length > 0
+    ) {
+      map.set((item as CarouselChildEntry).key, (item as CarouselChildEntry).id);
+    }
+  }
+  return map;
+}
+
+function serializeCarouselChildIds(
+  r2Keys: string[],
+  childMap: Map<string, string>,
+): string {
+  const entries: CarouselChildEntry[] = [];
+  for (const key of r2Keys) {
+    const id = childMap.get(key);
+    if (id) entries.push({ key, id });
+  }
+  return JSON.stringify(entries);
+}
+
 async function pollContainerReady(
   creationId: string,
   token: string,
   config: AppConfig,
   graphBaseUrl: string,
+  label = 'Meta media',
 ): Promise<boolean> {
   for (let attempt = 0; attempt < POLL_ATTEMPTS; attempt++) {
     const statusRes = await getContainerStatus(
@@ -34,7 +75,7 @@ async function pollContainerReady(
     if (statusRes.status_code === 'FINISHED') return true;
     if (statusRes.status_code === 'ERROR') {
       throw new Error(
-        `Meta media processing failed: ${statusRes.status ?? 'ERROR'}`,
+        `${label} processing failed: ${statusRes.status ?? 'ERROR'}`,
       );
     }
     await new Promise((r) => setTimeout(r, POLL_DELAY_MS));
@@ -93,7 +134,8 @@ export async function runDueScheduledPosts(
           updatedAt: Date.now(),
         })
         .where(eq(scheduledPosts.id, stalePost.id));
-      await deleteR2Objects(config, keys).catch(() => {});
+      // Keep R2 media so the creator can edit and retry without re-uploading
+      // (aged failed-post media is cleaned up in runDailyMaintenanceCron).
       failed += 1;
       continue;
     }
@@ -133,7 +175,12 @@ export async function runDueScheduledPosts(
     let r2Keys: string[] = [];
     let publishedMediaId: string | null = null;
     let timedOut = false;
-    let acctRef: { id: string; igUserId: string; username: string } | null = null;
+    let acctRef: {
+      id: string;
+      igUserId: string;
+      igAppScopedId: string | null;
+      username: string;
+    } | null = null;
 
     try {
       r2Keys = parseKeys(claimed.r2KeysJson);
@@ -147,7 +194,12 @@ export async function runDueScheduledPosts(
       if (!acct || acct.isActive !== 1) {
         throw new Error('Connected Instagram account is inactive');
       }
-      acctRef = { id: acct.id, igUserId: acct.igUserId, username: acct.username };
+      acctRef = {
+        id: acct.id,
+        igUserId: acct.igUserId,
+        igAppScopedId: acct.igAppScopedId,
+        username: acct.username,
+      };
 
       const token = await decryptSecret(
         acct.accessTokenEncrypted,
@@ -179,36 +231,88 @@ export async function runDueScheduledPosts(
           );
           creationId = res.id;
         } else {
-          // CAROUSEL: wait for every child container before creating the parent
-          const childIds: string[] = [];
-          for (const u of urls) {
-            const isVideo = /\.(mp4|mov)$/i.test(u);
-            const child = await createMediaContainer(
-              acct.igUserId,
-              isVideo
-                ? { media_type: 'VIDEO', video_url: u, is_carousel_item: true }
-                : { image_url: u, is_carousel_item: true },
-              token,
-              config.metaGraphVersion,
-              graphBaseUrl,
-            );
-            const childReady = await pollContainerReady(
-              child.id,
-              token,
-              config,
-              graphBaseUrl,
-            );
-            if (!childReady) {
-              timedOut = true;
-              throw new Error('Carousel child still processing after timeout');
-            }
-            childIds.push(child.id);
+          // CAROUSEL: reuse already-created child containers (resumable across
+          // timeouts), persist each child immediately, and poll all children in
+          // parallel so multi-video carousels finish within one processing window.
+          if (r2Keys.length < 2) {
+            throw new Error('Carousel posts need at least two media files');
           }
+          const childMap = parseCarouselChildIds(claimed.metaChildIdsJson);
+          const orderedChildren: Array<{
+            key: string;
+            id: string;
+            slideNumber: number;
+          }> = [];
+
+          for (let i = 0; i < r2Keys.length; i++) {
+            const key = r2Keys[i]!;
+            const u = urls[i]!;
+            let childId = childMap.get(key) ?? null;
+            if (!childId) {
+              const isVideo = /\.(mp4|mov)$/i.test(u);
+              const child = await createMediaContainer(
+                acct.igUserId,
+                isVideo
+                  ? { media_type: 'VIDEO', video_url: u, is_carousel_item: true }
+                  : { image_url: u, is_carousel_item: true },
+                token,
+                config.metaGraphVersion,
+                graphBaseUrl,
+              );
+              childId = child.id;
+              childMap.set(key, childId);
+              await db
+                .update(scheduledPosts)
+                .set({
+                  metaChildIdsJson: serializeCarouselChildIds(r2Keys, childMap),
+                  updatedAt: Date.now(),
+                })
+                .where(eq(scheduledPosts.id, claimed.id));
+            }
+            orderedChildren.push({
+              key,
+              id: childId,
+              slideNumber: i + 1,
+            });
+          }
+
+          const pollResults = await Promise.allSettled(
+            orderedChildren.map((child) =>
+              pollContainerReady(
+                child.id,
+                token,
+                config,
+                graphBaseUrl,
+                `Slide ${child.slideNumber}`,
+              ),
+            ),
+          );
+          const rejected = pollResults.find(
+            (r): r is PromiseRejectedResult => r.status === 'rejected',
+          );
+          if (rejected) {
+            throw rejected.reason instanceof Error
+              ? rejected.reason
+              : new Error(String(rejected.reason));
+          }
+          const pendingSlides = orderedChildren
+            .filter((_, idx) => {
+              const res = pollResults[idx];
+              return res?.status === 'fulfilled' && !res.value;
+            })
+            .map((c) => c.slideNumber);
+          if (pendingSlides.length > 0) {
+            timedOut = true;
+            throw new Error(
+              `Carousel slide${pendingSlides.length === 1 ? '' : 's'} ${pendingSlides.join(', ')} still processing after timeout`,
+            );
+          }
+
           const parent = await createMediaContainer(
             acct.igUserId,
             {
               media_type: 'CAROUSEL',
-              children: childIds.join(','),
+              children: orderedChildren.map((c) => c.id).join(','),
               caption: claimed.caption,
             },
             token,
@@ -255,6 +359,7 @@ export async function runDueScheduledPosts(
         .set({
           status: 'published',
           igMediaId: pubRes.id,
+          metaChildIdsJson: null,
           errorMessage: null,
           updatedAt: Date.now(),
         })
@@ -262,12 +367,36 @@ export async function runDueScheduledPosts(
 
       try {
         const attachNow = Date.now();
+        const captionPreview = claimed.caption
+          ? claimed.caption.slice(0, 180)
+          : null;
+
+        // Bind ALL comment rules explicitly linked to this scheduled post
+        await db
+          .update(automationRules)
+          .set({
+            mediaId: pubRes.id,
+            mediaCaptionPreview: captionPreview,
+            updatedAt: attachNow,
+          })
+          .where(
+            and(
+              eq(automationRules.scheduledPostId, claimed.id),
+              eq(automationRules.userId, claimed.userId),
+              eq(automationRules.igAccountId, claimed.igAccountId),
+              eq(automationRules.triggerType, 'comment'),
+              isNull(automationRules.mediaId),
+            ),
+          );
+
+        // Legacy fallback: bind autoAttachRuleId only when not moved elsewhere
         if (claimed.autoAttachRuleId) {
           await db
             .update(automationRules)
             .set({
               mediaId: pubRes.id,
-              mediaCaptionPreview: claimed.caption ? claimed.caption.slice(0, 180) : null,
+              scheduledPostId: claimed.id,
+              mediaCaptionPreview: captionPreview,
               updatedAt: attachNow,
             })
             .where(
@@ -275,6 +404,9 @@ export async function runDueScheduledPosts(
                 eq(automationRules.id, claimed.autoAttachRuleId),
                 eq(automationRules.userId, claimed.userId),
                 eq(automationRules.igAccountId, claimed.igAccountId),
+                eq(automationRules.triggerType, 'comment'),
+                isNull(automationRules.scheduledPostId),
+                isNull(automationRules.mediaId),
               ),
             );
         }
@@ -284,7 +416,7 @@ export async function runDueScheduledPosts(
           .update(automationRules)
           .set({
             mediaId: pubRes.id,
-            mediaCaptionPreview: claimed.caption ? claimed.caption.slice(0, 180) : null,
+            mediaCaptionPreview: captionPreview,
             updatedAt: attachNow,
           })
           .where(
@@ -298,7 +430,7 @@ export async function runDueScheduledPosts(
             ),
           );
 
-        await invalidateAccountCache(adapters, acct.igUserId);
+        await invalidateAccountCache(adapters, acct.igUserId, acct.igAppScopedId);
       } catch (attachErr) {
         console.warn('Scheduled post auto-attach failed:', attachErr);
       }
@@ -335,7 +467,11 @@ export async function runDueScheduledPosts(
               .update(igAccounts)
               .set({ isActive: 0 })
               .where(eq(igAccounts.id, acctRef.id));
-            await invalidateAccountCache(adapters, acctRef.igUserId);
+            await invalidateAccountCache(
+              adapters,
+              acctRef.igUserId,
+              acctRef.igAppScopedId,
+            );
             console.error(
               `[scheduler] Instagram token invalid (code 190) for @${acctRef.username} (${acctRef.igUserId}); account deactivated.`,
             );
@@ -361,15 +497,16 @@ export async function runDueScheduledPosts(
               status: shouldFail ? 'failed' : 'scheduled',
               retryCount: nextRetry,
               metaCreationId: null,
+              metaChildIdsJson: null,
               scheduledAt: shouldFail ? claimed.scheduledAt : Date.now() + 120_000,
               updatedAt: Date.now(),
               errorMessage:
                 err instanceof Error ? err.message : 'Scheduled publish failed',
             })
             .where(eq(scheduledPosts.id, claimed.id));
-          if (shouldFail) {
-            await deleteR2Objects(config, r2Keys).catch(() => {});
-          }
+          // Keep R2 media on failure so creators can edit caption/time/format
+          // and retry without re-uploading or burning post quota. Aged failed
+          // post media is pruned after 30 days by runDailyMaintenanceCron.
           failed += 1;
         }
       } catch (dbErr) {

@@ -2,7 +2,7 @@ import { Hono } from 'hono';
 import { eq } from 'drizzle-orm';
 import type { HonoVariables, RuntimeAdapters } from '../adapters/types.js';
 import type { AppDb } from '../db/index.js';
-import { processedEvents } from '../db/schema.js';
+import { processedEvents, webhookEvents } from '../db/schema.js';
 import { verifyMetaSignature } from '../lib/crypto.js';
 import { handleDodoWebhook } from '../services/dodo.js';
 
@@ -68,6 +68,29 @@ async function computePostbackFallbackMid(
   return `pb_${hex}`;
 }
 
+async function recordWebhookEvent(
+  db: AppDb,
+  params: {
+    igUserId?: string | null;
+    eventKind: string;
+    outcome: string;
+    detail?: string | null;
+  },
+): Promise<void> {
+  try {
+    await db.insert(webhookEvents).values({
+      id: crypto.randomUUID(),
+      igUserId: params.igUserId ?? null,
+      eventKind: params.eventKind,
+      outcome: params.outcome,
+      detail: params.detail ? params.detail.slice(0, 240) : null,
+      createdAt: Date.now(),
+    });
+  } catch (err) {
+    console.warn('[webhook] Failed to write webhook_events row:', err);
+  }
+}
+
 async function shouldEnqueueIngressEvent(
   db: AppDb,
   adapters: RuntimeAdapters,
@@ -82,8 +105,18 @@ async function shouldEnqueueIngressEvent(
     .from(processedEvents)
     .where(eq(processedEvents.eventKey, processedEventKey))
     .limit(1);
-  await adapters.cacheSet(ingressKey, 1, 300);
-  return !alreadyProcessed;
+  if (alreadyProcessed) {
+    await adapters.cacheSet(ingressKey, 1, 300);
+    return false;
+  }
+  return true;
+}
+
+async function markIngressBurstCache(
+  adapters: RuntimeAdapters,
+  ingressKey: string,
+): Promise<void> {
+  await adapters.cacheSet(ingressKey, 1, 15);
 }
 
 webhookRoutes.get('/meta', (c) => {
@@ -123,6 +156,7 @@ interface MetaWebhookBody {
         mid?: string;
         text?: string;
         is_echo?: boolean;
+        is_deleted?: boolean;
         reply_to?: { story?: { id?: string; url?: string } };
       };
     }>;
@@ -136,17 +170,32 @@ webhookRoutes.post('/meta', async (c) => {
   }
   const sigHeader = c.req.header('x-hub-signature-256');
   const config = c.get('config');
+  const db = c.get('db');
+  const adapters = c.get('adapters');
 
-  if (!config.metaAppSecret) {
+  const candidateSecrets = [config.metaAppSecret, config.instagramAppSecret].filter(
+    (s) => s.length > 0,
+  );
+  if (candidateSecrets.length === 0) {
     return c.json({ error: 'Server misconfigured' }, 503);
   }
 
-  const valid = await verifyMetaSignature(
-    rawBody,
-    sigHeader,
-    config.metaAppSecret,
-  );
+  let valid = false;
+  for (const secret of candidateSecrets) {
+    if (await verifyMetaSignature(rawBody, sigHeader, secret)) {
+      valid = true;
+      break;
+    }
+  }
   if (!valid) {
+    console.warn(
+      `[webhook] Rejected POST /webhooks/meta: invalid signature (headerPresent=${Boolean(sigHeader)})`,
+    );
+    await recordWebhookEvent(db, {
+      eventKind: 'signature',
+      outcome: 'invalid_signature',
+      detail: sigHeader ? 'signature_mismatch' : 'missing_signature_header',
+    });
     return c.json({ error: 'Invalid Meta signature' }, 401);
   }
 
@@ -157,33 +206,59 @@ webhookRoutes.post('/meta', async (c) => {
     return c.json({ error: 'Malformed JSON' }, 400);
   }
 
-  const db = c.get('db');
-  const adapters = c.get('adapters');
-
   for (const entry of body.entry ?? []) {
     const igUserId = String(entry.id);
 
     for (const change of entry.changes ?? []) {
-      if (change.field === 'comments' && change.value?.id && change.value.from?.id) {
+      if (change.field === 'comments' && change.value?.id) {
         const commentId = String(change.value.id);
+        const mediaId = String(change.value.media?.id ?? '');
+        if (!change.value.from?.id) {
+          console.warn(
+            `[webhook] Comment ${commentId} on entry ${igUserId} missing value.from.id`,
+          );
+          await recordWebhookEvent(db, {
+            igUserId,
+            eventKind: 'comment',
+            outcome: 'ignored_missing_from',
+            detail: `comment=${commentId} media=${mediaId}`,
+          });
+          continue;
+        }
+        const ingressKey = `ingress:comment:${commentId}`;
         const shouldEnqueue = await shouldEnqueueIngressEvent(
           db,
           adapters,
-          `ingress:comment:${commentId}`,
+          ingressKey,
           `meta:comment:${commentId}`,
         );
-        if (!shouldEnqueue) continue;
+        if (!shouldEnqueue) {
+          await recordWebhookEvent(db, {
+            igUserId,
+            eventKind: 'comment',
+            outcome: 'duplicate',
+            detail: `comment=${commentId} media=${mediaId}`,
+          });
+          continue;
+        }
 
         await adapters.enqueue({
           type: 'PROCESS_COMMENT',
           payload: {
             igUserId,
             commentId,
-            mediaId: String(change.value.media?.id ?? ''),
+            mediaId,
             commenterId: String(change.value.from.id),
             commenterUsername: change.value.from.username,
             text: change.value.text ?? '',
           },
+        });
+        await markIngressBurstCache(adapters, ingressKey);
+        await recordWebhookEvent(db, {
+          igUserId,
+          eventKind: 'comment',
+          outcome: 'enqueued',
+          detail: `comment=${commentId} media=${mediaId}`,
         });
       }
     }
@@ -200,10 +275,11 @@ webhookRoutes.post('/meta', async (c) => {
             String(senderIgsid),
             msgEvent.postback.payload,
           ));
+        const ingressKey = `ingress:postback:${mid}`;
         const shouldEnqueue = await shouldEnqueueIngressEvent(
           db,
           adapters,
-          `ingress:postback:${mid}`,
+          ingressKey,
           `meta:postback:${mid}`,
         );
         if (!shouldEnqueue) continue;
@@ -217,15 +293,28 @@ webhookRoutes.post('/meta', async (c) => {
             mid,
           },
         });
+        await markIngressBurstCache(adapters, ingressKey);
+        await recordWebhookEvent(db, {
+          igUserId,
+          eventKind: 'postback',
+          outcome: 'enqueued',
+          detail: `mid=${mid}`,
+        });
         continue;
       }
 
-      if (msgEvent.message && !msgEvent.message.is_echo && msgEvent.message.mid) {
+      if (
+        msgEvent.message &&
+        !msgEvent.message.is_echo &&
+        !msgEvent.message.is_deleted &&
+        msgEvent.message.mid
+      ) {
         const mid = msgEvent.message.mid;
+        const ingressKey = `ingress:msg:${mid}`;
         const shouldEnqueue = await shouldEnqueueIngressEvent(
           db,
           adapters,
-          `ingress:msg:${mid}`,
+          ingressKey,
           `meta:msg:${mid}`,
         );
         if (!shouldEnqueue) continue;
@@ -240,6 +329,13 @@ webhookRoutes.post('/meta', async (c) => {
             text: msgEvent.message.text ?? '',
             isStoryReply,
           },
+        });
+        await markIngressBurstCache(adapters, ingressKey);
+        await recordWebhookEvent(db, {
+          igUserId,
+          eventKind: isStoryReply ? 'story_reply' : 'dm',
+          outcome: 'enqueued',
+          detail: `mid=${mid}`,
         });
       }
     }

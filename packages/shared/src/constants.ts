@@ -629,12 +629,15 @@ export function matchesRuleText(
   const normalized = text.trim().toLowerCase();
   if (!normalized && matchType !== 'any') return false;
   if (matchType === 'any') return true;
-  if (keywords.length === 0) return false;
+  const cleanedKeywords = keywords
+    .map((kw) => kw.trim().toLowerCase())
+    .filter(Boolean);
+  if (cleanedKeywords.length === 0) return false;
 
   if (matchType === 'exact') {
-    return keywords.some((kw) => normalized === kw.trim().toLowerCase());
+    return cleanedKeywords.some((kw) => normalized === kw);
   }
-  return keywords.some((kw) => normalized.includes(kw.trim().toLowerCase()));
+  return cleanedKeywords.some((kw) => normalized.includes(kw));
 }
 
 const LEAD_EMAIL_EXTRACT_REGEX = /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/;

@@ -1,10 +1,11 @@
 import { Hono, type Context } from 'hono';
-import { eq, and, desc, ne, sql } from 'drizzle-orm';
+import { eq, and, desc, ne, inArray, isNull, sql } from 'drizzle-orm';
 import { zValidator } from '@hono/zod-validator';
 import {
   PLAN_POLICIES,
   createScheduledPostSchema,
   requestUploadUrlSchema,
+  updateScheduledPostSchema,
 } from '@sprintdm/shared';
 import type { HonoVariables } from '../adapters/types.js';
 import {
@@ -14,35 +15,32 @@ import {
   monthlyUsage,
   scheduledPosts,
 } from '../db/schema.js';
-import { safeJsonParse } from '../lib/db-errors.js';
 import { requireAuth } from '../lib/session.js';
 import { createPresignedUploadUrl, deleteR2Objects } from '../lib/r2.js';
+import {
+  buildPublicMediaUrls,
+  detachRulesForDeletedPost,
+  findUnreferencedR2Keys,
+  invalidateRuleAccountCache,
+  isValidUserUploadKey,
+  loadLinkedRulesByPostIds,
+  parseR2Keys,
+  syncRuleLinkFromPostAutoAttach,
+  validateKeysMatchMediaType,
+  type LinkedRuleSummary,
+} from '../services/scheduler-links.js';
 
 export const schedulerRoutes = new Hono<{ Variables: HonoVariables }>();
 
 schedulerRoutes.use('*', requireAuth);
 
-function parseR2Keys(json: string): string[] {
-  const parsed = safeJsonParse<unknown>(json, [], 'scheduler.r2KeysJson');
-  return Array.isArray(parsed)
-    ? parsed.filter((k): k is string => typeof k === 'string')
-    : [];
-}
-
 function serializeScheduledPost(
   p: typeof scheduledPosts.$inferSelect,
   r2PublicBaseUrl?: string,
+  linkedRules: LinkedRuleSummary[] = [],
 ) {
   const r2Keys = parseR2Keys(p.r2KeysJson);
-  const cleanBase = r2PublicBaseUrl?.trim().replace(/\/$/, '') ?? '';
-  const hasSafeBase =
-    cleanBase.startsWith('https://') || cleanBase.startsWith('http://');
-  const mediaUrls =
-    hasSafeBase && p.status !== 'published'
-      ? r2Keys
-          .filter((k) => k.startsWith('uploads/') && !k.includes('..'))
-          .map((k) => `${cleanBase}/${k}`)
-      : [];
+  const mediaUrls = buildPublicMediaUrls(r2Keys, p.status, r2PublicBaseUrl);
 
   return {
     id: p.id,
@@ -50,11 +48,14 @@ function serializeScheduledPost(
     mediaType: p.mediaType,
     r2Keys,
     mediaUrls,
+    hasMedia: r2Keys.length > 0,
+    slideCount: r2Keys.length,
     caption: p.caption,
     scheduledAt: p.scheduledAt,
     status: p.status,
     igMediaId: p.igMediaId,
     autoAttachRuleId: p.autoAttachRuleId,
+    linkedRules,
     errorMessage: p.errorMessage,
     retryCount: p.retryCount,
     createdAt: p.createdAt,
@@ -93,8 +94,11 @@ schedulerRoutes.get('/', async (c) => {
         .orderBy(desc(scheduledPosts.scheduledAt));
 
   const r2PublicBaseUrl = c.get('config').r2PublicBaseUrl;
+  const linkedMap = await loadLinkedRulesByPostIds(db, userId, rows);
   return c.json({
-    posts: rows.map((row) => serializeScheduledPost(row, r2PublicBaseUrl)),
+    posts: rows.map((row) =>
+      serializeScheduledPost(row, r2PublicBaseUrl, linkedMap.get(row.id) ?? []),
+    ),
   });
 });
 
@@ -143,13 +147,7 @@ async function handleDeleteUpload(
 ) {
   const userId = c.get('userId')!;
   const key = rawKey?.trim() ?? '';
-  const expectedPrefix = `uploads/${userId}/`;
-  if (
-    !key ||
-    !key.startsWith(expectedPrefix) ||
-    key.includes('..') ||
-    !/^uploads\/[a-zA-Z0-9_-]+\/[a-zA-Z0-9._-]+$/.test(key)
-  ) {
+  if (!isValidUserUploadKey(key, userId)) {
     return c.json({ error: 'Invalid upload key' }, 400);
   }
 
@@ -215,19 +213,13 @@ schedulerRoutes.post(
     if (!acct) return c.json({ error: 'Instagram account not found' }, 404);
 
     // Media keys must belong to this user's uploads (never another tenant's).
-    const keyPrefix = `uploads/${userId}/`;
-    if (!input.r2Keys.every((k) => k.startsWith(keyPrefix))) {
+    if (!input.r2Keys.every((k) => isValidUserUploadKey(k, userId))) {
       return c.json({ error: 'Media keys do not belong to your uploads' }, 400);
     }
 
-    if (
-      (input.mediaType === 'IMAGE' || input.mediaType === 'REELS') &&
-      input.r2Keys.length !== 1
-    ) {
-      return c.json({ error: 'Image/Reel posts take exactly one media file' }, 400);
-    }
-    if (input.mediaType === 'CAROUSEL' && input.r2Keys.length < 2) {
-      return c.json({ error: 'Carousel posts need at least two media files' }, 400);
+    const mediaKeyErr = validateKeysMatchMediaType(input.mediaType, input.r2Keys);
+    if (mediaKeyErr) {
+      return c.json({ error: mediaKeyErr }, 400);
     }
 
     if (input.scheduledAt <= Date.now()) {
@@ -302,6 +294,7 @@ schedulerRoutes.post(
         status: 'scheduled',
         autoAttachRuleId: input.autoAttachRuleId ?? null,
         metaCreationId: null,
+        metaChildIdsJson: null,
         createdAt: Date.now(),
         updatedAt: Date.now(),
       });
@@ -321,18 +314,238 @@ schedulerRoutes.post(
       throw err;
     }
 
+    if (input.autoAttachRuleId) {
+      await syncRuleLinkFromPostAutoAttach(db, {
+        postId: id,
+        userId,
+        igAccountId: input.igAccountId,
+        caption: input.caption,
+        oldRuleId: null,
+        newRuleId: input.autoAttachRuleId,
+      });
+      await invalidateRuleAccountCache(db, c.get('adapters'), input.igAccountId);
+    }
+
     const [created] = await db
       .select()
       .from(scheduledPosts)
       .where(eq(scheduledPosts.id, id))
       .limit(1);
 
+    const linkedMap = created
+      ? await loadLinkedRulesByPostIds(db, userId, [created])
+      : new Map<string, LinkedRuleSummary[]>();
+
     return c.json(
       {
-        post: serializeScheduledPost(created!, c.get('config').r2PublicBaseUrl),
+        post: serializeScheduledPost(
+          created!,
+          c.get('config').r2PublicBaseUrl,
+          linkedMap.get(id) ?? [],
+        ),
       },
       201,
     );
+  },
+);
+
+schedulerRoutes.patch(
+  '/:id',
+  zValidator('json', updateScheduledPostSchema),
+  async (c) => {
+    const userId = c.get('userId')!;
+    const postId = c.req.param('id');
+    const input = c.req.valid('json');
+    const db = c.get('db');
+
+    const [existing] = await db
+      .select()
+      .from(scheduledPosts)
+      .where(
+        and(eq(scheduledPosts.id, postId), eq(scheduledPosts.userId, userId)),
+      )
+      .limit(1);
+    if (!existing) return c.json({ error: 'Scheduled post not found' }, 404);
+    if (existing.status === 'publishing') {
+      return c.json(
+        { error: 'Post is currently publishing — try again in a moment.' },
+        409,
+      );
+    }
+    if (existing.status === 'published') {
+      return c.json(
+        {
+          error:
+            'Published posts cannot be edited in SprintDM. Edit directly in the Instagram app.',
+        },
+        409,
+      );
+    }
+
+    const existingKeys = parseR2Keys(existing.r2KeysJson);
+    const nextMediaType = input.mediaType ?? existing.mediaType;
+    const nextR2Keys = input.r2Keys ?? existingKeys;
+    const nextCaption = input.caption ?? existing.caption;
+    const nextScheduledAt = input.scheduledAt ?? existing.scheduledAt;
+    const nextStatus: 'draft' | 'scheduled' =
+      existing.status === 'failed'
+        ? (input.status ?? 'scheduled')
+        : (input.status ?? (existing.status === 'draft' ? 'draft' : 'scheduled'));
+
+    if (input.r2Keys !== undefined) {
+      if (!input.r2Keys.every((k) => isValidUserUploadKey(k, userId))) {
+        return c.json({ error: 'Media keys do not belong to your uploads' }, 400);
+      }
+    }
+
+    const mediaKeyErr = validateKeysMatchMediaType(nextMediaType, nextR2Keys);
+    if (mediaKeyErr) {
+      return c.json({ error: mediaKeyErr }, 400);
+    }
+
+    const mustBeFuture =
+      (existing.status === 'failed' && nextStatus === 'scheduled') ||
+      (existing.status === 'draft' && nextStatus === 'scheduled') ||
+      (input.scheduledAt !== undefined &&
+        input.scheduledAt !== existing.scheduledAt &&
+        nextStatus === 'scheduled');
+    if (mustBeFuture && nextScheduledAt <= Date.now()) {
+      return c.json({ error: 'scheduledAt must be in the future' }, 400);
+    }
+
+    const autoAttachChanged =
+      input.autoAttachRuleId !== undefined &&
+      input.autoAttachRuleId !== existing.autoAttachRuleId;
+    const nextAutoAttachRuleId =
+      input.autoAttachRuleId !== undefined
+        ? input.autoAttachRuleId
+        : existing.autoAttachRuleId;
+
+    if (autoAttachChanged && nextAutoAttachRuleId) {
+      const [rule] = await db
+        .select()
+        .from(automationRules)
+        .where(eq(automationRules.id, nextAutoAttachRuleId))
+        .limit(1);
+      if (
+        !rule ||
+        rule.userId !== userId ||
+        rule.igAccountId !== existing.igAccountId ||
+        rule.triggerType !== 'comment'
+      ) {
+        return c.json(
+          { error: 'autoAttachRuleId is not a comment rule on this account' },
+          400,
+        );
+      }
+    }
+
+    const keysChanged =
+      existingKeys.length !== nextR2Keys.length ||
+      existingKeys.some((k, idx) => k !== nextR2Keys[idx]);
+    const captionChanged = nextCaption !== existing.caption;
+    const shouldResetMetaContainer =
+      nextMediaType !== existing.mediaType ||
+      captionChanged ||
+      keysChanged ||
+      Math.abs(nextScheduledAt - existing.scheduledAt) > 60 * 60_000 ||
+      existing.status === 'failed';
+
+    const now = Date.now();
+    const updatedRows = await db
+      .update(scheduledPosts)
+      .set({
+        mediaType: nextMediaType,
+        r2KeysJson: JSON.stringify(nextR2Keys),
+        caption: nextCaption,
+        scheduledAt: nextScheduledAt,
+        status: nextStatus,
+        autoAttachRuleId: nextAutoAttachRuleId,
+        ...(shouldResetMetaContainer
+          ? { metaCreationId: null, metaChildIdsJson: null }
+          : {}),
+        ...(existing.status === 'failed' && nextStatus === 'scheduled'
+          ? { errorMessage: null, retryCount: 0 }
+          : {}),
+        updatedAt: now,
+      })
+      .where(
+        and(
+          eq(scheduledPosts.id, postId),
+          eq(scheduledPosts.userId, userId),
+          inArray(scheduledPosts.status, ['draft', 'scheduled', 'failed']),
+          eq(scheduledPosts.updatedAt, existing.updatedAt),
+        ),
+      )
+      .returning();
+
+    const updated = updatedRows[0];
+    if (!updated) {
+      return c.json(
+        {
+          error:
+            'This post started publishing or was modified just now. Refresh and try again.',
+        },
+        409,
+      );
+    }
+
+    if (captionChanged) {
+      await db
+        .update(automationRules)
+        .set({
+          mediaCaptionPreview: nextCaption ? nextCaption.slice(0, 180) : null,
+          updatedAt: now,
+        })
+        .where(
+          and(
+            eq(automationRules.userId, userId),
+            eq(automationRules.scheduledPostId, postId),
+            isNull(automationRules.mediaId),
+          ),
+        );
+    }
+
+    if (autoAttachChanged) {
+      await syncRuleLinkFromPostAutoAttach(db, {
+        postId,
+        userId,
+        igAccountId: existing.igAccountId,
+        caption: nextCaption,
+        oldRuleId: existing.autoAttachRuleId,
+        newRuleId: nextAutoAttachRuleId,
+      });
+    }
+
+    if (captionChanged || autoAttachChanged) {
+      await invalidateRuleAccountCache(
+        db,
+        c.get('adapters'),
+        existing.igAccountId,
+      );
+    }
+
+    if (keysChanged) {
+      const removedKeys = existingKeys.filter((k) => !nextR2Keys.includes(k));
+      const safeToDelete = await findUnreferencedR2Keys(
+        db,
+        userId,
+        removedKeys,
+        postId,
+      );
+      if (safeToDelete.length > 0) {
+        await deleteR2Objects(c.get('config'), safeToDelete);
+      }
+    }
+
+    const linkedMap = await loadLinkedRulesByPostIds(db, userId, [updated]);
+    return c.json({
+      post: serializeScheduledPost(
+        updated,
+        c.get('config').r2PublicBaseUrl,
+        linkedMap.get(postId) ?? [],
+      ),
+    });
   },
 );
 
@@ -372,7 +585,15 @@ schedulerRoutes.delete('/:id', async (c) => {
     );
   }
 
-  await deleteR2Objects(c.get('config'), r2Keys);
+  const detachedRulesCount = await detachRulesForDeletedPost(db, existing);
+  if (detachedRulesCount > 0 || existing.autoAttachRuleId) {
+    await invalidateRuleAccountCache(db, c.get('adapters'), existing.igAccountId);
+  }
 
-  return c.json({ ok: true });
+  const safeToDelete = await findUnreferencedR2Keys(db, userId, r2Keys, postId);
+  if (safeToDelete.length > 0) {
+    await deleteR2Objects(c.get('config'), safeToDelete);
+  }
+
+  return c.json({ ok: true, detachedRulesCount });
 });

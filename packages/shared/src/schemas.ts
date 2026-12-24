@@ -31,6 +31,7 @@ export const createRuleSchema = z
     targetScope: targetScopeSchema.optional(),
     includeStories: z.boolean().optional(),
     mediaId: z.string().trim().min(1).nullable().default(null),
+    scheduledPostId: z.string().trim().min(1).nullable().default(null),
     mediaThumbnailUrl: z.string().trim().url().nullable().optional(),
     mediaCaptionPreview: z.string().trim().max(200).nullable().optional(),
     matchType: matchTypeSchema.default('contains'),
@@ -66,11 +67,15 @@ export const createRuleSchema = z
     if (data.triggerType !== 'comment') return;
     const effectiveScope =
       data.targetScope ?? (data.mediaId ? 'specific_media' : 'all_media');
-    if (effectiveScope === 'specific_media' && !data.mediaId?.trim()) {
+    if (
+      effectiveScope === 'specific_media' &&
+      !data.mediaId?.trim() &&
+      !data.scheduledPostId?.trim()
+    ) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         path: ['mediaId'],
-        message: 'Pick a post or Reel or enter a Media ID.',
+        message: 'Pick a published post, a scheduled Reel, or enter a Media ID.',
       });
     }
   });
@@ -82,6 +87,7 @@ export const updateRuleSchema = z.object({
   targetScope: targetScopeSchema.optional(),
   includeStories: z.boolean().optional(),
   mediaId: z.string().trim().min(1).nullable().optional(),
+  scheduledPostId: z.string().trim().min(1).nullable().optional(),
   mediaThumbnailUrl: z.string().trim().url().nullable().optional(),
   mediaCaptionPreview: z.string().trim().max(200).nullable().optional(),
   matchType: matchTypeSchema.optional(),
@@ -90,31 +96,87 @@ export const updateRuleSchema = z.object({
   dmText: z.string().trim().min(1).max(950).optional(),
   dmButtons: z.array(dmButtonSchema).max(3).optional(),
   captureEmail: z.boolean().optional(),
-  emailPrompt: z.string().trim().max(400).optional(),
+  emailPrompt: z.string().trim().max(400).nullable().optional(),
   requireFollowGate: z.boolean().optional(),
-  followGatePrompt: z.string().trim().max(400).optional(),
-  notFollowingMessage: z.string().trim().max(400).optional(),
+  followGatePrompt: z.string().trim().max(400).nullable().optional(),
+  notFollowingMessage: z.string().trim().max(400).nullable().optional(),
   reminderEnabled: z.boolean().optional(),
   reminderDelayMinutes: z.number().int().min(1).max(1320).optional(),
-  reminderText: z.string().trim().max(500).optional(),
+  reminderText: z.string().trim().max(500).nullable().optional(),
   isEnabled: z.boolean().optional(),
 });
 
-export const requestUploadUrlSchema = z.object({
-  igAccountId: z.string().min(1),
-  mediaType: mediaTypeSchema,
-  contentType: z.string().regex(/^(image\/(jpeg|png|webp)|video\/(mp4|quicktime))$/),
-  fileSizeBytes: z.number().int().positive().max(100 * 1024 * 1024),
-});
+export const requestUploadUrlSchema = z
+  .object({
+    igAccountId: z.string().min(1),
+    mediaType: mediaTypeSchema,
+    contentType: z.string().regex(/^(image\/(jpeg|png|webp)|video\/(mp4|quicktime))$/),
+    fileSizeBytes: z.number().int().positive().max(100 * 1024 * 1024),
+  })
+  .superRefine((data, ctx) => {
+    if (
+      data.contentType.startsWith('image/') &&
+      data.fileSizeBytes > 8 * 1024 * 1024
+    ) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['fileSizeBytes'],
+        message: 'Instagram rejects image uploads larger than 8 MB.',
+      });
+    }
+    if (data.mediaType === 'IMAGE' && !data.contentType.startsWith('image/')) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['contentType'],
+        message: 'Feed image posts require a JPG, PNG, or WebP file.',
+      });
+    }
+    if (data.mediaType === 'REELS' && !data.contentType.startsWith('video/')) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['contentType'],
+        message: 'Instagram Reels require an MP4 or MOV video file.',
+      });
+    }
+  });
 
-export const createScheduledPostSchema = z.object({
-  igAccountId: z.string().min(1),
-  mediaType: mediaTypeSchema,
-  r2Keys: z.array(z.string().min(1)).min(1).max(10),
-  caption: z.string().max(2200).default(''),
-  scheduledAt: z.number().int().positive(),
-  autoAttachRuleId: z.string().min(1).nullable().optional(),
-});
+export const createScheduledPostSchema = z
+  .object({
+    igAccountId: z.string().min(1),
+    mediaType: mediaTypeSchema,
+    r2Keys: z.array(z.string().min(1)).min(1).max(10),
+    caption: z.string().max(2200).default(''),
+    scheduledAt: z.number().int().positive(),
+    autoAttachRuleId: z.string().min(1).nullable().optional(),
+  })
+  .superRefine((data, ctx) => {
+    if (new Set(data.r2Keys).size !== data.r2Keys.length) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['r2Keys'],
+        message: 'Duplicate media slides are not allowed.',
+      });
+    }
+  });
+
+export const updateScheduledPostSchema = z
+  .object({
+    mediaType: mediaTypeSchema.optional(),
+    r2Keys: z.array(z.string().min(1)).min(1).max(10).optional(),
+    caption: z.string().max(2200).optional(),
+    scheduledAt: z.number().int().positive().optional(),
+    autoAttachRuleId: z.string().min(1).nullable().optional(),
+    status: z.enum(['draft', 'scheduled']).optional(),
+  })
+  .superRefine((data, ctx) => {
+    if (data.r2Keys && new Set(data.r2Keys).size !== data.r2Keys.length) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['r2Keys'],
+        message: 'Duplicate media slides are not allowed.',
+      });
+    }
+  });
 
 export const bioSocialPlatformSchema = z.enum(BIO_SOCIAL_PLATFORM_IDS);
 
@@ -195,6 +257,7 @@ export type RuleTargetScope = z.infer<typeof targetScopeSchema>;
 export type CreateRuleInput = z.infer<typeof createRuleSchema>;
 export type UpdateRuleInput = z.infer<typeof updateRuleSchema>;
 export type CreateScheduledPostInput = z.infer<typeof createScheduledPostSchema>;
+export type UpdateScheduledPostInput = z.infer<typeof updateScheduledPostSchema>;
 export type UpdateBioInput = z.infer<typeof updateBioSchema>;
 export type DmButton = z.infer<typeof dmButtonSchema>;
 export type BioTheme = z.infer<typeof bioThemeSchema>;

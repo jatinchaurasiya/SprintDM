@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router-dom';
-import { Calendar, CalendarDays, Eye, Trash2 } from 'lucide-react';
+import { Calendar, CalendarDays, Eye, Pencil, Sparkles, Trash2 } from 'lucide-react';
 import { Card } from '@astryxdesign/core/Card';
 import { Heading } from '@astryxdesign/core/Heading';
 import { Text } from '@astryxdesign/core/Text';
@@ -16,6 +16,8 @@ import {
   SegmentedControlItem,
 } from '@astryxdesign/core/SegmentedControl';
 import { Banner } from '@astryxdesign/core/Banner';
+import { Badge } from '@astryxdesign/core/Badge';
+import { Link } from '@astryxdesign/core/Link';
 import { ProgressBar } from '@astryxdesign/core/ProgressBar';
 import { StatusDot } from '@astryxdesign/core/StatusDot';
 import { EmptyState } from '@astryxdesign/core/EmptyState';
@@ -26,6 +28,33 @@ import { VStack } from '@astryxdesign/core/VStack';
 import { HStack } from '@astryxdesign/core/HStack';
 import { List, ListItem } from '@astryxdesign/core/List';
 import { apiFetch, type AuthMeResponse } from '../lib/api';
+import {
+  canEditScheduledPost,
+  formatPostKindLabel,
+  formatSlideCountLabel,
+  getScheduledStatusDotVariant,
+  getScheduledStatusLabel,
+  isVideoMediaUrl,
+  MAX_IMAGE_BYTES,
+  MAX_VIDEO_BYTES,
+  toLocalIsoDateTime,
+  type ScheduledMediaType,
+  type ScheduledPostItem,
+} from '../lib/media';
+import {
+  CarouselSlideEditor,
+  deleteUploadedKeysBestEffort,
+  getCarouselSlideUrl,
+  getCarouselValidationError,
+  revokeCarouselSlideUrls,
+  uploadCarouselSlides,
+  type CarouselSlide,
+} from '../components/CarouselSlideEditor';
+import {
+  EditScheduledPostDialog,
+  type AttachableRuleOption,
+} from '../components/EditScheduledPostDialog';
+import { MediaThumb } from '../components/MediaThumb';
 import { QueryError } from '../components/QueryError';
 import {
   formatAspectRatioLabel,
@@ -38,53 +67,12 @@ import {
   type InstagramPostPreviewView,
 } from '../components/InstagramPostPreview';
 
-interface ScheduledPost {
-  id: string;
-  mediaType: 'IMAGE' | 'REELS' | 'CAROUSEL';
-  mediaUrls?: string[];
-  caption: string;
-  scheduledAt: number;
-  status: string;
-  igMediaId?: string | null;
-  autoAttachRuleId?: string | null;
-  errorMessage: string | null;
-}
-
 interface IgMediaItem {
   id: string;
   caption?: string;
   media_type: 'IMAGE' | 'VIDEO' | 'CAROUSEL_ALBUM';
   media_url?: string;
   thumbnail_url?: string;
-}
-
-interface AttachableRule {
-  id: string;
-  name: string;
-  triggerType: 'comment' | 'story_reply' | 'dm_keyword';
-}
-
-function getStatusVariant(
-  status: string,
-): 'success' | 'warning' | 'error' | 'accent' | 'neutral' {
-  if (status === 'published') return 'success';
-  if (status === 'publishing') return 'accent';
-  if (status === 'scheduled') return 'warning';
-  if (status === 'failed') return 'error';
-  return 'neutral';
-}
-
-const STATUS_LABELS: Record<string, string> = {
-  scheduled: 'Scheduled',
-  publishing: 'Publishing',
-  published: 'Published',
-  failed: 'Failed',
-};
-
-function toLocalIsoDateTime(ms: number): ISODateTimeString {
-  const d = new Date(ms);
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}` as ISODateTimeString;
 }
 
 export function SchedulerPage({
@@ -96,17 +84,27 @@ export function SchedulerPage({
 }) {
   const qc = useQueryClient();
   const [searchParams, setSearchParams] = useSearchParams();
-  const [mediaType, setMediaType] = useState<'REELS' | 'IMAGE'>('REELS');
+  const [mediaType, setMediaType] = useState<ScheduledMediaType>('REELS');
   const [caption, setCaption] = useState('');
   const [dateTime, setDateTime] = useState('');
   const [autoAttachRuleId, setAutoAttachRuleId] = useState('none');
   const [file, setFile] = useState<File | null>(null);
   const [filePreviewUrl, setFilePreviewUrl] = useState<string | null>(null);
+  const [carouselSlides, setCarouselSlides] = useState<CarouselSlide[]>([]);
+  const carouselSlidesRef = useRef<CarouselSlide[]>([]);
+  carouselSlidesRef.current = carouselSlides;
   const [mediaMeta, setMediaMeta] = useState<InstagramMediaMeta | null>(null);
   const [previewView, setPreviewView] = useState<InstagramPostPreviewView>('reel');
-  const [previewTarget, setPreviewTarget] = useState<ScheduledPost | null>(null);
+  const [previewTarget, setPreviewTarget] = useState<ScheduledPostItem | null>(null);
+  const [editTarget, setEditTarget] = useState<ScheduledPostItem | null>(null);
   const [queuePreviewView, setQueuePreviewView] =
     useState<InstagramPostPreviewView>('reel');
+
+  useEffect(() => {
+    return () => {
+      revokeCarouselSlideUrls(carouselSlidesRef.current);
+    };
+  }, []);
 
   useEffect(() => {
     if (!file) {
@@ -124,6 +122,7 @@ export function SchedulerPage({
 
   useEffect(() => {
     setPreviewTarget(null);
+    setEditTarget(null);
   }, [selectedAccountId]);
 
   useEffect(() => {
@@ -143,13 +142,13 @@ export function SchedulerPage({
     kind: 'info' | 'success' | 'error';
     text: string;
   } | null>(null);
-  const [cancelTarget, setCancelTarget] = useState<ScheduledPost | null>(null);
+  const [cancelTarget, setCancelTarget] = useState<ScheduledPostItem | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
 
   const { data: rulesData } = useQuery({
     queryKey: ['rules', selectedAccountId],
     queryFn: () =>
-      apiFetch<{ rules: AttachableRule[] }>(
+      apiFetch<{ rules: AttachableRuleOption[] }>(
         `/api/rules?igAccountId=${encodeURIComponent(selectedAccountId)}`,
       ),
     enabled: Boolean(selectedAccountId),
@@ -198,11 +197,38 @@ export function SchedulerPage({
 
   const composerWarning = useMemo(
     () =>
-      file ? getSchedulerMediaWarning(mediaType, mediaMeta, file.size) : null,
+      mediaType !== 'CAROUSEL' && file
+        ? getSchedulerMediaWarning(mediaType, mediaMeta, file.size)
+        : null,
     [file, mediaType, mediaMeta],
   );
 
+  const composerMediaUrls = useMemo(
+    () =>
+      mediaType === 'CAROUSEL'
+        ? carouselSlides.map(getCarouselSlideUrl)
+        : filePreviewUrl
+          ? [filePreviewUrl]
+          : [],
+    [mediaType, carouselSlides, filePreviewUrl],
+  );
+
+  const composerMediaKinds = useMemo<Array<'image' | 'video'>>(
+    () =>
+      mediaType === 'CAROUSEL'
+        ? carouselSlides.map((s) => (s.isVideo ? 'video' : 'image'))
+        : filePreviewUrl
+          ? [mediaType === 'REELS' ? 'video' : 'image']
+          : [],
+    [mediaType, carouselSlides, filePreviewUrl],
+  );
+
   const composerSpecs = useMemo(() => {
+    if (mediaType === 'CAROUSEL') {
+      return carouselSlides.length > 0
+        ? `${formatSlideCountLabel(carouselSlides.length)} selected`
+        : '';
+    }
     if (!file) return '';
     const parts: string[] = [];
     if (mediaMeta && mediaMeta.width > 0 && mediaMeta.height > 0) {
@@ -219,14 +245,16 @@ export function SchedulerPage({
     const sizeLabel = formatFileSize(file.size);
     if (sizeLabel) parts.push(sizeLabel);
     return parts.join(' · ');
-  }, [file, mediaMeta]);
+  }, [mediaType, carouselSlides.length, file, mediaMeta]);
 
   const previewSubtitle =
     previewView === 'grid'
       ? 'Profile grid placement'
       : previewView === 'reel'
         ? 'Live Instagram Reel view'
-        : 'Live Instagram Feed view';
+        : mediaType === 'CAROUSEL'
+          ? 'Live Instagram Carousel view'
+          : 'Live Instagram Feed view';
 
   const queuePreviewMediaUrls = useMemo(() => {
     if (!previewTarget) return [];
@@ -245,6 +273,14 @@ export function SchedulerPage({
     return [];
   }, [previewTarget, igMediaById]);
 
+  const queuePreviewMediaKinds = useMemo<Array<'image' | 'video'> | undefined>(() => {
+    if (!previewTarget || previewTarget.status === 'published') return undefined;
+    if (!previewTarget.mediaUrls?.length) return undefined;
+    return previewTarget.mediaUrls.map((u) =>
+      isVideoMediaUrl(u, previewTarget.mediaType) ? 'video' : 'image',
+    );
+  }, [previewTarget]);
+
   const queuePreviewGridPosts = useMemo(
     () =>
       previewTarget?.igMediaId
@@ -256,7 +292,7 @@ export function SchedulerPage({
   const { data, isLoading, isError, refetch } = useQuery({
     queryKey: ['scheduler', selectedAccountId],
     queryFn: () =>
-      apiFetch<{ posts: ScheduledPost[] }>(
+      apiFetch<{ posts: ScheduledPostItem[] }>(
         `/api/scheduler?igAccountId=${encodeURIComponent(selectedAccountId)}`,
       ),
     enabled: Boolean(selectedAccountId),
@@ -270,41 +306,62 @@ export function SchedulerPage({
 
   const scheduleMutation = useMutation({
     mutationFn: async () => {
-      if (!file) throw new Error('Select an image or MP4 Reel file first');
       if (!dateTime) throw new Error('Choose a publish date and time');
       if (new Date(dateTime).getTime() <= Date.now()) {
         throw new Error('Choose a future publish date and time');
       }
 
-      setStatusState({ kind: 'info', text: 'Requesting upload URL' });
-      const { uploadUrl, r2Key } = await apiFetch<{
-        uploadUrl: string;
-        r2Key: string;
-      }>('/api/scheduler/upload-url', {
-        method: 'POST',
-        body: JSON.stringify({
-          igAccountId: selectedAccountId,
-          mediaType,
-          contentType: file.type,
-          fileSizeBytes: file.size,
-        }),
-      });
+      let r2Keys: string[] = [];
+      let uploadedKeys: string[] = [];
 
-      setStatusState({ kind: 'info', text: 'Uploading media to storage' });
-      const uploadController = new AbortController();
-      const uploadTimer = setTimeout(() => uploadController.abort(), 600_000);
-      let putRes: Response;
-      try {
-        putRes = await fetch(uploadUrl, {
-          method: 'PUT',
-          headers: { 'Content-Type': file.type },
-          body: file,
-          signal: uploadController.signal,
+      if (mediaType === 'CAROUSEL') {
+        const validationErr = getCarouselValidationError(carouselSlides);
+        if (validationErr) throw new Error(validationErr);
+        const uploaded = await uploadCarouselSlides({
+          igAccountId: selectedAccountId,
+          slides: carouselSlides,
+          onProgress: (text) => setStatusState({ kind: 'info', text }),
         });
-      } finally {
-        clearTimeout(uploadTimer);
+        r2Keys = uploaded.r2Keys;
+        uploadedKeys = uploaded.newlyUploadedKeys;
+      } else {
+        if (!file) throw new Error('Select an image or MP4 Reel file first');
+        if (mediaType === 'IMAGE' && file.size > MAX_IMAGE_BYTES) {
+          throw new Error("Image exceeds Instagram's 8 MB limit.");
+        }
+
+        setStatusState({ kind: 'info', text: 'Requesting upload URL' });
+        const { uploadUrl, r2Key } = await apiFetch<{
+          uploadUrl: string;
+          r2Key: string;
+        }>('/api/scheduler/upload-url', {
+          method: 'POST',
+          body: JSON.stringify({
+            igAccountId: selectedAccountId,
+            mediaType,
+            contentType: file.type,
+            fileSizeBytes: file.size,
+          }),
+        });
+
+        setStatusState({ kind: 'info', text: 'Uploading media to storage' });
+        const uploadController = new AbortController();
+        const uploadTimer = setTimeout(() => uploadController.abort(), 600_000);
+        let putRes: Response;
+        try {
+          putRes = await fetch(uploadUrl, {
+            method: 'PUT',
+            headers: { 'Content-Type': file.type },
+            body: file,
+            signal: uploadController.signal,
+          });
+        } finally {
+          clearTimeout(uploadTimer);
+        }
+        if (!putRes.ok) throw new Error('Media upload failed');
+        r2Keys = [r2Key];
+        uploadedKeys = [r2Key];
       }
-      if (!putRes.ok) throw new Error('Media upload failed');
 
       setStatusState({ kind: 'info', text: 'Scheduling post' });
       try {
@@ -313,7 +370,7 @@ export function SchedulerPage({
           body: JSON.stringify({
             igAccountId: selectedAccountId,
             mediaType,
-            r2Keys: [r2Key],
+            r2Keys,
             caption,
             scheduledAt: new Date(dateTime).getTime(),
             ...(autoAttachRuleId && autoAttachRuleId !== 'none'
@@ -322,11 +379,8 @@ export function SchedulerPage({
           }),
         });
       } catch (err) {
-        // Clean up the orphaned temporary upload object if creating the post fails.
-        await apiFetch(
-          `/api/scheduler/uploads?key=${encodeURIComponent(r2Key)}`,
-          { method: 'DELETE' },
-        ).catch(() => {});
+        // Clean up orphaned temporary upload objects if creating the post fails.
+        await deleteUploadedKeysBestEffort(uploadedKeys);
         throw err;
       }
     },
@@ -336,8 +390,13 @@ export function SchedulerPage({
         text: 'Post scheduled. Uploaded media is deleted after publishing.',
       });
       setFile(null);
+      revokeCarouselSlideUrls(carouselSlides);
+      setCarouselSlides([]);
       setCaption('');
+      setAutoAttachRuleId('none');
       void qc.invalidateQueries({ queryKey: ['scheduler', selectedAccountId] });
+      void qc.invalidateQueries({ queryKey: ['rules', selectedAccountId] });
+      void qc.invalidateQueries({ queryKey: ['auth-me'] });
     },
     onError: (err) => {
       setStatusState({
@@ -354,6 +413,7 @@ export function SchedulerPage({
       setDeleteError(null);
       setCancelTarget(null);
       void qc.invalidateQueries({ queryKey: ['scheduler', selectedAccountId] });
+      void qc.invalidateQueries({ queryKey: ['rules', selectedAccountId] });
     },
     onError: (err) => {
       setDeleteError(
@@ -411,10 +471,15 @@ export function SchedulerPage({
                   layout="fill"
                   value={mediaType}
                   onChange={(val) => {
-                    const nextType = val as 'REELS' | 'IMAGE';
+                    const nextType = val as ScheduledMediaType;
                     setMediaType(nextType);
                     setFile(null);
                     setMediaMeta(null);
+                    if (nextType !== 'CAROUSEL') {
+                      revokeCarouselSlideUrls(carouselSlides);
+                      setCarouselSlides([]);
+                    }
+                    setStatusState(null);
                     setPreviewView((curr) =>
                       curr === 'grid'
                         ? 'grid'
@@ -424,8 +489,9 @@ export function SchedulerPage({
                     );
                   }}
                 >
-                  <SegmentedControlItem value="REELS" label="Instagram Reel (MP4)" />
-                  <SegmentedControlItem value="IMAGE" label="Feed image (JPG / PNG)" />
+                  <SegmentedControlItem value="REELS" label="Reel" />
+                  <SegmentedControlItem value="IMAGE" label="Image" />
+                  <SegmentedControlItem value="CAROUSEL" label="Carousel" />
                 </SegmentedControl>
               </VStack>
 
@@ -445,27 +511,38 @@ export function SchedulerPage({
               />
             </Grid>
 
-            <FileInput
-              label="Media file"
-              description={
-                mediaType === 'REELS'
-                  ? 'MP4 or MOV video file for Instagram Reels'
-                  : 'JPG, PNG, or WebP image for feed post'
-              }
-              mode="dropzone"
-              accept={
-                mediaType === 'REELS'
-                  ? 'video/mp4,video/quicktime'
-                  : 'image/jpeg,image/png,image/webp'
-              }
-              maxSize={100 * 1024 * 1024}
-              value={file}
-              onChange={(nextFile) => {
-                const selected = Array.isArray(nextFile) ? nextFile[0] ?? null : nextFile;
-                setFile(selected);
-              }}
-              width="100%"
-            />
+            {mediaType === 'CAROUSEL' ? (
+              <CarouselSlideEditor
+                slides={carouselSlides}
+                onChange={setCarouselSlides}
+                isDisabled={scheduleMutation.isPending}
+                onError={(msg) =>
+                  setStatusState(msg ? { kind: 'error', text: msg } : null)
+                }
+              />
+            ) : (
+              <FileInput
+                label="Media file"
+                description={
+                  mediaType === 'REELS'
+                    ? 'MP4 or MOV video file for Instagram Reels (up to 100 MB)'
+                    : 'JPG, PNG, or WebP image for feed post (up to 8 MB)'
+                }
+                mode="dropzone"
+                accept={
+                  mediaType === 'REELS'
+                    ? 'video/mp4,video/quicktime'
+                    : 'image/jpeg,image/png,image/webp'
+                }
+                maxSize={mediaType === 'REELS' ? MAX_VIDEO_BYTES : MAX_IMAGE_BYTES}
+                value={file}
+                onChange={(nextFile) => {
+                  const selected = Array.isArray(nextFile) ? nextFile[0] ?? null : nextFile;
+                  setFile(selected);
+                }}
+                width="100%"
+              />
+            )}
 
             <TextArea
               label="Caption and hashtags"
@@ -486,7 +563,14 @@ export function SchedulerPage({
                 { value: 'none', label: 'None' },
                 ...(rulesData?.rules ?? [])
                   .filter((r) => r.triggerType === 'comment')
-                  .map((r) => ({ value: r.id, label: r.name })),
+                  .map((r) => ({
+                    value: r.id,
+                    label: r.scheduledPostId
+                      ? `${r.name} (linked to scheduled post)`
+                      : r.mediaId
+                        ? `${r.name} (linked to live post)`
+                        : r.name,
+                  })),
               ]}
               width="100%"
             />
@@ -565,9 +649,10 @@ export function SchedulerPage({
               accountName={me.user.name || activeAccount?.username || ''}
               profilePicUrl={activeAccount?.profilePicUrl ?? null}
               mediaType={mediaType}
-              mediaUrls={filePreviewUrl ? [filePreviewUrl] : []}
-              fileName={file?.name}
-              fileSizeBytes={file?.size}
+              mediaUrls={composerMediaUrls}
+              mediaKinds={composerMediaKinds}
+              fileName={mediaType === 'CAROUSEL' ? undefined : file?.name}
+              fileSizeBytes={mediaType === 'CAROUSEL' ? undefined : file?.size}
               caption={caption}
               scheduledAtMs={composerScheduledMs}
               autoAttachRuleName={
@@ -633,31 +718,70 @@ export function SchedulerPage({
                   undefined,
                   { dateStyle: 'medium', timeStyle: 'short' },
                 );
-                const postKindLabel =
-                  post.mediaType === 'REELS'
-                    ? 'Instagram Reel'
-                    : post.mediaType === 'CAROUSEL'
-                      ? 'Carousel'
-                      : 'Feed Image';
+                const postKindLabel = formatPostKindLabel(post.mediaType);
+                const statusLabel = getScheduledStatusLabel(post.status);
                 const previewLabel = `Preview ${postKindLabel} scheduled for ${formattedWhen}`;
+                const editLabel =
+                  post.status === 'failed'
+                    ? `Edit and reschedule ${postKindLabel} from ${formattedWhen}`
+                    : `Edit ${postKindLabel} scheduled for ${formattedWhen}`;
                 const cancelLabel = post.caption
                   ? `Cancel ${postKindLabel} scheduled for ${formattedWhen}: ${post.caption.slice(0, 30)}`
                   : `Cancel ${postKindLabel} scheduled for ${formattedWhen}`;
+                const liveIg = post.igMediaId
+                  ? igMediaById.get(post.igMediaId)
+                  : undefined;
+                const thumbUrl =
+                  post.status === 'published'
+                    ? liveIg?.thumbnail_url || liveIg?.media_url
+                    : post.mediaUrls?.[0];
                 return (
                   <ListItem
                     key={post.id}
                     startContent={
-                      <StatusDot
-                        variant={getStatusVariant(post.status)}
-                        label={STATUS_LABELS[post.status] ?? post.status}
-                      />
+                      <HStack gap={2} align="center">
+                        <StatusDot
+                          variant={getScheduledStatusDotVariant(post.status)}
+                          label={statusLabel}
+                        />
+                        <MediaThumb
+                          src={thumbUrl}
+                          mediaType={post.mediaType}
+                          sizeClassName="h-10 w-10"
+                        />
+                      </HStack>
                     }
                     label={
-                      <HStack gap={2} align="center">
+                      <HStack gap={2} align="center" wrap="wrap">
                         <Text weight="medium">{postKindLabel}</Text>
+                        {post.mediaType === 'CAROUSEL' &&
+                          (post.slideCount ?? post.mediaUrls?.length ?? 0) > 0 && (
+                            <Badge
+                              variant="neutral"
+                              label={formatSlideCountLabel(
+                                post.slideCount ?? post.mediaUrls?.length,
+                              )}
+                            />
+                          )}
                         <Text type="supporting" color="secondary">
-                          {STATUS_LABELS[post.status] ?? post.status}
+                          {statusLabel}
                         </Text>
+                        {post.linkedRules.map((lr) => (
+                          <Link
+                            key={lr.id}
+                            href={`/automations?edit=${encodeURIComponent(lr.id)}`}
+                          >
+                            <Badge
+                              variant={lr.isEnabled ? 'purple' : 'neutral'}
+                              icon={<Sparkles size={11} strokeWidth={1.5} />}
+                              label={
+                                lr.isEnabled
+                                  ? `Auto-DM: ${lr.name}`
+                                  : `Auto-DM: ${lr.name} (paused)`
+                              }
+                            />
+                          </Link>
+                        ))}
                       </HStack>
                     }
                     description={
@@ -691,7 +815,28 @@ export function SchedulerPage({
                             setPreviewTarget(post);
                           }}
                         />
-                        {post.status === 'scheduled' && (
+                        {(post.status === 'scheduled' ||
+                          post.status === 'publishing' ||
+                          post.status === 'draft') &&
+                          post.linkedRules.length === 0 && (
+                            <IconButton
+                              variant="ghost"
+                              size="sm"
+                              label={`Create automation for ${postKindLabel} scheduled for ${formattedWhen}`}
+                              icon={<Sparkles size={15} strokeWidth={1.5} />}
+                              href={`/automations?new=1&scheduledPostId=${encodeURIComponent(post.id)}`}
+                            />
+                          )}
+                        {canEditScheduledPost(post.status) && (
+                          <IconButton
+                            variant="ghost"
+                            size="sm"
+                            label={editLabel}
+                            icon={<Pencil size={15} strokeWidth={1.5} />}
+                            onClick={() => setEditTarget(post)}
+                          />
+                        )}
+                        {canEditScheduledPost(post.status) && (
                           <IconButton
                             variant="ghost"
                             size="sm"
@@ -727,13 +872,7 @@ export function SchedulerPage({
           <VStack gap={4} align="center">
             <DialogHeader
               title="Instagram preview"
-              subtitle={`${
-                previewTarget.mediaType === 'REELS'
-                  ? 'Instagram Reel'
-                  : previewTarget.mediaType === 'CAROUSEL'
-                    ? 'Carousel'
-                    : 'Feed Image'
-              } · ${STATUS_LABELS[previewTarget.status] ?? previewTarget.status} · ${new Date(
+              subtitle={`${formatPostKindLabel(previewTarget.mediaType)} · ${getScheduledStatusLabel(previewTarget.status)} · ${new Date(
                 previewTarget.scheduledAt,
               ).toLocaleString(undefined, {
                 dateStyle: 'medium',
@@ -772,6 +911,7 @@ export function SchedulerPage({
                 profilePicUrl={activeAccount?.profilePicUrl ?? null}
                 mediaType={previewTarget.mediaType}
                 mediaUrls={queuePreviewMediaUrls}
+                mediaKinds={queuePreviewMediaKinds}
                 caption={previewTarget.caption}
                 scheduledAtMs={previewTarget.scheduledAt}
                 status={previewTarget.status}
@@ -837,6 +977,13 @@ export function SchedulerPage({
               Remove this post from your publishing queue? Uploaded media will be
               deleted and will no longer publish.
             </Text>
+            {cancelTarget && cancelTarget.linkedRules.length > 0 && (
+              <Banner
+                status="warning"
+                title="Linked automations will be paused"
+                description={`${cancelTarget.linkedRules.map((lr) => lr.name).join(', ')} will be unlinked from this post and paused until you choose a new target.`}
+              />
+            )}
             {deleteError && (
               <Banner
                 status="error"
@@ -869,6 +1016,25 @@ export function SchedulerPage({
           </HStack>
         </VStack>
       </Dialog>
+
+      <EditScheduledPostDialog
+        post={editTarget}
+        me={me}
+        selectedAccountId={selectedAccountId}
+        rules={rulesData?.rules ?? []}
+        gridPosts={gridPosts}
+        isGridLoading={igMediaLoading}
+        onClose={() => setEditTarget(null)}
+        onSaved={(updated) => {
+          setStatusState({
+            kind: 'success',
+            text:
+              updated.status === 'scheduled' && editTarget?.status === 'failed'
+                ? 'Post updated and rescheduled in your queue.'
+                : 'Scheduled post updated.',
+          });
+        }}
+      />
     </VStack>
   );
 }

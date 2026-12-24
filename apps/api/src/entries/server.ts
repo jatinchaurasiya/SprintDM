@@ -13,6 +13,7 @@ import { assertRequiredSecrets } from '../lib/env-check.js';
 import { createSqliteDb } from '../db/index.js';
 import { runDailyMaintenanceCron } from '../services/meta-oauth.js';
 import { runDueScheduledPosts } from '../services/scheduler.js';
+import { runDueAutomationReminders } from '../services/automation.js';
 
 function loadConfig(): AppConfig {
   return {
@@ -80,6 +81,7 @@ worker.on('failed', (job, err) => {
 
 cron.schedule('* * * * *', () => {
   void runDueScheduledPosts(db, config, adapters);
+  void runDueAutomationReminders(db, config, adapters);
 });
 
 cron.schedule('0 2 * * *', () => {

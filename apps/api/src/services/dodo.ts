@@ -171,11 +171,14 @@ export async function handleDodoWebhook(
   }
 
   const accounts = await db
-    .select({ igUserId: igAccounts.igUserId })
+    .select({
+      igUserId: igAccounts.igUserId,
+      igAppScopedId: igAccounts.igAppScopedId,
+    })
     .from(igAccounts)
     .where(eq(igAccounts.userId, userId));
   for (const a of accounts) {
-    await invalidateAccountCache(adapters, a.igUserId);
+    await invalidateAccountCache(adapters, a.igUserId, a.igAppScopedId);
   }
 
   await markProcessed();

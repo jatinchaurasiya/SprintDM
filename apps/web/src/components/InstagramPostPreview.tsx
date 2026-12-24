@@ -45,6 +45,8 @@ export interface InstagramPostPreviewProps {
   profilePicUrl: string | null;
   mediaType: 'REELS' | 'IMAGE' | 'CAROUSEL';
   mediaUrls: string[];
+  /** Optional per-slide kind aligned with `mediaUrls` (needed for local blob: video slides). */
+  mediaKinds?: Array<'image' | 'video'>;
   fileName?: string;
   fileSizeBytes?: number;
   caption: string;
@@ -127,6 +129,17 @@ export function getSchedulerMediaWarning(
       }
       if (ratio > 1.92) {
         return `Aspect ratio is ${formatAspectRatioLabel(meta.width, meta.height)} (wider than 1.91:1). Instagram may reject or crop this feed image.`;
+      }
+    }
+    if (mediaType === 'CAROUSEL') {
+      if (ratio < 0.79) {
+        return `Cover slide ratio is ${formatAspectRatioLabel(meta.width, meta.height)} (taller than 4:5). Instagram crops carousel posts to between 4:5 and 1.91:1.`;
+      }
+      if (ratio > 1.92) {
+        return `Cover slide ratio is ${formatAspectRatioLabel(meta.width, meta.height)} (wider than 1.91:1). Instagram crops carousel posts to between 4:5 and 1.91:1.`;
+      }
+      if (typeof meta.durationSec === 'number' && meta.durationSec > 60) {
+        return `Carousel video is ${formatDuration(meta.durationSec)}. Meta Instagram carousel video slides allow up to 60 seconds.`;
       }
     }
     if (mediaType === 'REELS') {
@@ -329,6 +342,7 @@ export function InstagramPostPreview({
   profilePicUrl,
   mediaType,
   mediaUrls,
+  mediaKinds,
   fileName,
   fileSizeBytes,
   caption,
@@ -344,7 +358,16 @@ export function InstagramPostPreview({
   const { mode } = useThemeMode();
   const isDark = mode === 'dark';
 
-  const safeUrls = useMemo(() => mediaUrls.filter(isSafeMediaUrl), [mediaUrls]);
+  const mediaPairs = useMemo(
+    () =>
+      mediaUrls
+        .map((url, idx) => ({ url, kind: mediaKinds?.[idx] }))
+        .filter((entry): entry is { url: string; kind: 'image' | 'video' | undefined } =>
+          isSafeMediaUrl(entry.url),
+        ),
+    [mediaUrls, mediaKinds],
+  );
+  const safeUrls = useMemo(() => mediaPairs.map((p) => p.url), [mediaPairs]);
   const [carouselIdx, setCarouselIdx] = useState(0);
   const [liked, setLiked] = useState(false);
   const [saved, setSaved] = useState(false);
@@ -354,17 +377,32 @@ export function InstagramPostPreview({
   const [isMuted, setIsMuted] = useState(true);
   const [videoProgress, setVideoProgress] = useState(0);
   const [aspectRatio, setAspectRatio] = useState<number | null>(null);
+  const [slideOneAspectRatio, setSlideOneAspectRatio] = useState<number | null>(
+    null,
+  );
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const lastTapRef = useRef<number>(0);
 
   const clampedIdx =
     safeUrls.length > 0 ? Math.min(carouselIdx, safeUrls.length - 1) : 0;
-  const activeUrl = safeUrls[clampedIdx];
-  const activeIsVideo = Boolean(activeUrl && isVideoMediaUrl(activeUrl, mediaType));
+  const activePair = mediaPairs[clampedIdx];
+  const activeUrl = activePair?.url;
+  const activeIsVideo = Boolean(
+    activeUrl &&
+      (activePair?.kind
+        ? activePair.kind === 'video'
+        : isVideoMediaUrl(activeUrl, mediaType)),
+  );
 
   useEffect(() => {
-    setCarouselIdx(0);
-  }, [mediaUrls.length, mediaType]);
+    setCarouselIdx((curr) =>
+      mediaPairs.length > 0 ? Math.min(curr, mediaPairs.length - 1) : 0,
+    );
+  }, [mediaPairs.length, mediaType]);
+
+  useEffect(() => {
+    setSlideOneAspectRatio(null);
+  }, [mediaPairs[0]?.url, mediaType]);
 
   useEffect(() => {
     setMediaFailed(false);
@@ -448,7 +486,9 @@ export function InstagramPostPreview({
   function handleImgLoad(e: React.SyntheticEvent<HTMLImageElement>) {
     const { naturalWidth, naturalHeight } = e.currentTarget;
     if (naturalWidth > 0 && naturalHeight > 0) {
-      setAspectRatio(naturalWidth / naturalHeight);
+      const ratio = naturalWidth / naturalHeight;
+      setAspectRatio(ratio);
+      if (clampedIdx === 0) setSlideOneAspectRatio(ratio);
       onMediaMeta?.({ width: naturalWidth, height: naturalHeight });
     }
   }
@@ -456,7 +496,9 @@ export function InstagramPostPreview({
   function handleVideoMetadata(e: React.SyntheticEvent<HTMLVideoElement>) {
     const { videoWidth, videoHeight, duration } = e.currentTarget;
     if (videoWidth > 0 && videoHeight > 0) {
-      setAspectRatio(videoWidth / videoHeight);
+      const ratio = videoWidth / videoHeight;
+      setAspectRatio(ratio);
+      if (clampedIdx === 0) setSlideOneAspectRatio(ratio);
       onMediaMeta?.({
         width: videoWidth,
         height: videoHeight,
@@ -470,11 +512,13 @@ export function InstagramPostPreview({
     onMediaMeta?.(null);
   }
 
+  const effectiveFeedRatio =
+    mediaType === 'CAROUSEL' ? (slideOneAspectRatio ?? aspectRatio) : aspectRatio;
   const clampedFeedAspect =
     mediaType === 'REELS'
       ? '4 / 5'
-      : aspectRatio
-        ? String(Math.min(1.91, Math.max(0.8, aspectRatio)))
+      : effectiveFeedRatio
+        ? String(Math.min(1.91, Math.max(0.8, effectiveFeedRatio)))
         : '4 / 5';
 
   const placeholderText =
@@ -1228,7 +1272,7 @@ export function InstagramPostPreview({
 
               {safeUrls.length > 1 && (
                 <div aria-hidden="true" style={{ display: 'flex', gap: 3 }}>
-                  {safeUrls.slice(0, 6).map((_, idx) => (
+                  {safeUrls.slice(0, 10).map((_, idx) => (
                     <span
                       key={idx}
                       style={{
@@ -1578,25 +1622,41 @@ export function InstagramPostPreview({
                   </div>
                 )}
 
+              {/* Carousel Corner Badge in Grid */}
+              {mediaType === 'CAROUSEL' && (
                 <span
+                  aria-hidden="true"
                   style={{
                     position: 'absolute',
-                    left: 4,
-                    bottom: 4,
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: 2.5,
-                    padding: '2px 5px',
-                    borderRadius: 4,
-                    backgroundColor: 'rgba(82,31,230,0.92)',
+                    top: 5,
+                    right: 5,
                     color: '#FFFFFF',
-                    fontSize: 8.5,
-                    fontWeight: 600,
-                    letterSpacing: '0.01em',
+                    filter: 'drop-shadow(0 1px 2px rgba(0,0,0,0.65))',
                   }}
                 >
-                  <Clock size={8} strokeWidth={2.2} aria-hidden="true" />
-                  <span>{status === 'published' ? 'Live' : 'Next'}</span>
+                  <Layers size={11} strokeWidth={2} />
+                </span>
+              )}
+
+              <span
+                style={{
+                  position: 'absolute',
+                  left: 4,
+                  bottom: 4,
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 2.5,
+                  padding: '2px 5px',
+                  borderRadius: 4,
+                  backgroundColor: 'rgba(82,31,230,0.92)',
+                  color: '#FFFFFF',
+                  fontSize: 8.5,
+                  fontWeight: 600,
+                  letterSpacing: '0.01em',
+                }}
+              >
+                <Clock size={8} strokeWidth={2.2} aria-hidden="true" />
+                <span>{status === 'published' ? 'Live' : 'Next'}</span>
                 </span>
 
                 {mediaType === 'REELS' && (

@@ -1,4 +1,4 @@
-import { eq, and, lt, lte, isNull, sql } from 'drizzle-orm';
+import { eq, and, or, lt, lte, isNull, sql, inArray } from 'drizzle-orm';
 import {
   PLAN_POLICIES,
   META_PUBLIC_REPLY_HOURLY_SAFE_LIMIT,
@@ -22,12 +22,15 @@ import {
   dailyAnalytics,
   recentActivityLogs,
   processedEvents,
+  webhookEvents,
 } from '../db/schema.js';
 import { decryptSecret } from '../lib/crypto.js';
 import { safeJsonParse } from '../lib/db-errors.js';
 import {
   buildDmMessagePayload,
   checkUserFollowsCreator,
+  fetchCreatorMedia,
+  fetchMediaComments,
   fetchMediaDetails,
   MetaApiError,
   resolveGraphBaseUrl,
@@ -40,6 +43,7 @@ interface CachedAccountContext {
   igAccountId: string;
   userId: string;
   igUserId: string;
+  igAppScopedId: string | null;
   username: string;
   plan: PlanTier;
   tokenMode: 'instagram' | 'unified';
@@ -78,8 +82,35 @@ function monthKeyUtc(): string {
 export async function invalidateAccountCache(
   adapters: RuntimeAdapters,
   igUserId: string,
+  igAppScopedId?: string | null,
 ): Promise<void> {
   await adapters.cacheDelete(`acct_ctx:${igUserId}`);
+  if (igAppScopedId && igAppScopedId !== igUserId) {
+    await adapters.cacheDelete(`acct_ctx:${igAppScopedId}`);
+  }
+}
+
+async function recordWebhookOutcome(
+  db: AppDb,
+  params: {
+    igUserId?: string | null;
+    eventKind: string;
+    outcome: string;
+    detail?: string | null;
+  },
+): Promise<void> {
+  try {
+    await db.insert(webhookEvents).values({
+      id: crypto.randomUUID(),
+      igUserId: params.igUserId ?? null,
+      eventKind: params.eventKind,
+      outcome: params.outcome,
+      detail: params.detail ? params.detail.slice(0, 240) : null,
+      createdAt: Date.now(),
+    });
+  } catch (err) {
+    console.warn('[automation] Failed to write webhook_events row:', err);
+  }
 }
 
 async function getAccountContext(
@@ -98,7 +129,7 @@ async function getAccountContext(
       .where(eq(igAccounts.id, cached.igAccountId))
       .limit(1);
     if (!activeRow || activeRow.isActive !== 1) {
-      await adapters.cacheDelete(cacheKey);
+      await invalidateAccountCache(adapters, cached.igUserId, cached.igAppScopedId);
       return null;
     }
     return cached;
@@ -107,7 +138,15 @@ async function getAccountContext(
   const [acct] = await db
     .select()
     .from(igAccounts)
-    .where(and(eq(igAccounts.igUserId, igUserId), eq(igAccounts.isActive, 1)))
+    .where(
+      and(
+        or(
+          eq(igAccounts.igUserId, igUserId),
+          eq(igAccounts.igAppScopedId, igUserId),
+        ),
+        eq(igAccounts.isActive, 1),
+      ),
+    )
     .limit(1);
   if (!acct) return null;
 
@@ -176,10 +215,13 @@ async function getAccountContext(
     }
   }
 
+  parsedRules.sort((a, b) => b.createdAt - a.createdAt);
+
   const ctx: CachedAccountContext = {
     igAccountId: acct.id,
     userId: user.id,
     igUserId: acct.igUserId,
+    igAppScopedId: acct.igAppScopedId ?? null,
     username: acct.username,
     plan: user.plan,
     tokenMode: acct.tokenMode,
@@ -266,7 +308,9 @@ function formatMetaErrorForCreator(err: unknown): string {
 async function handleMetaFailure(
   db: AppDb,
   adapters: RuntimeAdapters,
-  ctx: Pick<CachedAccountContext, 'igAccountId' | 'igUserId' | 'username'>,
+  ctx: Pick<CachedAccountContext, 'igAccountId' | 'igUserId' | 'username'> & {
+    igAppScopedId?: string | null;
+  },
   err: unknown,
 ): Promise<string> {
   if (err instanceof MetaApiError && err.isTokenInvalid) {
@@ -274,7 +318,7 @@ async function handleMetaFailure(
       .update(igAccounts)
       .set({ isActive: 0 })
       .where(eq(igAccounts.id, ctx.igAccountId));
-    await invalidateAccountCache(adapters, ctx.igUserId);
+    await invalidateAccountCache(adapters, ctx.igUserId, ctx.igAppScopedId);
     console.error(
       `[automation] Instagram token invalid (code 190) for @${ctx.username} (${ctx.igUserId}); account deactivated. Reconnect Instagram to resume.`,
     );
@@ -407,23 +451,56 @@ async function dispatchTrackedRuleDm(params: {
   }
 
   const payload = buildDmMessagePayload(body, effectiveButtons);
-  const res = params.commentId
-    ? await sendPrivateReplyToComment(
+  let res: { message_id?: string; recipient_id?: string };
+  if (params.commentId) {
+    try {
+      res = await sendPrivateReplyToComment(
         ctx.igUserId,
         params.commentId,
         payload,
         token,
         config.metaGraphVersion,
         graphBaseUrl,
-      )
-    : await sendDirectMessage(
-        ctx.igUserId,
-        params.recipientIgsid!,
-        payload,
-        token,
-        config.metaGraphVersion,
-        graphBaseUrl,
       );
+    } catch (err) {
+      // Some Instagram Login accounts/versions reject structured template
+      // attachments on comment_id Private Replies with HTTP 400. Fall back
+      // to plain text with clickable URLs so the DM still delivers.
+      if (
+        'attachment' in payload &&
+        err instanceof MetaApiError &&
+        err.status === 400 &&
+        !err.isTokenInvalid &&
+        !err.isRateLimited &&
+        !err.isDmAccessDisabled
+      ) {
+        const fallbackLinks = effectiveButtons
+          .slice(0, 3)
+          .map((b) => `👉 ${b.title}: ${b.url}`)
+          .join('\n');
+        const fallbackText = fallbackLinks ? `${body}\n\n${fallbackLinks}` : body;
+        res = await sendPrivateReplyToComment(
+          ctx.igUserId,
+          params.commentId,
+          { text: fallbackText },
+          token,
+          config.metaGraphVersion,
+          graphBaseUrl,
+        );
+      } else {
+        throw err;
+      }
+    }
+  } else {
+    res = await sendDirectMessage(
+      ctx.igUserId,
+      params.recipientIgsid!,
+      payload,
+      token,
+      config.metaGraphVersion,
+      graphBaseUrl,
+    );
+  }
 
   if (deliveryId) {
     const resolvedRecipient = params.recipientIgsid ?? res?.recipient_id ?? null;
@@ -520,7 +597,24 @@ export async function processCommentEvent(
   if (event.commenterId === event.igUserId) return;
 
   const ctx = await getAccountContext(db, adapters, event.igUserId);
-  if (!ctx) return;
+  if (!ctx) {
+    console.warn(
+      `[automation] No active ig_account for webhook entry ${event.igUserId} (comment ${event.commentId}, media ${event.mediaId})`,
+    );
+    await recordWebhookOutcome(db, {
+      igUserId: event.igUserId,
+      eventKind: 'comment',
+      outcome: 'unknown_account',
+      detail: `comment=${event.commentId} media=${event.mediaId}`,
+    });
+    return;
+  }
+  if (
+    event.commenterId === ctx.igUserId ||
+    (ctx.igAppScopedId && event.commenterId === ctx.igAppScopedId)
+  ) {
+    return;
+  }
 
   const graphBaseUrl = resolveGraphBaseUrl(config, ctx.tokenMode);
   let cachedToken: string | null = null;
@@ -533,13 +627,20 @@ export async function processCommentEvent(
     return cachedToken;
   };
 
-  // 1. Prefer post-specific (or already-bound next_media) rules matching event.mediaId
+  // 1. Prefer post-specific rules first, then already-bound next_media rules (newest first)
   const commentRules = ctx.rules.filter((r) => r.triggerType === 'comment');
-  const specificMatch = commentRules.find(
-    (r) =>
-      r.mediaId === event.mediaId &&
-      matchesRuleText(event.text, r.matchType, r.keywords),
-  );
+  const specificMatch =
+    commentRules.find(
+      (r) =>
+        r.targetScope === 'specific_media' &&
+        r.mediaId === event.mediaId &&
+        matchesRuleText(event.text, r.matchType, r.keywords),
+    ) ??
+    commentRules.find(
+      (r) =>
+        r.mediaId === event.mediaId &&
+        matchesRuleText(event.text, r.matchType, r.keywords),
+    );
 
   // 2. Check armed "Next post or Reel" rules if mediaId was published after rule creation
   let nextMatch: CachedAccountContext['rules'][number] | undefined;
@@ -609,12 +710,12 @@ export async function processCommentEvent(
 
           if (claimedRows.length === 1) {
             candidate.mediaId = event.mediaId;
-            await invalidateAccountCache(adapters, ctx.igUserId);
+            await invalidateAccountCache(adapters, ctx.igUserId, ctx.igAppScopedId);
             nextMatch = candidate;
             break;
           }
           // Lost claim race against another upload — invalidate stale context cache
-          await invalidateAccountCache(adapters, ctx.igUserId);
+          await invalidateAccountCache(adapters, ctx.igUserId, ctx.igAppScopedId);
         }
       }
     }
@@ -632,8 +733,16 @@ export async function processCommentEvent(
       : undefined;
 
   const rule = specificMatch ?? nextMatch ?? globalMatch;
-  // Drop non-matching comments immediately without DB writes
-  if (!rule) return;
+  // Drop non-matching comments immediately without analytics/activity writes
+  if (!rule) {
+    await recordWebhookOutcome(db, {
+      igUserId: ctx.igUserId,
+      eventKind: 'comment',
+      outcome: 'no_rule_match',
+      detail: `media=${event.mediaId} activeCommentRules=${commentRules.length}`,
+    });
+    return;
+  }
 
   // Decrypt before claiming dedup: a corrupt token/key must not burn the
   // idempotency key (the event would be lost with no retry possible).
@@ -745,29 +854,70 @@ export async function processCommentEvent(
         status: 'waiting_email',
       });
     } else if (rule.requireFollowGate && PLAN_POLICIES[ctx.plan].allowFollowGate) {
-      await sendPrivateReplyToComment(
-        ctx.igUserId,
-        event.commentId,
-        {
-          attachment: {
-            type: 'template',
-            payload: {
-              template_type: 'button',
-              text: rule.followGatePrompt,
-              buttons: [
-                {
-                  type: 'postback',
-                  title: 'Verify & Unlock',
-                  payload: `FOLLOW_GATE:${rule.id}:${event.commentId}`,
-                },
-              ],
+      const followGatePayload = `FOLLOW_GATE:${rule.id}:${event.commentId}`;
+      try {
+        await sendPrivateReplyToComment(
+          ctx.igUserId,
+          event.commentId,
+          {
+            attachment: {
+              type: 'template',
+              payload: {
+                template_type: 'button',
+                text: rule.followGatePrompt,
+                buttons: [
+                  {
+                    type: 'postback',
+                    title: 'Verify & Unlock',
+                    payload: followGatePayload,
+                  },
+                ],
+              },
             },
           },
-        },
-        token,
-        config.metaGraphVersion,
-        graphBaseUrl,
-      );
+          token,
+          config.metaGraphVersion,
+          graphBaseUrl,
+        );
+      } catch (fgErr) {
+        if (
+          fgErr instanceof MetaApiError &&
+          fgErr.status === 400 &&
+          !fgErr.isTokenInvalid &&
+          !fgErr.isRateLimited &&
+          !fgErr.isDmAccessDisabled
+        ) {
+          await sendPrivateReplyToComment(
+            ctx.igUserId,
+            event.commentId,
+            {
+              attachment: {
+                type: 'template',
+                payload: {
+                  template_type: 'generic',
+                  elements: [
+                    {
+                      title: rule.followGatePrompt.slice(0, 80),
+                      buttons: [
+                        {
+                          type: 'postback',
+                          title: 'Verify & Unlock',
+                          payload: followGatePayload,
+                        },
+                      ],
+                    },
+                  ],
+                },
+              },
+            },
+            token,
+            config.metaGraphVersion,
+            graphBaseUrl,
+          );
+        } else {
+          throw fgErr;
+        }
+      }
 
       await recordAnalyticsRollup(db, {
         userId: ctx.userId,
@@ -859,7 +1009,15 @@ export async function processFollowGatePostback(
   if (!ruleId) return;
 
   const ctx = await getAccountContext(db, adapters, event.igUserId);
-  if (!ctx) return;
+  if (!ctx) {
+    await recordWebhookOutcome(db, {
+      igUserId: event.igUserId,
+      eventKind: 'postback',
+      outcome: 'unknown_account',
+      detail: `mid=${event.mid}`,
+    });
+    return;
+  }
 
   const rule = ctx.rules.find((r) => r.id === ruleId);
   if (!rule) return;
@@ -1049,7 +1207,21 @@ export async function processMessagingTextEvent(
   if (event.senderIgsid === event.igUserId) return;
 
   const ctx = await getAccountContext(db, adapters, event.igUserId);
-  if (!ctx) return;
+  if (!ctx) {
+    await recordWebhookOutcome(db, {
+      igUserId: event.igUserId,
+      eventKind: event.isStoryReply ? 'story_reply' : 'dm',
+      outcome: 'unknown_account',
+      detail: `mid=${event.mid}`,
+    });
+    return;
+  }
+  if (
+    event.senderIgsid === ctx.igUserId ||
+    (ctx.igAppScopedId && event.senderIgsid === ctx.igAppScopedId)
+  ) {
+    return;
+  }
 
   // Step 0: Check active email-capture conversation for non-story DM replies
   if (!event.isStoryReply) {
@@ -1661,4 +1833,191 @@ export async function runDueAutomationReminders(
   }
 
   return { sent };
+}
+
+export interface CommentSyncResult {
+  mediaChecked: number;
+  commentsFound: number;
+  alreadyProcessed: number;
+  matched: number;
+  dispatched: number;
+  failed: number;
+  missingSender: number;
+  errors: string[];
+}
+
+/**
+ * Scan recent comments on targeted media via the Graph API and process any
+ * missed comments from the last 7 days (Meta's Private Reply window) through
+ * the standard idempotent `processCommentEvent` pipeline.
+ */
+export async function syncRecentCommentsForAccount(
+  db: AppDb,
+  config: AppConfig,
+  adapters: RuntimeAdapters,
+  acct: typeof igAccounts.$inferSelect,
+): Promise<CommentSyncResult> {
+  const result: CommentSyncResult = {
+    mediaChecked: 0,
+    commentsFound: 0,
+    alreadyProcessed: 0,
+    matched: 0,
+    dispatched: 0,
+    failed: 0,
+    missingSender: 0,
+    errors: [],
+  };
+
+  if (acct.isActive !== 1) {
+    result.errors.push('Instagram account is inactive. Reconnect Instagram first.');
+    return result;
+  }
+
+  await invalidateAccountCache(adapters, acct.igUserId, acct.igAppScopedId);
+  const ctx = await getAccountContext(db, adapters, acct.igUserId);
+  if (!ctx) {
+    result.errors.push('Unable to load automation context for this account.');
+    return result;
+  }
+
+  const commentRules = ctx.rules.filter((r) => r.triggerType === 'comment');
+  if (commentRules.length === 0) {
+    return result;
+  }
+
+  const token = await decryptSecret(
+    acct.accessTokenEncrypted,
+    config.tokenEncryptionKey,
+  );
+  const graphBaseUrl = resolveGraphBaseUrl(config, acct.tokenMode);
+
+  const targetMediaIds = new Set<string>();
+  for (const r of commentRules) {
+    if (r.mediaId) targetMediaIds.add(r.mediaId);
+  }
+
+  const needsRecentMediaLookup = commentRules.some(
+    (r) =>
+      (r.targetScope === 'all_media' && r.mediaId === null) ||
+      (r.targetScope === 'next_media' && r.mediaId === null),
+  );
+  if (needsRecentMediaLookup) {
+    try {
+      const recentMedia = await fetchCreatorMedia(
+        acct.igUserId,
+        token,
+        10,
+        config.metaGraphVersion,
+        graphBaseUrl,
+      );
+      for (const m of recentMedia) {
+        if (m.id) targetMediaIds.add(m.id);
+      }
+    } catch (err) {
+      result.errors.push(
+        err instanceof Error ? err.message : 'Failed to list recent media',
+      );
+    }
+  }
+
+  const mediaToScan = Array.from(targetMediaIds).slice(0, 10);
+  const sevenDaysAgoMs = Date.now() - 7 * 24 * 60 * 60 * 1000;
+
+  for (const mediaId of mediaToScan) {
+    result.mediaChecked += 1;
+    let comments;
+    try {
+      comments = await fetchMediaComments(
+        mediaId,
+        token,
+        25,
+        config.metaGraphVersion,
+        graphBaseUrl,
+      );
+    } catch (err) {
+      const msg = await handleMetaFailure(db, adapters, ctx, err);
+      result.errors.push(`Media ${mediaId}: ${msg}`);
+      continue;
+    }
+
+    const candidates = comments.filter((c) => {
+      if (!c.id) return false;
+      const ts = c.timestamp ? Date.parse(c.timestamp) : NaN;
+      if (Number.isFinite(ts) && ts < sevenDaysAgoMs) return false;
+      return true;
+    });
+    result.commentsFound += candidates.length;
+
+    if (candidates.length === 0) continue;
+
+    const eventKeys = candidates.map((c) => `meta:comment:${c.id}`);
+    const existingRows = await db
+      .select({ eventKey: processedEvents.eventKey })
+      .from(processedEvents)
+      .where(inArray(processedEvents.eventKey, eventKeys));
+    const existingSet = new Set(existingRows.map((r) => r.eventKey));
+
+    for (const c of candidates) {
+      const key = `meta:comment:${c.id}`;
+      if (existingSet.has(key)) {
+        result.alreadyProcessed += 1;
+        continue;
+      }
+
+      const commenterUsername = c.from?.username ?? c.username;
+      const rawCommenterId = c.from?.id ? String(c.from.id) : '';
+      if (
+        rawCommenterId === acct.igUserId ||
+        (acct.igAppScopedId && rawCommenterId === acct.igAppScopedId) ||
+        (commenterUsername &&
+          commenterUsername.toLowerCase() === acct.username.toLowerCase())
+      ) {
+        continue;
+      }
+
+      if (!rawCommenterId && !commenterUsername) {
+        result.missingSender += 1;
+        continue;
+      }
+
+      const commenterId = rawCommenterId || `username:${commenterUsername}`;
+      const beforeSyncTs = Date.now();
+      await processCommentEvent(db, config, adapters, {
+        igUserId: acct.igUserId,
+        commentId: String(c.id),
+        mediaId,
+        commenterId,
+        commenterUsername,
+        text: c.text ?? '',
+      });
+
+      const [nowClaimed] = await db
+        .select({ eventKey: processedEvents.eventKey })
+        .from(processedEvents)
+        .where(eq(processedEvents.eventKey, key))
+        .limit(1);
+      if (nowClaimed) {
+        result.matched += 1;
+        const recentErrRows = await db
+          .select({ status: recentActivityLogs.status, errorDetail: recentActivityLogs.errorDetail })
+          .from(recentActivityLogs)
+          .where(
+            and(
+              eq(recentActivityLogs.igAccountId, acct.id),
+              sql`${recentActivityLogs.createdAt} >= ${beforeSyncTs}`,
+            ),
+          )
+          .limit(5);
+        const failedLog = recentErrRows.find((r) => r.status === 'failed');
+        if (failedLog) {
+          result.failed += 1;
+          if (failedLog.errorDetail) result.errors.push(failedLog.errorDetail);
+        } else {
+          result.dispatched += 1;
+        }
+      }
+    }
+  }
+
+  return result;
 }

@@ -35,6 +35,10 @@ export class MetaApiError extends Error {
   get isTokenInvalid(): boolean {
     return this.code === 190;
   }
+
+  get isDmAccessDisabled(): boolean {
+    return this.message.includes('disabled access to Instagram Direct Messaging');
+  }
 }
 
 async function metaFetch<T>(url: string, init?: RequestInit): Promise<T> {
@@ -56,6 +60,10 @@ async function metaFetch<T>(url: string, init?: RequestInit): Promise<T> {
   return data;
 }
 
+export type MetaTemplateButton =
+  | { type: 'web_url'; url: string; title: string }
+  | { type: 'postback'; title: string; payload: string };
+
 export type MetaMessagePayload =
   | { text: string }
   | {
@@ -66,17 +74,13 @@ export type MetaMessagePayload =
               template_type: 'generic';
               elements: Array<{
                 title: string;
-                buttons: Array<{ type: 'web_url'; url: string; title: string }>;
+                buttons: MetaTemplateButton[];
               }>;
             }
           | {
               template_type: 'button';
               text: string;
-              buttons: Array<{
-                type: 'postback';
-                title: string;
-                payload: string;
-              }>;
+              buttons: MetaTemplateButton[];
             };
       };
     };
@@ -280,6 +284,117 @@ export async function publishMediaContainer(
     },
     body: JSON.stringify({ creation_id: creationId }),
   });
+}
+
+export interface IgCommentItem {
+  id: string;
+  text?: string;
+  timestamp?: string;
+  username?: string;
+  from?: { id?: string; username?: string };
+}
+
+export async function fetchMediaComments(
+  mediaId: string,
+  accessToken: string,
+  limit = 25,
+  version = META_GRAPH_VERSION,
+  graphBaseUrl = 'https://graph.instagram.com',
+): Promise<IgCommentItem[]> {
+  const baseUrl =
+    `${graphBaseUrl}/${version}/${encodeURIComponent(mediaId)}/comments` +
+    `?limit=${limit}&access_token=${encodeURIComponent(accessToken)}`;
+
+  try {
+    const res = await metaFetch<{ data?: IgCommentItem[] }>(
+      `${baseUrl}&fields=${encodeURIComponent('id,text,timestamp,from{id,username}')}`,
+    );
+    return res.data ?? [];
+  } catch (err) {
+    if (err instanceof MetaApiError && err.status === 400 && !err.isTokenInvalid) {
+      const res = await metaFetch<{ data?: IgCommentItem[] }>(
+        `${baseUrl}&fields=${encodeURIComponent('id,text,timestamp')}`,
+      );
+      return res.data ?? [];
+    }
+    throw err;
+  }
+}
+
+export async function fetchInstagramProfile(
+  accessToken: string,
+  version = META_GRAPH_VERSION,
+  graphBaseUrl = 'https://graph.instagram.com',
+): Promise<{
+  id?: string;
+  user_id?: string;
+  username?: string;
+  account_type?: string;
+  profile_picture_url?: string;
+}> {
+  const url =
+    `${graphBaseUrl}/${version}/me` +
+    `?fields=id,user_id,username,account_type,profile_picture_url` +
+    `&access_token=${encodeURIComponent(accessToken)}`;
+  const raw = await metaFetch<{
+    id?: string;
+    user_id?: string;
+    username?: string;
+    account_type?: string;
+    profile_picture_url?: string;
+    data?: Array<{
+      id?: string;
+      user_id?: string;
+      username?: string;
+      account_type?: string;
+      profile_picture_url?: string;
+    }>;
+  }>(url);
+  return raw.data?.[0] ?? raw;
+}
+
+export async function subscribeAccountWebhooks(
+  igUserId: string,
+  accessToken: string,
+  version = META_GRAPH_VERSION,
+  graphBaseUrl = 'https://graph.instagram.com',
+): Promise<{ subscribedFields: string[] }> {
+  const desiredFields = ['comments', 'messages', 'messaging_postbacks'];
+  const fallbackFields = ['comments', 'messages'];
+
+  const postFields = async (fields: string[]) => {
+    const url =
+      `${graphBaseUrl}/${version}/${encodeURIComponent(igUserId)}/subscribed_apps` +
+      `?subscribed_fields=${encodeURIComponent(fields.join(','))}` +
+      `&access_token=${encodeURIComponent(accessToken)}`;
+    return metaFetch<{ success?: boolean }>(url, { method: 'POST' });
+  };
+
+  try {
+    await postFields(desiredFields);
+    return { subscribedFields: desiredFields };
+  } catch (err) {
+    if (err instanceof MetaApiError && err.status === 400 && !err.isTokenInvalid) {
+      await postFields(fallbackFields);
+      return { subscribedFields: fallbackFields };
+    }
+    throw err;
+  }
+}
+
+export async function fetchAccountWebhookSubscriptions(
+  igUserId: string,
+  accessToken: string,
+  version = META_GRAPH_VERSION,
+  graphBaseUrl = 'https://graph.instagram.com',
+): Promise<Array<{ id?: string; subscribed_fields?: string[] }>> {
+  const url =
+    `${graphBaseUrl}/${version}/${encodeURIComponent(igUserId)}/subscribed_apps` +
+    `?access_token=${encodeURIComponent(accessToken)}`;
+  const res = await metaFetch<{
+    data?: Array<{ id?: string; subscribed_fields?: string[] }>;
+  }>(url);
+  return res.data ?? [];
 }
 
 export async function unsubscribeApp(

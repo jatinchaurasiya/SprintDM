@@ -8,10 +8,12 @@ import { createApp } from '../app.js';
 import { encryptSecret } from '../lib/crypto.js';
 import { signJwt } from '../lib/jwt.js';
 import {
+  matchesRuleText,
   processCommentEvent,
   processFollowGatePostback,
   processMessagingTextEvent,
   runDueAutomationReminders,
+  syncRecentCommentsForAccount,
 } from '../services/automation.js';
 import { completeInstagramOAuth } from '../services/meta-oauth.js';
 import { eq } from 'drizzle-orm';
@@ -793,5 +795,167 @@ describe('automation engine integration', () => {
     expect(reminderCallBody.message.attachment.payload.elements[0].title).toContain(
       'Still want the guide?',
     );
+  });
+
+  it('verifies webhooks signed with instagramAppSecret and logs invalid signatures', async () => {
+    const enqueued: QueueJob[] = [];
+    const customAdapters: RuntimeAdapters = {
+      ...adapters,
+      async enqueue(job) {
+        enqueued.push(job);
+      },
+    };
+    const app = createApp(() => ({
+      getDb: () => db,
+      getConfig: () => config,
+      getAdapters: () => customAdapters,
+    }));
+
+    const body = JSON.stringify({
+      object: 'instagram',
+      entry: [
+        {
+          id: 'ig_999',
+          changes: [
+            {
+              field: 'comments',
+              value: {
+                id: 'c_ig_secret_1',
+                text: 'guide',
+                from: { id: 'fan_ig_1', username: 'fan_ig' },
+                media: { id: 'media_1' },
+              },
+            },
+          ],
+        },
+      ],
+    });
+
+    const sign = async (secret: string) => {
+      const key = await crypto.subtle.importKey(
+        'raw',
+        new TextEncoder().encode(secret),
+        { name: 'HMAC', hash: 'SHA-256' },
+        false,
+        ['sign'],
+      );
+      const sig = await crypto.subtle.sign(
+        'HMAC',
+        key,
+        new TextEncoder().encode(body),
+      );
+      return (
+        'sha256=' +
+        Array.from(new Uint8Array(sig))
+          .map((b) => b.toString(16).padStart(2, '0'))
+          .join('')
+      );
+    };
+
+    const badRes = await app.request('/webhooks/meta', {
+      method: 'POST',
+      headers: { 'x-hub-signature-256': 'sha256=deadbeef' },
+      body,
+    });
+    expect(badRes.status).toBe(401);
+
+    const igSig = await sign(config.instagramAppSecret);
+    const okRes = await app.request('/webhooks/meta', {
+      method: 'POST',
+      headers: { 'x-hub-signature-256': igSig },
+      body,
+    });
+    expect(okRes.status).toBe(200);
+    expect(enqueued).toHaveLength(1);
+
+    const whLogs = await db.select().from(schema.webhookEvents);
+    expect(whLogs.some((w) => w.outcome === 'invalid_signature')).toBe(true);
+    expect(whLogs.some((w) => w.outcome === 'enqueued')).toBe(true);
+  });
+
+  it('matches igAppScopedId, falls back to plain-text on 400 template rejection, and ignores empty keywords', async () => {
+    expect(matchesRuleText('hello world', 'contains', [''])).toBe(false);
+    await seedUserAndRule({ plan: 'free' });
+    await db
+      .update(schema.igAccounts)
+      .set({ igAppScopedId: 'app_scoped_999' })
+      .where(eq(schema.igAccounts.id, 'acct_1'));
+
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      // 1. Public reply
+      .mockResolvedValueOnce(new Response(JSON.stringify({ id: 'pub_fb_1' }), { status: 200 }))
+      // 2. Private reply generic template rejected with 400
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({ error: { code: 100, message: 'Template unsupported for comment_id' } }),
+          { status: 400 },
+        ),
+      )
+      // 3. Fallback plain-text private reply succeeds
+      .mockResolvedValueOnce(new Response(JSON.stringify({ message_id: 'dm_txt_1' }), { status: 200 }));
+
+    // Self-comment using igAppScopedId must be ignored
+    await processCommentEvent(db, config, adapters, {
+      igUserId: 'app_scoped_999',
+      commentId: 'c_self_scoped',
+      mediaId: 'media_1',
+      commenterId: 'app_scoped_999',
+      text: 'guide',
+    });
+    expect(fetchSpy).not.toHaveBeenCalled();
+
+    // Real commenter arriving with entry.id = igAppScopedId matches and falls back cleanly
+    await processCommentEvent(db, config, adapters, {
+      igUserId: 'app_scoped_999',
+      commentId: 'c_scoped_real',
+      mediaId: 'media_1',
+      commenterId: 'fan_real_1',
+      commenterUsername: 'fan_real',
+      text: 'guide please',
+    });
+
+    expect(fetchSpy).toHaveBeenCalledTimes(3);
+    const fallbackBody = JSON.parse(fetchSpy.mock.calls[2]![1]?.body as string);
+    expect(fallbackBody.recipient.comment_id).toBe('c_scoped_real');
+    expect(fallbackBody.message.text).toContain('https://sprintdm.site/guide');
+  });
+
+  it('syncs missed comments on targeted media while skipping creator and processed comments', async () => {
+    await seedUserAndRule({ plan: 'free' });
+    await db.insert(schema.processedEvents).values({
+      eventKey: 'meta:comment:c_already_done',
+      createdAt: Date.now(),
+    });
+
+    const [acct] = await db.select().from(schema.igAccounts);
+    const nowIso = new Date().toISOString();
+
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      // 1. GET /media_1/comments
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            data: [
+              { id: 'c_already_done', text: 'guide', timestamp: nowIso, from: { id: 'fan_old', username: 'fan_old' } },
+              { id: 'c_creator', text: 'guide', timestamp: nowIso, from: { id: 'ig_999', username: 'creator_handle' } },
+              { id: 'c_missed_1', text: 'send guide', timestamp: nowIso, from: { id: 'fan_new', username: 'fan_new' } },
+            ],
+          }),
+          { status: 200 },
+        ),
+      )
+      // 2. Public reply + 3. Private DM for c_missed_1
+      .mockResolvedValueOnce(new Response(JSON.stringify({ id: 'pub_sync_1' }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ message_id: 'dm_sync_1' }), { status: 200 }));
+
+    const syncRes = await syncRecentCommentsForAccount(db, config, adapters, acct!);
+    expect(syncRes.mediaChecked).toBe(1);
+    expect(syncRes.commentsFound).toBe(3);
+    expect(syncRes.alreadyProcessed).toBe(1);
+    expect(syncRes.dispatched).toBe(1);
+    expect(syncRes.failed).toBe(0);
+    expect(fetchSpy).toHaveBeenCalledTimes(3);
   });
 });

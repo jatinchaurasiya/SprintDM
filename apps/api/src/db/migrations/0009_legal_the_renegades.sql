@@ -1,0 +1,1 @@
+ALTER TABLE `scheduled_posts` ADD `meta_child_ids_json` text;

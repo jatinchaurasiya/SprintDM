@@ -1,5 +1,5 @@
 import { Hono, type Context } from 'hono';
-import { sql, eq } from 'drizzle-orm';
+import { sql, eq, or } from 'drizzle-orm';
 import type { HonoVariables } from '../adapters/types.js';
 import { igAccounts } from '../db/schema.js';
 import { verifyAndParseMetaSignedRequest } from '../lib/crypto.js';
@@ -115,14 +115,18 @@ async function handleMetaSignedDeletion(
     typeof formData.signed_request === 'string' ? formData.signed_request : '';
   const config = c.get('config');
 
-  if (!config.metaAppSecret) {
+  const secrets = [config.metaAppSecret, config.instagramAppSecret].filter(
+    (s) => s.length > 0,
+  );
+  if (secrets.length === 0) {
     return { error: 'Server misconfigured' as const, status: 500 as const };
   }
 
-  const parsed = await verifyAndParseMetaSignedRequest(
-    signedRequest,
-    config.metaAppSecret,
-  );
+  let parsed: { user_id?: string } | null = null;
+  for (const secret of secrets) {
+    parsed = await verifyAndParseMetaSignedRequest(signedRequest, secret);
+    if (parsed?.user_id) break;
+  }
   if (!parsed || !parsed.user_id) {
     return { error: 'Invalid signed_request' as const, status: 400 as const };
   }
@@ -134,7 +138,12 @@ async function handleMetaSignedDeletion(
   const matchingAccounts = await db
     .select()
     .from(igAccounts)
-    .where(eq(igAccounts.igUserId, igUserId));
+    .where(
+      or(
+        eq(igAccounts.igUserId, igUserId),
+        eq(igAccounts.igAppScopedId, igUserId),
+      ),
+    );
 
   for (const acct of matchingAccounts) {
     await deleteInstagramAccountData(db, config, adapters, acct, {
@@ -151,9 +160,9 @@ healthRoutes.post('/webhooks/meta/data-deletion', async (c) => {
     return c.json({ error: result.error }, result.status);
   }
   const confirmationCode = `del_${crypto.randomUUID().slice(0, 12)}`;
-  const siteUrl = c.get('config').siteUrl.replace(/\/$/, '');
+  const apiUrl = c.get('config').apiUrl.replace(/\/$/, '');
   return c.json({
-    url: `${siteUrl}/deletion-status?code=${confirmationCode}`,
+    url: `${apiUrl}/deletion-status?code=${confirmationCode}`,
     confirmation_code: confirmationCode,
   });
 });

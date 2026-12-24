@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import {
   decryptSecret,
   encryptSecret,
@@ -8,7 +8,10 @@ import {
   verifyPassword,
 } from '../lib/crypto.js';
 import { signJwt, signOAuthState, verifyJwt, verifyOAuthState } from '../lib/jwt.js';
-import { buildInstagramAuthUrl } from '../services/meta-oauth.js';
+import {
+  buildInstagramAuthUrl,
+  completeInstagramOAuth,
+} from '../services/meta-oauth.js';
 import { resolveGraphBaseUrl } from '../services/meta-graph.js';
 
 const TEST_AES_KEY = 'MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=';
@@ -132,10 +135,45 @@ describe('crypto & jwt helpers', () => {
     expect(parsed.origin).toBe('https://www.instagram.com');
     expect(parsed.pathname).toBe('/oauth/authorize');
     expect(parsed.searchParams.get('client_id')).toBe('ig_client_id_999');
-    expect(parsed.searchParams.get('force_reauth')).toBe('true');
+    expect(parsed.searchParams.get('force_reauth')).toBeNull();
     expect(parsed.searchParams.get('redirect_uri')).toBe(
       'https://api.sprintdm.site/api/ig/callback',
     );
+    const forcedUrl = new URL(
+      buildInstagramAuthUrl(
+        {
+          runtimeTarget: 'cloudflare',
+          siteUrl: 'https://sprintdm.site',
+          appUrl: 'https://app.sprintdm.site',
+          apiUrl: 'https://api.sprintdm.site',
+          jwtSecret: 'jwt_sec',
+          tokenEncryptionKey: TEST_AES_KEY,
+          instagramAppId: 'ig_client_id_999',
+          instagramAppSecret: 'ig_sec_111',
+          metaAppId: 'meta_parent_id',
+          metaAppSecret: 'meta_parent_sec',
+          metaLoginConfigId: '',
+          metaWebhookVerifyToken: 'vt',
+          metaOauthRedirectUri: 'https://api.sprintdm.site/api/ig/callback',
+          metaGraphVersion: 'v21.0',
+          r2AccountId: '',
+          r2AccessKeyId: '',
+          r2SecretAccessKey: '',
+          r2BucketName: '',
+          r2PublicBaseUrl: '',
+          dodoApiKey: '',
+          dodoWebhookSecret: '',
+          dodoProductIdLifetime: '',
+          dodoCheckoutUrl: '',
+          googleClientId: '',
+          googleClientSecret: '',
+          googleRedirectUri: '',
+        },
+        state,
+        { forceReauth: true },
+      ),
+    );
+    expect(forcedUrl.searchParams.get('force_reauth')).toBe('true');
     expect(resolveGraphBaseUrl({ metaLoginConfigId: '' })).toBe(
       'https://graph.instagram.com',
     );
@@ -190,5 +228,63 @@ describe('crypto & jwt helpers', () => {
     expect(hash.startsWith('pbkdf2_sha256$')).toBe(true);
     expect(await verifyPassword('CreatorPass123!', hash)).toBe(true);
     expect(await verifyPassword('WrongPass', hash)).toBe(false);
+  });
+
+  it('surfaces readable errors when Instagram token endpoint returns HTML or 302', async () => {
+    const baseConfig = {
+      runtimeTarget: 'cloudflare' as const,
+      siteUrl: 'https://sprintdm.site',
+      appUrl: 'https://app.sprintdm.site',
+      apiUrl: 'https://api.sprintdm.site',
+      jwtSecret: 'jwt_sec',
+      tokenEncryptionKey: TEST_AES_KEY,
+      instagramAppId: '1590964776109557',
+      instagramAppSecret: 'ig_sec_789',
+      metaAppId: '',
+      metaAppSecret: '',
+      metaLoginConfigId: '',
+      metaWebhookVerifyToken: 'vt',
+      metaOauthRedirectUri: 'https://api.sprintdm.site/api/ig/callback',
+      metaGraphVersion: 'v21.0',
+      r2AccountId: '',
+      r2AccessKeyId: '',
+      r2SecretAccessKey: '',
+      r2BucketName: '',
+      r2PublicBaseUrl: '',
+      dodoApiKey: '',
+      dodoWebhookSecret: '',
+      dodoProductIdLifetime: '',
+      dodoCheckoutUrl: '',
+      googleClientId: '',
+      googleClientSecret: '',
+      googleRedirectUri: '',
+    };
+    const noopDb = {} as never;
+    const noopAdapters = {} as never;
+
+    const fetchSpy = vi.spyOn(globalThis, 'fetch');
+    try {
+      fetchSpy.mockResolvedValueOnce(
+        new Response('<!DOCTYPE html><html><body>Login required</body></html>', {
+          status: 200,
+          headers: { 'Content-Type': 'text/html; charset=utf-8' },
+        }),
+      );
+      await expect(
+        completeInstagramOAuth(noopDb, baseConfig, noopAdapters, 'code_123#_'),
+      ).rejects.toThrow(/returned an HTML page instead of JSON.*Instagram short-lived token exchange/i);
+
+      fetchSpy.mockResolvedValueOnce(
+        new Response('', {
+          status: 302,
+          headers: { Location: 'https://www.instagram.com/accounts/login/' },
+        }),
+      );
+      await expect(
+        completeInstagramOAuth(noopDb, baseConfig, noopAdapters, 'code_456'),
+      ).rejects.toThrow(/redirected unexpectedly.*HTTP 302/i);
+    } finally {
+      fetchSpy.mockRestore();
+    }
   });
 });

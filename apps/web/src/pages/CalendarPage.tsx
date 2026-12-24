@@ -9,6 +9,7 @@ import {
   Film,
   Image as ImageIcon,
   Layers,
+  Pencil,
   Plus,
   Sparkles,
   Trash2,
@@ -33,19 +34,23 @@ import { Grid } from '@astryxdesign/core/Grid';
 import { VStack } from '@astryxdesign/core/VStack';
 import { HStack } from '@astryxdesign/core/HStack';
 import { List, ListItem } from '@astryxdesign/core/List';
+import { Link } from '@astryxdesign/core/Link';
 import { apiFetch, type AuthMeResponse } from '../lib/api';
+import {
+  canEditScheduledPost,
+  formatPostKindLabel,
+  formatSlideCountLabel,
+  getScheduledStatusDotVariant,
+  type LinkedRuleSummary,
+  type ScheduledPostItem,
+} from '../lib/media';
+import {
+  EditScheduledPostDialog,
+  type AttachableRuleOption,
+} from '../components/EditScheduledPostDialog';
+import type { InstagramGridItem } from '../components/InstagramPostPreview';
+import { MediaThumb } from '../components/MediaThumb';
 import { QueryError } from '../components/QueryError';
-
-interface ScheduledPost {
-  id: string;
-  mediaType: 'IMAGE' | 'REELS' | 'CAROUSEL';
-  caption: string;
-  scheduledAt: number;
-  status: 'draft' | 'scheduled' | 'publishing' | 'published' | 'failed';
-  igMediaId: string | null;
-  autoAttachRuleId: string | null;
-  errorMessage: string | null;
-}
 
 interface IgMediaItem {
   id: string;
@@ -55,11 +60,6 @@ interface IgMediaItem {
   thumbnail_url?: string;
   permalink?: string;
   timestamp?: string;
-}
-
-interface RuleSummary {
-  id: string;
-  name: string;
 }
 
 type CalendarItemStatus =
@@ -80,8 +80,8 @@ interface CalendarContentItem {
   thumbnailUrl?: string;
   permalink?: string;
   errorMessage?: string | null;
-  autoAttachRuleName?: string;
-  scheduledPost?: ScheduledPost;
+  linkedRules?: LinkedRuleSummary[];
+  scheduledPost?: ScheduledPostItem;
 }
 
 const WEEKDAY_LABELS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
@@ -127,11 +127,7 @@ function formatMonthDays(year: number, month: number): Date[] {
 function getStatusVariant(
   status: CalendarItemStatus,
 ): 'success' | 'warning' | 'error' | 'accent' | 'neutral' {
-  if (status === 'published' || status === 'live') return 'success';
-  if (status === 'publishing') return 'accent';
-  if (status === 'scheduled') return 'warning';
-  if (status === 'failed') return 'error';
-  return 'neutral';
+  return getScheduledStatusDotVariant(status);
 }
 
 const STATUS_LABELS: Record<CalendarItemStatus, string> = {
@@ -170,9 +166,10 @@ export function CalendarPage({
   const [selectedDateKey, setSelectedDateKey] = useState<string>(todayKey);
   const [viewMode, setViewMode] = useState<'month' | 'week'>('month');
   const [formatFilter, setFormatFilter] = useState<
-    'all' | 'REELS' | 'IMAGE' | 'scheduled' | 'failed'
+    'all' | 'REELS' | 'IMAGE' | 'CAROUSEL' | 'scheduled' | 'failed'
   >('all');
-  const [cancelTarget, setCancelTarget] = useState<ScheduledPost | null>(null);
+  const [editTarget, setEditTarget] = useState<ScheduledPostItem | null>(null);
+  const [cancelTarget, setCancelTarget] = useState<ScheduledPostItem | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
 
   const {
@@ -183,7 +180,7 @@ export function CalendarPage({
   } = useQuery({
     queryKey: ['scheduler', selectedAccountId],
     queryFn: () =>
-      apiFetch<{ posts: ScheduledPost[] }>(
+      apiFetch<{ posts: ScheduledPostItem[] }>(
         `/api/scheduler?igAccountId=${encodeURIComponent(selectedAccountId)}`,
       ),
     enabled: Boolean(selectedAccountId),
@@ -195,7 +192,7 @@ export function CalendarPage({
     },
   });
 
-  const { data: igMediaData } = useQuery({
+  const { data: igMediaData, isLoading: igMediaLoading } = useQuery({
     queryKey: ['ig-media', selectedAccountId],
     queryFn: () =>
       apiFetch<{ media: IgMediaItem[] }>(
@@ -207,11 +204,21 @@ export function CalendarPage({
   const { data: rulesData } = useQuery({
     queryKey: ['rules', selectedAccountId],
     queryFn: () =>
-      apiFetch<{ rules: RuleSummary[] }>(
+      apiFetch<{ rules: AttachableRuleOption[] }>(
         `/api/rules?igAccountId=${encodeURIComponent(selectedAccountId)}`,
       ),
     enabled: Boolean(selectedAccountId),
   });
+
+  const gridPosts = useMemo<InstagramGridItem[]>(
+    () =>
+      (igMediaData?.media ?? []).map((m) => ({
+        id: m.id,
+        mediaType: m.media_type,
+        thumbnailUrl: m.thumbnail_url || m.media_url,
+      })),
+    [igMediaData?.media],
+  );
 
   const deleteMutation = useMutation({
     mutationFn: (id: string) =>
@@ -220,6 +227,7 @@ export function CalendarPage({
       setDeleteError(null);
       setCancelTarget(null);
       void qc.invalidateQueries({ queryKey: ['scheduler', selectedAccountId] });
+      void qc.invalidateQueries({ queryKey: ['rules', selectedAccountId] });
     },
     onError: (err) => {
       setDeleteError(
@@ -229,9 +237,6 @@ export function CalendarPage({
   });
 
   const allItems = useMemo<CalendarContentItem[]>(() => {
-    const ruleNameMap = new Map(
-      (rulesData?.rules ?? []).map((r) => [r.id, r.name]),
-    );
     const igMediaById = new Map(
       (igMediaData?.media ?? []).map((m) => [m.id, m]),
     );
@@ -241,6 +246,10 @@ export function CalendarPage({
     for (const post of schedData?.posts ?? []) {
       const matchedIg = post.igMediaId ? igMediaById.get(post.igMediaId) : undefined;
       if (post.igMediaId) claimedIgIds.add(post.igMediaId);
+      const thumbUrl =
+        post.status === 'published'
+          ? matchedIg?.thumbnail_url || matchedIg?.media_url
+          : post.mediaUrls?.[0] || matchedIg?.thumbnail_url || matchedIg?.media_url;
       items.push({
         id: `sched_${post.id}`,
         source: 'scheduled',
@@ -250,12 +259,10 @@ export function CalendarPage({
         dateKey: toDateKey(post.scheduledAt),
         status:
           post.status === 'draft' ? 'scheduled' : post.status,
-        thumbnailUrl: matchedIg?.thumbnail_url || matchedIg?.media_url,
+        thumbnailUrl: thumbUrl,
         permalink: matchedIg?.permalink,
         errorMessage: post.errorMessage,
-        autoAttachRuleName: post.autoAttachRuleId
-          ? ruleNameMap.get(post.autoAttachRuleId)
-          : undefined,
+        linkedRules: post.linkedRules,
         scheduledPost: post,
       });
     }
@@ -285,14 +292,14 @@ export function CalendarPage({
 
     items.sort((a, b) => a.timestampMs - b.timestampMs);
     return items;
-  }, [schedData?.posts, igMediaData?.media, rulesData?.rules]);
+  }, [schedData?.posts, igMediaData?.media]);
 
   const filteredItems = useMemo(() => {
     return allItems.filter((item) => {
       if (formatFilter === 'all') return true;
       if (formatFilter === 'REELS') return item.format === 'REELS';
-      if (formatFilter === 'IMAGE')
-        return item.format === 'IMAGE' || item.format === 'CAROUSEL';
+      if (formatFilter === 'IMAGE') return item.format === 'IMAGE';
+      if (formatFilter === 'CAROUSEL') return item.format === 'CAROUSEL';
       if (formatFilter === 'scheduled')
         return item.status === 'scheduled' || item.status === 'publishing';
       if (formatFilter === 'failed') return item.status === 'failed';
@@ -323,7 +330,11 @@ export function CalendarPage({
     const upcomingReels = upcomingScheduled.filter(
       (i) => i.format === 'REELS',
     ).length;
-    const upcomingPosts = upcomingScheduled.length - upcomingReels;
+    const upcomingCarousels = upcomingScheduled.filter(
+      (i) => i.format === 'CAROUSEL',
+    ).length;
+    const upcomingImages =
+      upcomingScheduled.length - upcomingReels - upcomingCarousels;
 
     const monthScheduled = allItems.filter((i) => {
       const d = new Date(i.timestampMs);
@@ -346,7 +357,8 @@ export function CalendarPage({
     return {
       upcomingTotal: upcomingScheduled.length,
       upcomingReels,
-      upcomingPosts,
+      upcomingImages,
+      upcomingCarousels,
       monthScheduled,
       monthPublished,
     };
@@ -455,7 +467,7 @@ export function CalendarPage({
               {stats.upcomingTotal}
             </Text>
             <Text type="supporting" color="secondary" hasTabularNumbers>
-              {stats.upcomingReels} Reels · {stats.upcomingPosts} Posts
+              {stats.upcomingReels} Reels · {stats.upcomingImages} Images · {stats.upcomingCarousels} Carousels
             </Text>
           </VStack>
         </Card>
@@ -546,13 +558,20 @@ export function CalendarPage({
                     value={formatFilter}
                     onChange={(val) =>
                       setFormatFilter(
-                        val as 'all' | 'REELS' | 'IMAGE' | 'scheduled' | 'failed',
+                        val as
+                          | 'all'
+                          | 'REELS'
+                          | 'IMAGE'
+                          | 'CAROUSEL'
+                          | 'scheduled'
+                          | 'failed',
                       )
                     }
                   >
                     <SegmentedControlItem value="all" label="All" />
                     <SegmentedControlItem value="REELS" label="Reels" />
-                    <SegmentedControlItem value="IMAGE" label="Posts" />
+                    <SegmentedControlItem value="IMAGE" label="Images" />
+                    <SegmentedControlItem value="CAROUSEL" label="Carousels" />
                     <SegmentedControlItem value="scheduled" label="Scheduled" />
                     <SegmentedControlItem value="failed" label="Failed" />
                   </SegmentedControl>
@@ -818,10 +837,10 @@ export function CalendarPage({
                         key={item.id}
                         startContent={
                           item.thumbnailUrl ? (
-                            <img
+                            <MediaThumb
                               src={item.thumbnailUrl}
-                              alt=""
-                              className="h-10 w-10 rounded-md object-cover shrink-0"
+                              mediaType={item.format}
+                              sizeClassName="h-10 w-10"
                             />
                           ) : (
                             <StatusDot
@@ -836,6 +855,15 @@ export function CalendarPage({
                             <Text weight="medium">
                               {formatFormatLabel(item.format)} · {timeStr}
                             </Text>
+                            {item.format === 'CAROUSEL' &&
+                              (item.scheduledPost?.slideCount ?? 0) > 0 && (
+                                <Badge
+                                  variant="neutral"
+                                  label={formatSlideCountLabel(
+                                    item.scheduledPost?.slideCount,
+                                  )}
+                                />
+                              )}
                             <Badge
                               variant={
                                 item.status === 'failed'
@@ -848,13 +876,22 @@ export function CalendarPage({
                               }
                               label={STATUS_LABELS[item.status]}
                             />
-                            {item.autoAttachRuleName && (
-                              <Badge
-                                variant="purple"
-                                icon={<Sparkles size={11} strokeWidth={1.5} />}
-                                label={`Auto-DM: ${item.autoAttachRuleName}`}
-                              />
-                            )}
+                            {(item.linkedRules ?? []).map((lr) => (
+                              <Link
+                                key={lr.id}
+                                href={`/automations?edit=${encodeURIComponent(lr.id)}`}
+                              >
+                                <Badge
+                                  variant={lr.isEnabled ? 'purple' : 'neutral'}
+                                  icon={<Sparkles size={11} strokeWidth={1.5} />}
+                                  label={
+                                    lr.isEnabled
+                                      ? `Auto-DM: ${lr.name}`
+                                      : `Auto-DM: ${lr.name} (paused)`
+                                  }
+                                />
+                              </Link>
+                            ))}
                           </HStack>
                         }
                         description={
@@ -882,18 +919,46 @@ export function CalendarPage({
                                 rel="noreferrer"
                               />
                             )}
-                            {item.scheduledPost?.status === 'scheduled' && (
-                              <IconButton
-                                variant="ghost"
-                                size="sm"
-                                label="Cancel scheduled post"
-                                icon={<Trash2 size={15} strokeWidth={1.5} />}
-                                onClick={() => {
-                                  setDeleteError(null);
-                                  setCancelTarget(item.scheduledPost!);
-                                }}
-                              />
-                            )}
+                            {item.scheduledPost &&
+                              (item.scheduledPost.status === 'scheduled' ||
+                                item.scheduledPost.status === 'publishing' ||
+                                item.scheduledPost.status === 'draft') &&
+                              item.scheduledPost.linkedRules.length === 0 && (
+                                <IconButton
+                                  variant="ghost"
+                                  size="sm"
+                                  label={`Create automation for ${formatFormatLabel(item.format)}`}
+                                  icon={<Sparkles size={15} strokeWidth={1.5} />}
+                                  href={`/automations?new=1&scheduledPostId=${encodeURIComponent(item.scheduledPost.id)}`}
+                                />
+                              )}
+                            {item.scheduledPost &&
+                              canEditScheduledPost(item.scheduledPost.status) && (
+                                <IconButton
+                                  variant="ghost"
+                                  size="sm"
+                                  label={
+                                    item.scheduledPost.status === 'failed'
+                                      ? 'Edit and reschedule post'
+                                      : 'Edit scheduled post'
+                                  }
+                                  icon={<Pencil size={15} strokeWidth={1.5} />}
+                                  onClick={() => setEditTarget(item.scheduledPost!)}
+                                />
+                              )}
+                            {item.scheduledPost &&
+                              canEditScheduledPost(item.scheduledPost.status) && (
+                                <IconButton
+                                  variant="ghost"
+                                  size="sm"
+                                  label="Cancel scheduled post"
+                                  icon={<Trash2 size={15} strokeWidth={1.5} />}
+                                  onClick={() => {
+                                    setDeleteError(null);
+                                    setCancelTarget(item.scheduledPost!);
+                                  }}
+                                />
+                              )}
                           </HStack>
                         }
                       />
@@ -922,7 +987,7 @@ export function CalendarPage({
             title="Cancel scheduled post"
             subtitle={
               cancelTarget
-                ? `${cancelTarget.mediaType === 'REELS' ? 'Instagram Reel' : 'Feed Image'} · ${new Date(
+                ? `${formatPostKindLabel(cancelTarget.mediaType)} · ${new Date(
                     cancelTarget.scheduledAt,
                   ).toLocaleString(undefined, {
                     dateStyle: 'medium',
@@ -947,6 +1012,13 @@ export function CalendarPage({
               Remove this post from your content calendar? Uploaded media will be
               deleted and will not publish.
             </Text>
+            {cancelTarget && cancelTarget.linkedRules.length > 0 && (
+              <Banner
+                status="warning"
+                title="Linked automations will be paused"
+                description={`${cancelTarget.linkedRules.map((lr) => lr.name).join(', ')} will be unlinked from this post and paused until you choose a new target.`}
+              />
+            )}
             {deleteError && (
               <Banner
                 status="error"
@@ -979,6 +1051,16 @@ export function CalendarPage({
           </HStack>
         </VStack>
       </Dialog>
+
+      <EditScheduledPostDialog
+        post={editTarget}
+        me={me}
+        selectedAccountId={selectedAccountId}
+        rules={rulesData?.rules ?? []}
+        gridPosts={gridPosts}
+        isGridLoading={igMediaLoading}
+        onClose={() => setEditTarget(null)}
+      />
     </VStack>
   );
 }

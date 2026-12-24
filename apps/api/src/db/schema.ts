@@ -35,6 +35,7 @@ export const igAccounts = sqliteTable(
       .notNull()
       .references(() => users.id, { onDelete: 'cascade' }),
     igUserId: text('ig_user_id').notNull().unique(),
+    igAppScopedId: text('ig_app_scoped_id'),
     username: text('username').notNull(),
     profilePicUrl: text('profile_pic_url'),
     accountType: text('account_type', { enum: ['CREATOR', 'BUSINESS'] }).notNull(),
@@ -47,7 +48,10 @@ export const igAccounts = sqliteTable(
     isActive: integer('is_active').notNull().default(1),
     createdAt: integer('created_at').notNull(),
   },
-  (table) => [index('idx_ig_accounts_user_id').on(table.userId)],
+  (table) => [
+    index('idx_ig_accounts_user_id').on(table.userId),
+    index('idx_ig_accounts_app_scoped_id').on(table.igAppScopedId),
+  ],
 );
 
 export const automationRules = sqliteTable(
@@ -71,6 +75,7 @@ export const automationRules = sqliteTable(
       .default('specific_media'),
     includeStories: integer('include_stories').notNull().default(0),
     mediaId: text('media_id'),
+    scheduledPostId: text('scheduled_post_id'),
     mediaThumbnailUrl: text('media_thumbnail_url'),
     mediaCaptionPreview: text('media_caption_preview'),
     matchType: text('match_type', { enum: ['exact', 'contains', 'any'] })
@@ -99,6 +104,7 @@ export const automationRules = sqliteTable(
       table.triggerType,
       table.isEnabled,
     ),
+    index('idx_rules_scheduled_post_id').on(table.scheduledPostId),
   ],
 );
 
@@ -123,6 +129,7 @@ export const scheduledPosts = sqliteTable(
       .default('scheduled'),
     igMediaId: text('ig_media_id'),
     metaCreationId: text('meta_creation_id'),
+    metaChildIdsJson: text('meta_child_ids_json'),
     updatedAt: integer('updated_at').notNull().default(0),
     autoAttachRuleId: text('auto_attach_rule_id'),
     errorMessage: text('error_message'),
@@ -234,6 +241,22 @@ export const processedEvents = sqliteTable(
     createdAt: integer('created_at').notNull(),
   },
   (table) => [index('idx_processed_created').on(table.createdAt)],
+);
+
+export const webhookEvents = sqliteTable(
+  'webhook_events',
+  {
+    id: text('id').primaryKey(),
+    igUserId: text('ig_user_id'),
+    eventKind: text('event_kind').notNull(),
+    outcome: text('outcome').notNull(),
+    detail: text('detail'),
+    createdAt: integer('created_at').notNull(),
+  },
+  (table) => [
+    index('idx_webhook_events_ig_time').on(table.igUserId, table.createdAt),
+    index('idx_webhook_events_time').on(table.createdAt),
+  ],
 );
 
 export const payments = sqliteTable('payments', {

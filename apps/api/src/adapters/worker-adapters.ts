@@ -19,12 +19,16 @@ export function createWorkerAdapters(
   return {
     async enqueue(job: QueueJob): Promise<void> {
       const task = (async () => {
-        if (job.delayMs && job.delayMs > 0) {
-          await new Promise((resolve) =>
-            setTimeout(resolve, Math.min(job.delayMs!, 25_000)),
-          );
+        try {
+          if (job.delayMs && job.delayMs > 0) {
+            await new Promise((resolve) =>
+              setTimeout(resolve, Math.min(job.delayMs!, 25_000)),
+            );
+          }
+          await getJobRunner()(job);
+        } catch (err) {
+          console.error(`[worker-queue] Unhandled job error (${job.type}):`, err);
         }
-        await getJobRunner()(job);
       })();
       ctx.waitUntil(task);
     },
