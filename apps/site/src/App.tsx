@@ -8,7 +8,7 @@ import { HomePage } from './pages/HomePage';
 import { PricingPage } from './pages/PricingPage';
 import { FeaturesPage } from './pages/FeaturesPage';
 import { FeatureDetailPage } from './pages/FeatureDetailPage';
-import { PrivacyPage, TermsPage } from './pages/LegalPage';
+import { DeletionStatusPage, PrivacyPage, TermsPage } from './pages/LegalPage';
 import { NotFoundPage } from './pages/NotFoundPage';
 
 export function App() {
@@ -59,6 +59,7 @@ export function App() {
           />
           <Route path="/privacy" element={<PrivacyPage />} />
           <Route path="/terms" element={<TermsPage />} />
+          <Route path="/deletion-status" element={<DeletionStatusPage />} />
           <Route path="*" element={<NotFoundPage />} />
         </Routes>
       </PublicLayout>

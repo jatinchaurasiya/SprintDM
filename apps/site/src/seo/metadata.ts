@@ -377,6 +377,17 @@ export const NOT_FOUND_META: RouteSeoMeta = {
 
 export function findRouteMeta(pathname: string): RouteSeoMeta {
   const clean = pathname === '/' ? '/' : pathname.replace(/\/+$/, '');
+  if (clean === '/deletion-status') {
+    return {
+      path: '/deletion-status',
+      title: 'Data Deletion Status — SprintDM',
+      description: 'Confirmation status for Meta Instagram data deletion requests on SprintDM.',
+      robots: 'noindex, nofollow',
+      ogType: 'website',
+      changefreq: 'monthly',
+      priority: '0.1',
+    };
+  }
   return PUBLIC_ROUTES.find((r) => r.path === clean) ?? NOT_FOUND_META;
 }
 

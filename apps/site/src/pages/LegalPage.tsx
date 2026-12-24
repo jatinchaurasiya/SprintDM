@@ -1,4 +1,4 @@
-import { Link } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 
 export function PrivacyPage() {
   return (
@@ -150,6 +150,66 @@ export function TermsPage() {
         <footer className="border-t border-border pt-6 text-sm text-secondary">
           <Link to="/privacy" className="text-[var(--color-text-accent)] underline">
             Read SprintDM Privacy Policy
+          </Link>
+        </footer>
+      </div>
+    </article>
+  );
+}
+
+export function DeletionStatusPage() {
+  const { search } = useLocation();
+  const code = new URLSearchParams(search).get('code')?.trim() || '';
+
+  return (
+    <article className="py-12 md:py-16">
+      <div className="site-container max-w-3xl flex flex-col gap-6">
+        <header className="border-b border-border pb-6">
+          <h1 className="text-3xl font-semibold md:text-4xl">Data Deletion Request Status</h1>
+          <p className="mt-2 text-sm text-secondary">
+            Domain: sprintdm.site — Contact:{' '}
+            <a
+              href="mailto:support@sprintdm.site"
+              className="text-[var(--color-text-accent)] underline"
+            >
+              support@sprintdm.site
+            </a>
+          </p>
+        </header>
+
+        <section className="rounded-xl border border-border bg-card p-6 flex flex-col gap-3">
+          <h2 className="text-lg font-semibold">Deletion Completed</h2>
+          <p className="text-sm leading-relaxed text-secondary">
+            When you remove SprintDM in Instagram &rarr; Apps and Websites or trigger a Meta data deletion request, SprintDM immediately deletes your encrypted OAuth token, automation rules, scheduled posts and temporary media, Link-in-Bio page, analytics, and activity logs.
+          </p>
+          {code ? (
+            <p className="text-sm text-primary">
+              Confirmation code:{' '}
+              <code className="rounded bg-muted px-2 py-0.5 font-mono">{code}</code>
+            </p>
+          ) : (
+            <p className="text-sm text-secondary">
+              No confirmation code was provided in this link. If you removed SprintDM from Instagram or disconnected your account inside the dashboard, your Instagram data has already been purged.
+            </p>
+          )}
+          <p className="text-sm text-secondary">
+            For additional assistance or full account deletion, email{' '}
+            <a
+              href="mailto:support@sprintdm.site"
+              className="text-[var(--color-text-accent)] underline"
+            >
+              support@sprintdm.site
+            </a>
+            .
+          </p>
+        </section>
+
+        <footer className="border-t border-border pt-6 text-sm text-secondary flex gap-6">
+          <Link to="/privacy" className="text-[var(--color-text-accent)] underline">
+            Privacy Policy
+          </Link>
+          <Link to="/terms" className="text-[var(--color-text-accent)] underline">
+            Terms of Service
           </Link>
         </footer>
       </div>

@@ -54,6 +54,14 @@ async function main() {
     .replace('<!--APP_HTML-->', notFound.appHtml);
   writeFileSync(join(outDir, '404.html'), notFoundHtml, 'utf8');
 
+  // Generate noindex /deletion-status page (excluded from sitemap.xml)
+  const deletion = renderRoute('/deletion-status');
+  const deletionHtml = template
+    .replace('<!--SEO_HEAD-->', deletion.headHtml)
+    .replace('<!--APP_HTML-->', deletion.appHtml);
+  mkdirSync(join(outDir, 'deletion-status'), { recursive: true });
+  writeFileSync(join(outDir, 'deletion-status', 'index.html'), deletionHtml, 'utf8');
+
   // Generate robots.txt
   const robotsTxt = [
     'User-agent: *',
