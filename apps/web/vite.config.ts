@@ -6,6 +6,8 @@ export default defineConfig({
   plugins: [
     react(),
     VitePWA({
+      selfDestroying: true,
+      injectRegister: null,
       registerType: 'autoUpdate',
       includeAssets: [
         'icon.svg',
