@@ -225,7 +225,9 @@ describe('crypto & jwt helpers', () => {
 
   it('hashes and verifies passwords with PBKDF2-SHA256', async () => {
     const hash = await hashPassword('CreatorPass123!');
-    expect(hash.startsWith('pbkdf2_sha256$')).toBe(true);
+    expect(hash.startsWith('pbkdf2_sha256$100000$')).toBe(true);
+    const iterations = Number(hash.split('$')[1]);
+    expect(iterations).toBeLessThanOrEqual(100_000);
     expect(await verifyPassword('CreatorPass123!', hash)).toBe(true);
     expect(await verifyPassword('WrongPass', hash)).toBe(false);
   });

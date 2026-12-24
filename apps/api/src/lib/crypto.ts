@@ -154,7 +154,9 @@ export async function hashPassword(password: string): Promise<string> {
   return `pbkdf2_sha256$${PBKDF2_ITERATIONS}$${bytesToHex(salt)}$${bytesToHex(new Uint8Array(derived))}`;
 }
 
-const PBKDF2_ITERATIONS = 600_000;
+// Cloudflare Workers WebCrypto (workerd) hard-caps PBKDF2 at 100,000 iterations.
+// Using higher counts throws NotSupportedError and causes HTTP 500 on sign-up.
+const PBKDF2_ITERATIONS = 100_000;
 
 export async function verifyPassword(
   password: string,
