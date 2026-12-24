@@ -59,6 +59,33 @@ function formatStatus(status: string): {
   return { variant: 'neutral', label: status };
 }
 
+function getActiveDmDisabledError(
+  logs: AnalyticsResponse['recentLogs'] | undefined,
+) {
+  if (!logs?.length) return null;
+  let latestBlocked: AnalyticsResponse['recentLogs'][number] | null = null;
+  for (const log of logs) {
+    const isDmBlocked =
+      log.status === 'failed' &&
+      (log.errorDetail?.includes('Allow access to messages') ||
+        log.errorDetail?.includes('disabled access to Instagram Direct Messaging'));
+    if (isDmBlocked && (!latestBlocked || log.createdAt > latestBlocked.createdAt)) {
+      latestBlocked = log;
+    }
+  }
+  if (!latestBlocked) return null;
+
+  // Clear automatically once a newer DM dispatch succeeds.
+  const hasNewerSuccess = logs.some(
+    (log) =>
+      log.createdAt > latestBlocked.createdAt &&
+      (log.status === 'sent' ||
+        log.status === 'waiting_email' ||
+        log.status === 'waiting_follow'),
+  );
+  return hasNewerSuccess ? null : latestBlocked;
+}
+
 export function DashboardPage({
   me,
   selectedAccountId,
@@ -84,7 +111,9 @@ export function DashboardPage({
     type: 'success' | 'error';
     text: string;
   } | null>(null);
-  const [showDmAccessWarning, setShowDmAccessWarning] = useState(true);
+  const [dismissedWarningKey, setDismissedWarningKey] = useState<string | null>(
+    null,
+  );
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -104,12 +133,15 @@ export function DashboardPage({
 
   const activeAccount = me.igAccounts.find((a) => a.id === selectedAccountId);
   const dmLimit = me.limits.monthlyDmLimit;
-  const igDmDisabledError = data?.recentLogs?.find(
-    (l) =>
-      l.status === 'failed' &&
-      (l.errorDetail?.includes('Allow access to messages') ||
-        l.errorDetail?.includes('disabled access to Instagram Direct Messaging')),
-  );
+  const igDmDisabledError = getActiveDmDisabledError(data?.recentLogs);
+  const dmWarningStorageKey = igDmDisabledError
+    ? `sprintdm:dm-blocked-dismissed:${selectedAccountId}:${igDmDisabledError.id}`
+    : null;
+  const isDmWarningDismissed =
+    Boolean(dmWarningStorageKey) &&
+    (dismissedWarningKey === dmWarningStorageKey ||
+      (typeof window !== 'undefined' &&
+        window.localStorage.getItem(dmWarningStorageKey!) === '1'));
 
   const stats = [
     {
@@ -131,12 +163,15 @@ export function DashboardPage({
 
   return (
     <VStack gap={6}>
-      {showDmAccessWarning && igDmDisabledError && (
+      {igDmDisabledError && !isDmWarningDismissed && dmWarningStorageKey && (
         <Notice
           tone="warning"
           title="Instagram blocked an automated DM"
           description="In the Instagram app, open Settings and activity, then Messages and story replies, then Message controls, then Connected tools. Turn on Allow access to messages."
-          onDismiss={() => setShowDmAccessWarning(false)}
+          onDismiss={() => {
+            window.localStorage.setItem(dmWarningStorageKey, '1');
+            setDismissedWarningKey(dmWarningStorageKey);
+          }}
         />
       )}
 
