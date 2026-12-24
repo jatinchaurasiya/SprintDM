@@ -442,9 +442,13 @@ describe('scheduled Reel automations, rule editing & scheduler editing', () => {
       createdAt: now,
       updatedAt: now,
     });
-    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
-      new Response(JSON.stringify({ id: 'ig_old_pub' }), { status: 200 }),
-    );
+    vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ status_code: 'FINISHED' }), { status: 200 }),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ id: 'ig_old_pub' }), { status: 200 }),
+      );
     await runDueScheduledPosts(db, config, adapters);
     const [movedRule] = await db
       .select()
@@ -955,5 +959,157 @@ describe('scheduled Reel automations, rule editing & scheduler editing', () => {
     expect(JSON.parse(freshAfterCron!.r2KeysJson)).toEqual([
       'uploads/user_1/keep-me.mp4',
     ]);
+  });
+
+  it('polls IMAGE containers until FINISHED and retries transient 9007 without dropping metaCreationId', async () => {
+    const { now } = await seedWorkspace('lifetime');
+    await db.insert(schema.scheduledPosts).values({
+      id: 'sp_img_9007',
+      userId: 'user_1',
+      igAccountId: 'acct_1',
+      mediaType: 'IMAGE',
+      r2KeysJson: JSON.stringify(['uploads/user_1/photo.jpg']),
+      caption: 'Fresh image',
+      scheduledAt: now - 1000,
+      status: 'scheduled',
+      createdAt: now,
+      updatedAt: now,
+    });
+
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      // 1. Create IMAGE container
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ id: 'c_img_1' }), { status: 200 }),
+      )
+      // 2. Poll container -> IN_PROGRESS
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ status_code: 'IN_PROGRESS' }), { status: 200 }),
+      )
+      // 3. Poll container -> FINISHED
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ status_code: 'FINISHED' }), { status: 200 }),
+      )
+      // 4. media_publish transiently returns 9007 / 2207027 Media ID is not available
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            error: {
+              message: 'Media ID is not available',
+              code: 9007,
+              error_subcode: 2207027,
+            },
+          }),
+          { status: 400 },
+        ),
+      )
+      // 5. Re-check container status -> FINISHED
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ status_code: 'FINISHED' }), { status: 200 }),
+      )
+      // 6. Retry media_publish succeeds on the SAME creationId
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ id: 'ig_img_pub_1' }), { status: 200 }),
+      );
+
+    const run = await runDueScheduledPosts(db, config, adapters);
+    expect(run.published).toBe(1);
+    expect(run.failed).toBe(0);
+    expect(fetchSpy).toHaveBeenCalledTimes(6);
+
+    const [post] = await db
+      .select()
+      .from(schema.scheduledPosts)
+      .where(eq(schema.scheduledPosts.id, 'sp_img_9007'));
+    expect(post?.status).toBe('published');
+    expect(post?.igMediaId).toBe('ig_img_pub_1');
+    expect(post?.metaCreationId).toBe('c_img_1');
+    expect(post?.errorMessage).toBeNull();
+  }, 15_000);
+
+  it('preserves metaCreationId and does not burn retries when Meta keeps returning 9007', async () => {
+    const { now } = await seedWorkspace('lifetime');
+    await db.insert(schema.scheduledPosts).values({
+      id: 'sp_img_pending',
+      userId: 'user_1',
+      igAccountId: 'acct_1',
+      mediaType: 'IMAGE',
+      r2KeysJson: JSON.stringify(['uploads/user_1/slow.jpg']),
+      caption: 'Slow image',
+      scheduledAt: now - 1000,
+      status: 'scheduled',
+      metaCreationId: 'c_img_slow',
+      retryCount: 0,
+      createdAt: now,
+      updatedAt: now,
+    });
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => {
+      const u = String(url);
+      if (u.includes('fields=status_code')) {
+        return new Response(JSON.stringify({ status_code: 'FINISHED' }), {
+          status: 200,
+        });
+      }
+      return new Response(
+        JSON.stringify({
+          error: {
+            message: 'Media ID is not available',
+            code: 9007,
+            error_subcode: 2207027,
+          },
+        }),
+        { status: 400 },
+      );
+    });
+
+    const run = await runDueScheduledPosts(db, config, adapters);
+    expect(run.published).toBe(0);
+    expect(run.failed).toBe(0);
+
+    const [post] = await db
+      .select()
+      .from(schema.scheduledPosts)
+      .where(eq(schema.scheduledPosts.id, 'sp_img_pending'));
+    expect(post?.status).toBe('scheduled');
+    expect(post?.metaCreationId).toBe('c_img_slow');
+    expect(post?.retryCount).toBe(0);
+    expect(post?.errorMessage).toBe('Waiting for Instagram to finish processing');
+  }, 15_000);
+
+  it('clears metaCreationId and retries cleanly when Meta reports EXPIRED container', async () => {
+    const { now } = await seedWorkspace('lifetime');
+    await db.insert(schema.scheduledPosts).values({
+      id: 'sp_img_expired',
+      userId: 'user_1',
+      igAccountId: 'acct_1',
+      mediaType: 'IMAGE',
+      r2KeysJson: JSON.stringify(['uploads/user_1/old.jpg']),
+      caption: 'Expired image',
+      scheduledAt: now - 1000,
+      status: 'scheduled',
+      metaCreationId: 'c_img_old',
+      retryCount: 0,
+      createdAt: now,
+      updatedAt: now,
+    });
+
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(JSON.stringify({ status_code: 'EXPIRED' }), { status: 200 }),
+    );
+
+    const run = await runDueScheduledPosts(db, config, adapters);
+    expect(run.failed).toBe(1);
+
+    const [post] = await db
+      .select()
+      .from(schema.scheduledPosts)
+      .where(eq(schema.scheduledPosts.id, 'sp_img_expired'));
+    expect(post?.status).toBe('scheduled');
+    expect(post?.metaCreationId).toBeNull();
+    expect(post?.retryCount).toBe(1);
+    expect(post?.errorMessage).toBe(
+      'Instagram media container expired; retrying upload',
+    );
   });
 });

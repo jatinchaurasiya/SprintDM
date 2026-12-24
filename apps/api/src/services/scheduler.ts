@@ -17,6 +17,97 @@ import { invalidateAccountCache } from './automation.js';
 const STALE_PUBLISHING_MS = 10 * 60_000;
 const POLL_ATTEMPTS = 30;
 const POLL_DELAY_MS = 10_000;
+const PUBLISH_RETRY_DELAYS_MS = [2_000, 4_000];
+
+function getPollDelayMs(attempt: number): number {
+  if (attempt === 0) return 2_000;
+  if (attempt === 1) return 3_000;
+  if (attempt === 2) return 5_000;
+  return POLL_DELAY_MS;
+}
+
+async function pollContainerReady(
+  creationId: string,
+  token: string,
+  config: AppConfig,
+  graphBaseUrl: string,
+  label = 'Meta media',
+): Promise<boolean> {
+  for (let attempt = 0; attempt < POLL_ATTEMPTS; attempt++) {
+    const statusRes = await getContainerStatus(
+      creationId,
+      token,
+      config.metaGraphVersion,
+      graphBaseUrl,
+    );
+    if (statusRes.status_code === 'FINISHED') return true;
+    if (statusRes.status_code === 'EXPIRED') {
+      throw new MetaApiError(
+        400,
+        9007,
+        `${label} container expired before publishing`,
+        2207008,
+      );
+    }
+    if (statusRes.status_code === 'ERROR') {
+      throw new Error(
+        `${label} processing failed: ${statusRes.status ?? 'ERROR'}`,
+      );
+    }
+    await new Promise((r) => setTimeout(r, getPollDelayMs(attempt)));
+  }
+  return false;
+}
+
+async function publishContainerWithRetry(
+  igUserId: string,
+  creationId: string,
+  token: string,
+  config: AppConfig,
+  graphBaseUrl: string,
+): Promise<{ id: string }> {
+  const maxAttempts = PUBLISH_RETRY_DELAYS_MS.length + 1;
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    try {
+      return await publishMediaContainer(
+        igUserId,
+        creationId,
+        token,
+        config.metaGraphVersion,
+        graphBaseUrl,
+      );
+    } catch (err) {
+      const canRetry =
+        err instanceof MetaApiError &&
+        err.isMediaNotReady &&
+        !err.isContainerExpired &&
+        attempt < maxAttempts - 1;
+      if (!canRetry) throw err;
+      await new Promise((r) => setTimeout(r, PUBLISH_RETRY_DELAYS_MS[attempt]!));
+      // Re-verify container status before retrying media_publish so EXPIRED/ERROR fail fast.
+      const ready = await pollContainerReady(
+        creationId,
+        token,
+        config,
+        graphBaseUrl,
+      );
+      if (!ready) {
+        throw new MetaApiError(
+          400,
+          9007,
+          'Meta media container still processing after timeout',
+          2207027,
+        );
+      }
+    }
+  }
+  throw new MetaApiError(
+    400,
+    9007,
+    'Meta media container still processing',
+    2207027,
+  );
+}
 
 interface CarouselChildEntry {
   key: string;
@@ -56,31 +147,6 @@ function serializeCarouselChildIds(
     if (id) entries.push({ key, id });
   }
   return JSON.stringify(entries);
-}
-
-async function pollContainerReady(
-  creationId: string,
-  token: string,
-  config: AppConfig,
-  graphBaseUrl: string,
-  label = 'Meta media',
-): Promise<boolean> {
-  for (let attempt = 0; attempt < POLL_ATTEMPTS; attempt++) {
-    const statusRes = await getContainerStatus(
-      creationId,
-      token,
-      config.metaGraphVersion,
-      graphBaseUrl,
-    );
-    if (statusRes.status_code === 'FINISHED') return true;
-    if (statusRes.status_code === 'ERROR') {
-      throw new Error(
-        `${label} processing failed: ${statusRes.status ?? 'ERROR'}`,
-      );
-    }
-    await new Promise((r) => setTimeout(r, POLL_DELAY_MS));
-  }
-  return false;
 }
 
 export async function runDueScheduledPosts(
@@ -330,24 +396,25 @@ export async function runDueScheduledPosts(
           .where(eq(scheduledPosts.id, claimed.id));
       }
 
-      if (claimed.mediaType !== 'IMAGE') {
-        const ready = await pollContainerReady(
-          creationId,
-          token,
-          config,
-          graphBaseUrl,
-        );
-        if (!ready) {
-          timedOut = true;
-          throw new Error('Meta media container still processing after timeout');
-        }
+      // Poll container readiness for ALL media types (IMAGE, REELS, CAROUSEL).
+      // Meta processes image_url asynchronously too and returns 9007 "Media ID
+      // is not available" if media_publish is called before status_code=FINISHED.
+      const ready = await pollContainerReady(
+        creationId,
+        token,
+        config,
+        graphBaseUrl,
+      );
+      if (!ready) {
+        timedOut = true;
+        throw new Error('Meta media container still processing after timeout');
       }
 
-      const pubRes = await publishMediaContainer(
+      const pubRes = await publishContainerWithRetry(
         acct.igUserId,
         creationId,
         token,
-        config.metaGraphVersion,
+        config,
         graphBaseUrl,
       );
       publishedMediaId = pubRes.id;
@@ -450,17 +517,40 @@ export async function runDueScheduledPosts(
               updatedAt: Date.now(),
             })
             .where(eq(scheduledPosts.id, claimed.id));
-        } else if (timedOut) {
-          // Container still processing at Meta: keep its id and resume next tick.
+        } else if (
+          timedOut ||
+          (err instanceof MetaApiError &&
+            err.isMediaNotReady &&
+            !err.isContainerExpired)
+        ) {
+          // Container still processing or eventually consistent at Meta:
+          // keep metaCreationId and resume on the next cron tick without
+          // discarding the container or burning retryCount.
           await db
             .update(scheduledPosts)
             .set({
               status: 'scheduled',
               scheduledAt: Date.now() + 60_000,
               updatedAt: Date.now(),
-              errorMessage: 'Waiting for Meta media processing',
+              errorMessage: 'Waiting for Instagram to finish processing',
             })
             .where(eq(scheduledPosts.id, claimed.id));
+        } else if (err instanceof MetaApiError && err.isContainerExpired) {
+          const nextRetry = claimed.retryCount + 1;
+          const shouldFail = nextRetry >= 3;
+          await db
+            .update(scheduledPosts)
+            .set({
+              status: shouldFail ? 'failed' : 'scheduled',
+              retryCount: nextRetry,
+              metaCreationId: null,
+              metaChildIdsJson: null,
+              scheduledAt: shouldFail ? claimed.scheduledAt : Date.now() + 30_000,
+              updatedAt: Date.now(),
+              errorMessage: 'Instagram media container expired; retrying upload',
+            })
+            .where(eq(scheduledPosts.id, claimed.id));
+          failed += 1;
         } else if (err instanceof MetaApiError && err.isTokenInvalid) {
           if (acctRef) {
             await db

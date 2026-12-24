@@ -18,6 +18,7 @@ export class MetaApiError extends Error {
     public readonly status: number,
     public readonly code: number | undefined,
     message: string,
+    public readonly subcode?: number,
   ) {
     super(message);
     this.name = 'MetaApiError';
@@ -39,6 +40,21 @@ export class MetaApiError extends Error {
   get isDmAccessDisabled(): boolean {
     return this.message.includes('disabled access to Instagram Direct Messaging');
   }
+
+  get isMediaNotReady(): boolean {
+    return (
+      this.code === 9007 ||
+      this.subcode === 2207027 ||
+      /media id is not available|not ready for publishing/i.test(this.message)
+    );
+  }
+
+  get isContainerExpired(): boolean {
+    return (
+      this.subcode === 2207008 ||
+      /container.*expired|expired.*container/i.test(this.message)
+    );
+  }
 }
 
 async function metaFetch<T>(url: string, init?: RequestInit): Promise<T> {
@@ -47,7 +63,7 @@ async function metaFetch<T>(url: string, init?: RequestInit): Promise<T> {
     signal: init?.signal ?? AbortSignal.timeout(20_000),
   });
   const data = (await res.json().catch(() => ({}))) as {
-    error?: { message?: string; code?: number };
+    error?: { message?: string; code?: number; error_subcode?: number };
   } & T;
 
   if (!res.ok) {
@@ -55,6 +71,7 @@ async function metaFetch<T>(url: string, init?: RequestInit): Promise<T> {
       res.status,
       data.error?.code,
       data.error?.message ?? `Meta Graph API error (${res.status})`,
+      data.error?.error_subcode,
     );
   }
   return data;
