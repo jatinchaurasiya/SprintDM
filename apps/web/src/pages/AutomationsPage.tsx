@@ -803,7 +803,7 @@ export function AutomationsPage({
             <Sparkles size={16} strokeWidth={1.5} />
             <Heading level={2}>Premade templates — Select &amp; Go</Heading>
           </HStack>
-          <Grid columns={{ minWidth: 240, max: 3 }} gap={4}>
+          <Grid columns={{ minWidth: 220, max: 4 }} gap={4}>
             {AUTOMATION_TEMPLATE_IDS.map((id) => {
               const tpl = AUTOMATION_TEMPLATES[id];
               const isSelected = showBuilder && templateId === tpl.id;
@@ -816,7 +816,7 @@ export function AutomationsPage({
                           variant={
                             tpl.id === 'follow_freebie'
                               ? 'purple'
-                              : tpl.id === 'link_reminder'
+                              : tpl.id === 'link_reminder' || tpl.id === 'dm_auto_reply'
                                 ? 'info'
                                 : 'neutral'
                           }
@@ -1210,18 +1210,36 @@ export function AutomationsPage({
                       options={[
                         { value: 'contains', label: 'Contains keyword' },
                         { value: 'exact', label: 'Exact match' },
-                        { value: 'any', label: 'Any comment or reply' },
+                        {
+                          value: 'any',
+                          label:
+                            triggerType === 'dm_keyword'
+                              ? 'Any incoming DM'
+                              : triggerType === 'story_reply'
+                                ? 'Any story reply'
+                                : 'Any comment or reply',
+                        },
                       ]}
                       width="100%"
                     />
                     <GridSpan columns={2}>
                       <TextInput
                         label="Keywords"
-                        description="Comma separated"
+                        description={
+                          triggerType === 'dm_keyword'
+                            ? 'Comma separated — matches incoming DMs to your inbox'
+                            : triggerType === 'story_reply'
+                              ? 'Comma separated — matches replies to your Stories'
+                              : 'Comma separated'
+                        }
                         isDisabled={matchType === 'any'}
                         value={keywordsText}
                         onChange={(val) => setKeywordsText(val)}
-                        placeholder="guide, link, price"
+                        placeholder={
+                          triggerType === 'dm_keyword'
+                            ? 'hello, hi, info'
+                            : 'guide, link, price'
+                        }
                         width="100%"
                       />
                     </GridSpan>
@@ -1248,7 +1266,13 @@ export function AutomationsPage({
                   <TextArea
                     label="Direct message text"
                     rows={3}
-                    placeholder="Thanks for commenting. Here is the link you requested."
+                    placeholder={
+                      triggerType === 'dm_keyword'
+                        ? 'Hey! Thanks for messaging me — here is what you requested.'
+                        : triggerType === 'story_reply'
+                          ? 'Thanks for replying to my Story!'
+                          : 'Thanks for commenting. Here is the link you requested.'
+                    }
                     value={dmText}
                     onChange={(val) => setDmText(val.slice(0, 950))}
                     width="100%"

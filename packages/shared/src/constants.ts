@@ -651,6 +651,7 @@ export function extractEmailFromText(raw: string): string | null {
 }
 
 export const AUTOMATION_TEMPLATE_IDS = [
+  'dm_auto_reply',
   'email_freebie',
   'follow_freebie',
   'link_reminder',
@@ -664,7 +665,7 @@ export interface AutomationTemplatePreset {
   subtitle: string;
   badge: string;
   name: string;
-  triggerType: 'comment';
+  triggerType: 'comment' | 'story_reply' | 'dm_keyword';
   targetScope: 'specific_media' | 'next_media' | 'all_media';
   matchType: 'contains' | 'exact' | 'any';
   keywords: string[];
@@ -686,6 +687,29 @@ export const AUTOMATION_TEMPLATES: Record<
   AutomationTemplateId,
   AutomationTemplatePreset
 > = {
+  dm_auto_reply: {
+    id: 'dm_auto_reply',
+    title: 'DM Keyword Auto-Reply',
+    subtitle: 'Reply instantly whenever someone messages you a keyword in Instagram DMs',
+    badge: 'DM inbox',
+    name: 'DM Keyword Auto-Reply',
+    triggerType: 'dm_keyword',
+    targetScope: 'specific_media',
+    matchType: 'contains',
+    keywords: ['hello', 'hi', 'info'],
+    publicReplies: [],
+    captureEmail: false,
+    emailPrompt: '',
+    requireFollowGate: false,
+    followGatePrompt: '',
+    notFollowingMessage: '',
+    dmText: 'Hey! Thanks for messaging me — here is what you requested.',
+    buttonTitle: '',
+    defaultButtonUrl: '',
+    reminderEnabled: false,
+    reminderDelayMinutes: 30,
+    reminderText: '',
+  },
   email_freebie: {
     id: 'email_freebie',
     title: 'Freebie for Email',

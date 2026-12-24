@@ -989,4 +989,138 @@ describe('automation engine integration', () => {
     expect(syncRes.failed).toBe(0);
     expect(fetchSpy).toHaveBeenCalledTimes(3);
   });
+
+  it('creates a dm_auto_reply rule via POST /api/rules and replies to incoming hello DM webhooks', async () => {
+    const now = Date.now();
+    await db.insert(schema.users).values({
+      id: 'user_dm',
+      name: 'DM Creator',
+      plan: 'lifetime',
+      createdAt: now,
+      updatedAt: now,
+    });
+    const encryptedToken = await encryptSecret('ig_dm_token', config.tokenEncryptionKey);
+    await db.insert(schema.igAccounts).values({
+      id: 'acct_dm',
+      userId: 'user_dm',
+      igUserId: 'ig_dm_1',
+      igAppScopedId: null,
+      username: 'dm_creator',
+      accountType: 'CREATOR',
+      tokenMode: 'instagram',
+      accessTokenEncrypted: encryptedToken,
+      tokenExpiresAt: now + 86400_000,
+      lastRefreshedAt: now,
+      isActive: 1,
+      createdAt: now,
+    });
+
+    const enqueued: QueueJob[] = [];
+    const customAdapters: RuntimeAdapters = {
+      ...adapters,
+      async enqueue(job) {
+        enqueued.push(job);
+      },
+    };
+    const app = createApp(() => ({
+      getDb: () => db,
+      getConfig: () => config,
+      getAdapters: () => customAdapters,
+    }));
+    const token = await signJwt('user_dm', config.jwtSecret);
+    const cookie = `sprintdm_session=${token}`;
+
+    const createRes = await app.request('/api/rules', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookie },
+      body: JSON.stringify({
+        igAccountId: 'acct_dm',
+        name: 'DM Keyword Auto-Reply',
+        templateId: 'dm_auto_reply',
+        triggerType: 'dm_keyword',
+        targetScope: 'specific_media',
+        includeStories: false,
+        mediaId: null,
+        scheduledPostId: null,
+        matchType: 'contains',
+        keywords: ['hello', 'hi'],
+        publicReplies: [],
+        dmText: 'Hey! Thanks for messaging me — here is what you requested.',
+        dmButtons: [],
+        captureEmail: false,
+        emailPrompt: null,
+        requireFollowGate: false,
+        followGatePrompt: null,
+        notFollowingMessage: null,
+        reminderEnabled: false,
+        reminderDelayMinutes: 30,
+        reminderText: null,
+        isEnabled: true,
+      }),
+    });
+    expect(createRes.status).toBe(201);
+
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(new Response(JSON.stringify({ message_id: 'dm_reply_1' }), { status: 200 }));
+
+    const webhookBody = JSON.stringify({
+      object: 'instagram',
+      entry: [
+        {
+          id: 'ig_dm_1',
+          messaging: [
+            {
+              sender: { id: 'fan_dm_123' },
+              recipient: { id: 'ig_dm_1' },
+              message: { mid: 'mid_hello_1', text: 'hello' },
+            },
+          ],
+        },
+      ],
+    });
+    const key = await crypto.subtle.importKey(
+      'raw',
+      new TextEncoder().encode(config.instagramAppSecret),
+      { name: 'HMAC', hash: 'SHA-256' },
+      false,
+      ['sign'],
+    );
+    const rawSig = await crypto.subtle.sign(
+      'HMAC',
+      key,
+      new TextEncoder().encode(webhookBody),
+    );
+    const sig =
+      'sha256=' +
+      Array.from(new Uint8Array(rawSig))
+        .map((b) => b.toString(16).padStart(2, '0'))
+        .join('');
+
+    const webhookRes = await app.request('/webhooks/meta', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Hub-Signature-256': sig,
+      },
+      body: webhookBody,
+    });
+    expect(webhookRes.status).toBe(200);
+    expect(enqueued).toHaveLength(1);
+    expect(enqueued[0]?.type).toBe('PROCESS_DM_KEYWORD');
+
+    await processMessagingTextEvent(
+      db,
+      config,
+      customAdapters,
+      enqueued[0]!.payload as unknown as Parameters<typeof processMessagingTextEvent>[3],
+    );
+
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    const sentBody = JSON.parse(fetchSpy.mock.calls[0]![1]?.body as string);
+    expect(sentBody.recipient.id).toBe('fan_dm_123');
+    expect(sentBody.message.text).toBe(
+      'Hey! Thanks for messaging me — here is what you requested.',
+    );
+  });
 });
