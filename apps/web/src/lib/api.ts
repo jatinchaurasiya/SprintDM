@@ -53,8 +53,11 @@ export interface AuthMeResponse {
     id: string;
     email: string | null;
     name: string | null;
+    authProvider: 'instagram' | 'email' | 'google';
+    hasPassword: boolean;
     plan: 'free' | 'lifetime';
     upgradedAt: number | null;
+    createdAt: number;
   };
   limits: {
     maxIgAccounts: number;
@@ -78,6 +81,7 @@ export interface AuthMeResponse {
     profilePicUrl: string | null;
     accountType: 'CREATOR' | 'BUSINESS';
     tokenExpiresAt: number;
+    lastRefreshedAt: number;
     isActive: boolean;
   }>;
 }

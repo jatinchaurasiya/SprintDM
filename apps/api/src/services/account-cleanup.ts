@@ -2,6 +2,7 @@ import { eq, inArray, or } from 'drizzle-orm';
 import type { AppConfig, RuntimeAdapters } from '../adapters/types.js';
 import type { AppDb } from '../db/index.js';
 import {
+  authAttempts,
   automationDeliveries,
   automationRules,
   capturedLeads,
@@ -167,4 +168,58 @@ export async function deleteInstagramAccountData(
       }
     }
   }
+}
+
+/**
+ * Permanently delete an entire SprintDM workspace/user and all associated
+ * Instagram accounts, R2 media, rules, scheduled posts, Link-in-Bio pages,
+ * captured leads, analytics, billing records, and auth attempt logs.
+ */
+export async function deleteEntireUserAccount(
+  db: AppDb,
+  config: AppConfig,
+  adapters: RuntimeAdapters,
+  userId: string,
+): Promise<boolean> {
+  const [user] = await db
+    .select({ id: users.id, email: users.email })
+    .from(users)
+    .where(eq(users.id, userId))
+    .limit(1);
+  if (!user) return false;
+
+  const accounts = await db
+    .select({
+      id: igAccounts.id,
+      userId: igAccounts.userId,
+      igUserId: igAccounts.igUserId,
+      igAppScopedId: igAccounts.igAppScopedId,
+      accessTokenEncrypted: igAccounts.accessTokenEncrypted,
+      tokenMode: igAccounts.tokenMode,
+    })
+    .from(igAccounts)
+    .where(eq(igAccounts.userId, userId));
+
+  for (const acct of accounts) {
+    await deleteInstagramAccountData(db, config, adapters, acct, {
+      unsubscribeMeta: true,
+      purgeOrphanedIgUsers: false,
+    });
+  }
+
+  // Explicitly clear user-scoped rows before deleting user record
+  await db.delete(emailCaptureSessions).where(eq(emailCaptureSessions.userId, userId));
+  await db.delete(capturedLeads).where(eq(capturedLeads.userId, userId));
+  await db.delete(automationDeliveries).where(eq(automationDeliveries.userId, userId));
+  await db.delete(automationRules).where(eq(automationRules.userId, userId));
+  await db.delete(scheduledPosts).where(eq(scheduledPosts.userId, userId));
+  await db.delete(dailyAnalytics).where(eq(dailyAnalytics.userId, userId));
+  await db.delete(recentActivityLogs).where(eq(recentActivityLogs.userId, userId));
+  await db.delete(monthlyUsage).where(eq(monthlyUsage.userId, userId));
+  await db.delete(payments).where(eq(payments.userId, userId));
+  if (user.email) {
+    await db.delete(authAttempts).where(eq(authAttempts.email, user.email));
+  }
+  await db.delete(users).where(eq(users.id, userId));
+  return true;
 }

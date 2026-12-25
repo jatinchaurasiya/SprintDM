@@ -53,6 +53,9 @@ const AnalyticsPage = lazy(() =>
 const BillingPage = lazy(() =>
   import('./pages/BillingPage').then((m) => ({ default: m.BillingPage })),
 );
+const SettingsPage = lazy(() =>
+  import('./pages/SettingsPage').then((m) => ({ default: m.SettingsPage })),
+);
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -312,6 +315,19 @@ function AppRoutes() {
             }
           />
           <Route path="/billing" element={<BillingPage me={me} />} />
+          <Route
+            path="/settings"
+            element={
+              <SettingsPage
+                me={me}
+                onLogout={() => {
+                  setShouldCheckAuth(false);
+                  setSelectedAccountId('');
+                  qc.setQueryData(['auth-me'], null);
+                }}
+              />
+            }
+          />
           <Route path="*" element={<Navigate to="/dashboard" replace />} />
         </Route>
       </Routes>

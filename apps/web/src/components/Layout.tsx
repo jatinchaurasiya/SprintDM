@@ -8,6 +8,7 @@ import {
   Link2,
   BarChart3,
   CreditCard,
+  Settings,
   LogOut,
   Download,
   Instagram,
@@ -207,6 +208,12 @@ export function Layout({
               <Badge variant="purple" label="Unlimited" />
             ) : undefined
           }
+        />
+        <SideNavItem
+          label="Settings"
+          href="/settings"
+          isSelected={location.pathname === '/settings'}
+          icon={<Settings size={16} strokeWidth={1.5} />}
         />
       </SideNavSection>
     </SideNav>

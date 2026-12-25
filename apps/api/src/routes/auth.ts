@@ -1,14 +1,28 @@
 import { Hono } from 'hono';
-import { eq, and, or } from 'drizzle-orm';
+import { eq, and, or, inArray, desc } from 'drizzle-orm';
 import { getCookie, setCookie, deleteCookie } from 'hono/cookie';
 import { zValidator } from '@hono/zod-validator';
 import {
   PLAN_POLICIES,
   registerEmailSchema,
   loginEmailSchema,
+  updateProfileSchema,
+  changePasswordSchema,
+  deleteAccountSchema,
 } from '@sprintdm/shared';
 import type { HonoVariables } from '../adapters/types.js';
-import { users, igAccounts, monthlyUsage } from '../db/schema.js';
+import {
+  users,
+  igAccounts,
+  monthlyUsage,
+  automationRules,
+  scheduledPosts,
+  capturedLeads,
+  linkInBioPages,
+  linkInBioLinks,
+  dailyAnalytics,
+} from '../db/schema.js';
+import { deleteEntireUserAccount } from '../services/account-cleanup.js';
 import {
   hashPassword,
   passwordHashNeedsRehash,
@@ -57,6 +71,7 @@ authRoutes.get('/me', requireAuth, async (c) => {
       profilePicUrl: igAccounts.profilePicUrl,
       accountType: igAccounts.accountType,
       tokenExpiresAt: igAccounts.tokenExpiresAt,
+      lastRefreshedAt: igAccounts.lastRefreshedAt,
       isActive: igAccounts.isActive,
     })
     .from(igAccounts)
@@ -76,8 +91,11 @@ authRoutes.get('/me', requireAuth, async (c) => {
       id: user.id,
       email: user.email,
       name: user.name,
+      authProvider: user.authProvider,
+      hasPassword: Boolean(user.passwordHash),
       plan: user.plan,
       upgradedAt: user.upgradedAt,
+      createdAt: user.createdAt,
     },
     limits: PLAN_POLICIES[user.plan],
     monthlyUsage: {
@@ -91,6 +109,301 @@ authRoutes.get('/me', requireAuth, async (c) => {
     })),
   });
 });
+
+authRoutes.patch(
+  '/profile',
+  requireAuth,
+  zValidator('json', updateProfileSchema),
+  async (c) => {
+    const userId = c.get('userId')!;
+    const input = c.req.valid('json');
+    const db = c.get('db');
+
+    const [user] = await db
+      .select({
+        id: users.id,
+        email: users.email,
+        name: users.name,
+      })
+      .from(users)
+      .where(eq(users.id, userId))
+      .limit(1);
+    if (!user) return c.json({ error: 'User not found' }, 404);
+
+    let nextEmail = user.email;
+    if (input.email && input.email !== user.email) {
+      if (user.email) {
+        return c.json(
+          { error: 'Changing an existing sign-in email requires contacting support.' },
+          400,
+        );
+      }
+      const [conflict] = await db
+        .select({ id: users.id })
+        .from(users)
+        .where(eq(users.email, input.email))
+        .limit(1);
+      if (conflict) {
+        return c.json({ error: 'An account with this email already exists' }, 409);
+      }
+      nextEmail = input.email;
+    }
+
+    try {
+      await db
+        .update(users)
+        .set({
+          name: input.name,
+          email: nextEmail,
+          updatedAt: Date.now(),
+        })
+        .where(eq(users.id, userId));
+    } catch (err) {
+      if (isUniqueConstraintError(err)) {
+        return c.json({ error: 'An account with this email already exists' }, 409);
+      }
+      throw err;
+    }
+
+    return c.json({
+      ok: true,
+      user: { id: userId, name: input.name, email: nextEmail },
+    });
+  },
+);
+
+authRoutes.post(
+  '/password',
+  requireAuth,
+  zValidator('json', changePasswordSchema),
+  async (c) => {
+    const userId = c.get('userId')!;
+    const input = c.req.valid('json');
+    const db = c.get('db');
+    const ipHash = await hashIp(getClientIp(c));
+
+    const [user] = await db
+      .select({
+        id: users.id,
+        email: users.email,
+        passwordHash: users.passwordHash,
+        tokenVersion: users.tokenVersion,
+      })
+      .from(users)
+      .where(eq(users.id, userId))
+      .limit(1);
+    if (!user) return c.json({ error: 'User not found' }, 404);
+
+    if (!user.email) {
+      return c.json(
+        { error: 'Add an email address in Profile before setting a password.' },
+        400,
+      );
+    }
+
+    if ((await countFailedLogins(db, user.email, ipHash, 15 * 60_000)) >= 10) {
+      return c.json(
+        { error: 'Too many failed attempts. Try again later.' },
+        429,
+      );
+    }
+
+    if (user.passwordHash) {
+      if (!input.currentPassword) {
+        return c.json({ error: 'Enter your current password.' }, 400);
+      }
+      const valid = await verifyPassword(input.currentPassword, user.passwordHash);
+      if (!valid) {
+        await recordAuthAttempt(db, { email: user.email, ipHash, success: false });
+        return c.json({ error: 'Current password is incorrect.' }, 401);
+      }
+    }
+
+    const nextHash = await hashPassword(input.newPassword);
+    const nextTokenVersion = (user.tokenVersion ?? 0) + 1;
+
+    await db
+      .update(users)
+      .set({
+        passwordHash: nextHash,
+        tokenVersion: nextTokenVersion,
+        updatedAt: Date.now(),
+      })
+      .where(eq(users.id, userId));
+
+    await recordAuthAttempt(db, { email: user.email, ipHash, success: true });
+    // Keep this browser signed in while revoking all other active sessions.
+    await setSessionCookie(c, userId, nextTokenVersion);
+    return c.json({ ok: true });
+  },
+);
+
+authRoutes.post('/logout-all', requireAuth, async (c) => {
+  const userId = c.get('userId')!;
+  await revokeUserSessions(c.get('db'), userId);
+  clearSessionCookie(c);
+  return c.json({ ok: true });
+});
+
+authRoutes.get('/export', requireAuth, async (c) => {
+  const userId = c.get('userId')!;
+  const db = c.get('db');
+
+  const [user] = await db
+    .select({
+      id: users.id,
+      email: users.email,
+      name: users.name,
+      authProvider: users.authProvider,
+      plan: users.plan,
+      upgradedAt: users.upgradedAt,
+      createdAt: users.createdAt,
+    })
+    .from(users)
+    .where(eq(users.id, userId))
+    .limit(1);
+  if (!user) return c.json({ error: 'User not found' }, 404);
+
+  const [accounts, rules, posts, leads, pages, analytics] = await Promise.all([
+    db
+      .select({
+        id: igAccounts.id,
+        igUserId: igAccounts.igUserId,
+        username: igAccounts.username,
+        accountType: igAccounts.accountType,
+        tokenExpiresAt: igAccounts.tokenExpiresAt,
+        isActive: igAccounts.isActive,
+        createdAt: igAccounts.createdAt,
+      })
+      .from(igAccounts)
+      .where(eq(igAccounts.userId, userId)),
+    db
+      .select({
+        id: automationRules.id,
+        igAccountId: automationRules.igAccountId,
+        name: automationRules.name,
+        triggerType: automationRules.triggerType,
+        targetScope: automationRules.targetScope,
+        mediaId: automationRules.mediaId,
+        matchType: automationRules.matchType,
+        keywordsJson: automationRules.keywordsJson,
+        publicRepliesJson: automationRules.publicRepliesJson,
+        dmText: automationRules.dmText,
+        dmButtonsJson: automationRules.dmButtonsJson,
+        captureEmail: automationRules.captureEmail,
+        requireFollowGate: automationRules.requireFollowGate,
+        reminderEnabled: automationRules.reminderEnabled,
+        isEnabled: automationRules.isEnabled,
+        createdAt: automationRules.createdAt,
+      })
+      .from(automationRules)
+      .where(eq(automationRules.userId, userId))
+      .orderBy(desc(automationRules.createdAt)),
+    db
+      .select({
+        id: scheduledPosts.id,
+        igAccountId: scheduledPosts.igAccountId,
+        mediaType: scheduledPosts.mediaType,
+        caption: scheduledPosts.caption,
+        scheduledAt: scheduledPosts.scheduledAt,
+        status: scheduledPosts.status,
+        igMediaId: scheduledPosts.igMediaId,
+        createdAt: scheduledPosts.createdAt,
+      })
+      .from(scheduledPosts)
+      .where(eq(scheduledPosts.userId, userId))
+      .orderBy(desc(scheduledPosts.scheduledAt)),
+    db
+      .select({
+        id: capturedLeads.id,
+        igAccountId: capturedLeads.igAccountId,
+        ruleId: capturedLeads.ruleId,
+        username: capturedLeads.username,
+        email: capturedLeads.email,
+        sourceText: capturedLeads.sourceText,
+        createdAt: capturedLeads.createdAt,
+      })
+      .from(capturedLeads)
+      .where(eq(capturedLeads.userId, userId))
+      .orderBy(desc(capturedLeads.createdAt)),
+    db
+      .select({
+        id: linkInBioPages.id,
+        igAccountId: linkInBioPages.igAccountId,
+        slug: linkInBioPages.slug,
+        displayName: linkInBioPages.displayName,
+        bioText: linkInBioPages.bioText,
+        totalViews: linkInBioPages.totalViews,
+      })
+      .from(linkInBioPages)
+      .where(eq(linkInBioPages.userId, userId)),
+    db
+      .select({
+        date: dailyAnalytics.date,
+        igAccountId: dailyAnalytics.igAccountId,
+        ruleId: dailyAnalytics.ruleId,
+        commentsMatched: dailyAnalytics.commentsMatched,
+        dmsSent: dailyAnalytics.dmsSent,
+        followGatePrompts: dailyAnalytics.followGatePrompts,
+        followGatePassed: dailyAnalytics.followGatePassed,
+        linkClicks: dailyAnalytics.linkClicks,
+      })
+      .from(dailyAnalytics)
+      .where(eq(dailyAnalytics.userId, userId)),
+  ]);
+
+  const pageIds = pages.map((p) => p.id);
+  const bioLinks =
+    pageIds.length > 0
+      ? await db
+          .select({
+            id: linkInBioLinks.id,
+            pageId: linkInBioLinks.pageId,
+            title: linkInBioLinks.title,
+            url: linkInBioLinks.url,
+            clicks: linkInBioLinks.clicks,
+            isActive: linkInBioLinks.isActive,
+          })
+          .from(linkInBioLinks)
+          .where(inArray(linkInBioLinks.pageId, pageIds))
+      : [];
+
+  const payload = {
+    exportedAt: new Date().toISOString(),
+    user,
+    igAccounts: accounts.map((a) => ({ ...a, isActive: a.isActive === 1 })),
+    automationRules: rules,
+    scheduledPosts: posts,
+    capturedLeads: leads,
+    linkInBioPages: pages,
+    linkInBioLinks: bioLinks,
+    dailyAnalytics: analytics,
+  };
+
+  c.header('Content-Disposition', 'attachment; filename="sprintdm-data-export.json"');
+  c.header('Cache-Control', 'no-store');
+  return c.json(payload);
+});
+
+authRoutes.delete(
+  '/account',
+  requireAuth,
+  zValidator('json', deleteAccountSchema),
+  async (c) => {
+    const userId = c.get('userId')!;
+    const deleted = await deleteEntireUserAccount(
+      c.get('db'),
+      c.get('config'),
+      c.get('adapters'),
+      userId,
+    );
+    clearSessionCookie(c);
+    if (!deleted) {
+      return c.json({ error: 'Account not found' }, 404);
+    }
+    return c.json({ ok: true });
+  },
+);
 
 authRoutes.post(
   '/register',

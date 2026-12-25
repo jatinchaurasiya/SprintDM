@@ -274,5 +274,24 @@ export const loginEmailSchema = z.object({
   password: z.string().min(1).max(128),
 });
 
+export const updateProfileSchema = z.object({
+  name: z.string().trim().min(1).max(60),
+  email: z.string().trim().toLowerCase().email().max(160).optional(),
+});
+
+export const changePasswordSchema = z.object({
+  currentPassword: z.string().min(1).max(128).optional(),
+  newPassword: z.string().min(8, 'New password must be at least 8 characters').max(128),
+});
+
+export const deleteAccountSchema = z.object({
+  confirm: z.literal('DELETE', {
+    errorMap: () => ({ message: 'Type DELETE to confirm account deletion' }),
+  }),
+});
+
 export type RegisterEmailInput = z.infer<typeof registerEmailSchema>;
 export type LoginEmailInput = z.infer<typeof loginEmailSchema>;
+export type UpdateProfileInput = z.infer<typeof updateProfileSchema>;
+export type ChangePasswordInput = z.infer<typeof changePasswordSchema>;
+export type DeleteAccountInput = z.infer<typeof deleteAccountSchema>;
