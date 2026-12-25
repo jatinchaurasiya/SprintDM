@@ -23,6 +23,41 @@ billingRoutes.post('/checkout', async (c) => {
   if (user.plan === 'lifetime') {
     return c.json({ error: 'Account already has Creator Unlimited plan' }, 400);
   }
+  if (config.dodoApiKey && config.dodoProductIdLifetime) {
+    const dodoApiBase = config.dodoCheckoutUrl.includes('test.')
+      ? 'https://test.dodopayments.com'
+      : 'https://live.dodopayments.com';
+    const res = await fetch(`${dodoApiBase}/checkouts`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${config.dodoApiKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        product_cart: [{ product_id: config.dodoProductIdLifetime, quantity: 1 }],
+        ...(user.email || user.name
+          ? {
+              customer: {
+                ...(user.email ? { email: user.email } : {}),
+                ...(user.name ? { name: user.name } : {}),
+              },
+            }
+          : {}),
+        metadata: { user_id: userId },
+        return_url: `${config.appUrl}/billing?success=1`,
+      }),
+      signal: AbortSignal.timeout(15_000),
+    });
+    if (!res.ok) {
+      return c.json({ error: 'Unable to create checkout session' }, 502);
+    }
+    const data = (await res.json()) as { checkout_url?: string };
+    if (!data.checkout_url) {
+      return c.json({ error: 'Checkout session missing URL' }, 502);
+    }
+    return c.json({ checkoutUrl: data.checkout_url });
+  }
+
   if (!config.dodoCheckoutUrl) {
     return c.json({ error: 'Dodo Payments checkout URL is not configured' }, 500);
   }

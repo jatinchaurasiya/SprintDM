@@ -465,8 +465,16 @@ export async function loadLinkedRulesByPostIds(
     ),
   );
 
-  const [linkedByCol, legacyRules] = await Promise.all([
-    db
+  const CHUNK_SIZE = 80;
+  const linkedByCol: Array<{
+    id: string;
+    name: string;
+    isEnabled: number;
+    scheduledPostId: string | null;
+  }> = [];
+  for (let i = 0; i < postIds.length; i += CHUNK_SIZE) {
+    const chunk = postIds.slice(i, i + CHUNK_SIZE);
+    const rows = await db
       .select({
         id: automationRules.id,
         name: automationRules.name,
@@ -477,26 +485,36 @@ export async function loadLinkedRulesByPostIds(
       .where(
         and(
           eq(automationRules.userId, userId),
-          inArray(automationRules.scheduledPostId, postIds),
+          inArray(automationRules.scheduledPostId, chunk),
         ),
-      ),
-    legacyRuleIds.length > 0
-      ? db
-          .select({
-            id: automationRules.id,
-            name: automationRules.name,
-            isEnabled: automationRules.isEnabled,
-            scheduledPostId: automationRules.scheduledPostId,
-          })
-          .from(automationRules)
-          .where(
-            and(
-              eq(automationRules.userId, userId),
-              inArray(automationRules.id, legacyRuleIds),
-            ),
-          )
-      : Promise.resolve([]),
-  ]);
+      );
+    linkedByCol.push(...rows);
+  }
+
+  const legacyRules: Array<{
+    id: string;
+    name: string;
+    isEnabled: number;
+    scheduledPostId: string | null;
+  }> = [];
+  for (let i = 0; i < legacyRuleIds.length; i += CHUNK_SIZE) {
+    const chunk = legacyRuleIds.slice(i, i + CHUNK_SIZE);
+    const rows = await db
+      .select({
+        id: automationRules.id,
+        name: automationRules.name,
+        isEnabled: automationRules.isEnabled,
+        scheduledPostId: automationRules.scheduledPostId,
+      })
+      .from(automationRules)
+      .where(
+        and(
+          eq(automationRules.userId, userId),
+          inArray(automationRules.id, chunk),
+        ),
+      );
+    legacyRules.push(...rows);
+  }
 
   const seenByPost = new Map<string, Set<string>>();
   const pushRule = (postId: string, rule: LinkedRuleSummary) => {

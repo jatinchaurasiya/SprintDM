@@ -2,6 +2,14 @@ import type { Redis } from 'ioredis';
 import type { Queue } from 'bullmq';
 import type { QueueJob, RuntimeAdapters } from './types.js';
 
+const INCR_WITH_EXPIRE_LUA = `
+local val = redis.call('INCR', KEYS[1])
+if val == 1 then
+  redis.call('EXPIRE', KEYS[1], tonumber(ARGV[1]))
+end
+return val
+`;
+
 export function createVpsAdapters(
   redis: Redis,
   queue: Queue<QueueJob>,
@@ -20,7 +28,12 @@ export function createVpsAdapters(
     async cacheGet<T>(key: string): Promise<T | null> {
       const raw = await redis.get(`cache:${key}`);
       if (!raw) return null;
-      return JSON.parse(raw) as T;
+      try {
+        return JSON.parse(raw) as T;
+      } catch {
+        await redis.del(`cache:${key}`).catch(() => {});
+        return null;
+      }
     },
 
     async cacheSet<T>(key: string, value: T, ttlSeconds: number): Promise<void> {
@@ -33,11 +46,13 @@ export function createVpsAdapters(
 
     async incrementCounter(key: string, windowSeconds: number): Promise<number> {
       const redisKey = `cnt:${key}`;
-      const val = await redis.incr(redisKey);
-      if (val === 1) {
-        await redis.expire(redisKey, windowSeconds);
-      }
-      return val;
+      const val = await redis.eval(
+        INCR_WITH_EXPIRE_LUA,
+        1,
+        redisKey,
+        String(windowSeconds),
+      );
+      return Number(val);
     },
   };
 }

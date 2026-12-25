@@ -431,6 +431,8 @@ async function dispatchTrackedRuleDm(params: {
     const trackedUrl = `${config.apiUrl.replace(/\/$/, '')}/r/${deliveryId}`;
     effectiveButtons = [{ ...firstBtn, url: trackedUrl }, ...rule.dmButtons.slice(1)];
 
+    // P1-6: Insert as 'sending' so a failed Meta send NEVER fires a ghost
+    // follow-up reminder 30 minutes later.
     await db.insert(automationDeliveries).values({
       id: deliveryId,
       userId: ctx.userId,
@@ -445,70 +447,84 @@ async function dispatchTrackedRuleDm(params: {
       reminderDueAt: now + Math.max(1, rule.reminderDelayMinutes) * 60_000,
       clickedAt: null,
       reminderSentAt: null,
-      reminderStatus: params.recipientIgsid ? 'pending' : 'none',
+      reminderStatus: 'sending',
       createdAt: now,
     });
   }
 
   const payload = buildDmMessagePayload(body, effectiveButtons);
   let res: { message_id?: string; recipient_id?: string };
-  if (params.commentId) {
-    try {
-      res = await sendPrivateReplyToComment(
+  try {
+    if (params.commentId) {
+      try {
+        res = await sendPrivateReplyToComment(
+          ctx.igUserId,
+          params.commentId,
+          payload,
+          token,
+          config.metaGraphVersion,
+          graphBaseUrl,
+        );
+      } catch (err) {
+        // Some Instagram Login accounts/versions reject structured template
+        // attachments on comment_id Private Replies with HTTP 400. Fall back
+        // to plain text with clickable URLs so the DM still delivers.
+        if (
+          'attachment' in payload &&
+          err instanceof MetaApiError &&
+          err.status === 400 &&
+          !err.isTokenInvalid &&
+          !err.isRateLimited &&
+          !err.isDmAccessDisabled
+        ) {
+          const fallbackLinks = effectiveButtons
+            .slice(0, 3)
+            .map((b) => `👉 ${b.title}: ${b.url}`)
+            .join('\n');
+          const fallbackText = fallbackLinks ? `${body}\n\n${fallbackLinks}` : body;
+          res = await sendPrivateReplyToComment(
+            ctx.igUserId,
+            params.commentId,
+            { text: fallbackText },
+            token,
+            config.metaGraphVersion,
+            graphBaseUrl,
+          );
+        } else {
+          throw err;
+        }
+      }
+    } else {
+      res = await sendDirectMessage(
         ctx.igUserId,
-        params.commentId,
+        params.recipientIgsid!,
         payload,
         token,
         config.metaGraphVersion,
         graphBaseUrl,
       );
-    } catch (err) {
-      // Some Instagram Login accounts/versions reject structured template
-      // attachments on comment_id Private Replies with HTTP 400. Fall back
-      // to plain text with clickable URLs so the DM still delivers.
-      if (
-        'attachment' in payload &&
-        err instanceof MetaApiError &&
-        err.status === 400 &&
-        !err.isTokenInvalid &&
-        !err.isRateLimited &&
-        !err.isDmAccessDisabled
-      ) {
-        const fallbackLinks = effectiveButtons
-          .slice(0, 3)
-          .map((b) => `👉 ${b.title}: ${b.url}`)
-          .join('\n');
-        const fallbackText = fallbackLinks ? `${body}\n\n${fallbackLinks}` : body;
-        res = await sendPrivateReplyToComment(
-          ctx.igUserId,
-          params.commentId,
-          { text: fallbackText },
-          token,
-          config.metaGraphVersion,
-          graphBaseUrl,
-        );
-      } else {
-        throw err;
-      }
     }
-  } else {
-    res = await sendDirectMessage(
-      ctx.igUserId,
-      params.recipientIgsid!,
-      payload,
-      token,
-      config.metaGraphVersion,
-      graphBaseUrl,
-    );
+  } catch (sendErr) {
+    if (deliveryId) {
+      await db
+        .delete(automationDeliveries)
+        .where(eq(automationDeliveries.id, deliveryId))
+        .catch(() => {});
+    }
+    throw sendErr;
   }
 
   if (deliveryId) {
     const resolvedRecipient = params.recipientIgsid ?? res?.recipient_id ?? null;
+    // P2-4: Comment Private Replies do NOT open Meta's 24-hour messaging window
+    // until the recipient replies back — only DM-initiated / postback threads
+    // can receive automated follow-up reminders.
+    const canSendReminder = Boolean(!params.commentId && resolvedRecipient);
     await db
       .update(automationDeliveries)
       .set({
         recipientIgsid: resolvedRecipient,
-        reminderStatus: resolvedRecipient ? 'pending' : 'skipped_window',
+        reminderStatus: canSendReminder ? 'pending' : 'skipped_window',
       })
       .where(eq(automationDeliveries.id, deliveryId));
   }
@@ -733,14 +749,8 @@ export async function processCommentEvent(
       : undefined;
 
   const rule = specificMatch ?? nextMatch ?? globalMatch;
-  // Drop non-matching comments immediately without analytics/activity writes
+  // Drop non-matching comments immediately without D1 analytics/activity/webhook writes (P1-4)
   if (!rule) {
-    await recordWebhookOutcome(db, {
-      igUserId: ctx.igUserId,
-      eventKind: 'comment',
-      outcome: 'no_rule_match',
-      detail: `media=${event.mediaId} activeCommentRules=${commentRules.length}`,
-    });
     return;
   }
 
@@ -967,7 +977,7 @@ export async function processCommentEvent(
       });
     }
   } catch (err) {
-    if (err instanceof MetaApiError && err.isRateLimited) {
+    if (err instanceof MetaApiError && (err.isRateLimited || err.status >= 500)) {
       await releaseMonthlyDmQuota(db, ctx.userId);
       await releaseIdempotencyKey(db, commentKey);
       await adapters.enqueue({
@@ -1048,8 +1058,17 @@ export async function processFollowGatePostback(
   if (!claimed) return;
 
   const graphBaseUrl = resolveGraphBaseUrl(config, ctx.tokenMode);
+  const unlockKey = `meta:followgate:${rule.id}:${event.senderIgsid}`;
 
   try {
+    // P1-7: Short-circuit BEFORE calling checkUserFollowsCreator if already unlocked.
+    const [alreadyUnlocked] = await db
+      .select({ eventKey: processedEvents.eventKey })
+      .from(processedEvents)
+      .where(eq(processedEvents.eventKey, unlockKey))
+      .limit(1);
+    if (alreadyUnlocked) return;
+
     const profile = await checkUserFollowsCreator(
       event.senderIgsid,
       token,
@@ -1073,7 +1092,6 @@ export async function processFollowGatePostback(
       }
 
       // One reward DM per sender+rule, however many times they tap.
-      const unlockKey = `meta:followgate:${rule.id}:${event.senderIgsid}`;
       const firstUnlock = await claimIdempotencyKey(db, unlockKey);
       if (!firstUnlock) return;
 
@@ -1130,35 +1148,114 @@ export async function processFollowGatePostback(
         status: 'sent',
       });
     } else {
+      // P1-7: Cap non-follower retry DMs per sender+rule and enforce monthly DM quota.
+      const retryCount = await adapters.incrementCounter(
+        `fg_retry:${rule.id}:${event.senderIgsid}`,
+        3600,
+      );
+      if (retryCount > 5) return;
+
       const dmHourlyCount = await adapters.incrementCounter(
         `dm_hr:${ctx.igUserId}`,
         3600,
       );
       if (dmHourlyCount > META_PRIVATE_REPLY_HOURLY_SAFE_LIMIT) return;
 
-      await sendDirectMessage(
-        ctx.igUserId,
-        event.senderIgsid,
-        {
-          attachment: {
-            type: 'template',
-            payload: {
-              template_type: 'button',
-              text: rule.notFollowingMessage,
-              buttons: [
-                {
-                  type: 'postback',
-                  title: "I'm Following — Retry",
-                  payload: event.payload,
-                },
-              ],
-            },
-          },
-        },
-        token,
-        config.metaGraphVersion,
-        graphBaseUrl,
+      const retryQuotaReserved = await reserveMonthlyDmQuota(
+        db,
+        ctx.userId,
+        ctx.plan,
       );
+      if (!retryQuotaReserved) {
+        await logActivity(db, {
+          userId: ctx.userId,
+          igAccountId: ctx.igAccountId,
+          ruleId: rule.id,
+          eventType: 'follow_gate_fail',
+          commenterUsername: profile.username,
+          status: 'skipped_quota',
+          errorDetail: 'Monthly DM quota reached',
+        });
+        return;
+      }
+
+      const profileUrl = `https://instagram.com/${encodeURIComponent(ctx.username)}`;
+      const buttons = [
+        {
+          type: 'web_url' as const,
+          title: 'Follow Now',
+          url: profileUrl,
+        },
+        {
+          type: 'postback' as const,
+          title: 'I Followed — Retry',
+          payload: event.payload,
+        },
+      ];
+
+      try {
+        try {
+          await sendDirectMessage(
+            ctx.igUserId,
+            event.senderIgsid,
+            {
+              attachment: {
+                type: 'template',
+                payload: {
+                  template_type: 'button',
+                  text: rule.notFollowingMessage,
+                  buttons,
+                },
+              },
+            },
+            token,
+            config.metaGraphVersion,
+            graphBaseUrl,
+          );
+        } catch (tplErr) {
+          if (
+            tplErr instanceof MetaApiError &&
+            tplErr.status === 400 &&
+            !tplErr.isTokenInvalid &&
+            !tplErr.isRateLimited &&
+            !tplErr.isDmAccessDisabled
+          ) {
+            await sendDirectMessage(
+              ctx.igUserId,
+              event.senderIgsid,
+              {
+                attachment: {
+                  type: 'template',
+                  payload: {
+                    template_type: 'generic',
+                    elements: [
+                      {
+                        title: rule.notFollowingMessage.slice(0, 80),
+                        buttons,
+                      },
+                    ],
+                  },
+                },
+              },
+              token,
+              config.metaGraphVersion,
+              graphBaseUrl,
+            );
+          } else {
+            throw tplErr;
+          }
+        }
+      } catch (retrySendErr) {
+        await releaseMonthlyDmQuota(db, ctx.userId);
+        throw retrySendErr;
+      }
+
+      await recordAnalyticsRollup(db, {
+        userId: ctx.userId,
+        igAccountId: ctx.igAccountId,
+        ruleId: rule.id,
+        dmsSent: 1,
+      });
       await logActivity(db, {
         userId: ctx.userId,
         igAccountId: ctx.igAccountId,
@@ -1169,7 +1266,7 @@ export async function processFollowGatePostback(
       });
     }
   } catch (err) {
-    if (err instanceof MetaApiError && err.isRateLimited) {
+    if (err instanceof MetaApiError && (err.isRateLimited || err.status >= 500)) {
       await releaseIdempotencyKey(db, postbackKey);
       await adapters.enqueue({
         type: 'PROCESS_POSTBACK',
@@ -1286,17 +1383,16 @@ export async function processMessagingTextEvent(
             })
             .onConflictDoNothing();
 
-          await db
-            .update(emailCaptureSessions)
-            .set({ status: 'completed', updatedAt: now })
-            .where(eq(emailCaptureSessions.id, pendingSession.id));
-
           const quotaReserved = await reserveMonthlyDmQuota(
             db,
             ctx.userId,
             ctx.plan,
           );
           if (!quotaReserved) {
+            await db
+              .update(emailCaptureSessions)
+              .set({ status: 'completed', updatedAt: now })
+              .where(eq(emailCaptureSessions.id, pendingSession.id));
             await logActivity(db, {
               userId: ctx.userId,
               igAccountId: ctx.igAccountId,
@@ -1322,6 +1418,11 @@ export async function processMessagingTextEvent(
               recipientIgsid: event.senderIgsid,
               commenterUsername: pendingSession.commenterUsername ?? undefined,
             });
+            // P1-8: Mark session completed ONLY after Meta acknowledges the reward DM.
+            await db
+              .update(emailCaptureSessions)
+              .set({ status: 'completed', updatedAt: Date.now() })
+              .where(eq(emailCaptureSessions.id, pendingSession.id));
             await recordAnalyticsRollup(db, {
               userId: ctx.userId,
               igAccountId: ctx.igAccountId,
@@ -1339,6 +1440,22 @@ export async function processMessagingTextEvent(
             });
           } catch (err) {
             await releaseMonthlyDmQuota(db, ctx.userId);
+            const isTransient =
+              err instanceof MetaApiError &&
+              (err.isRateLimited || err.status >= 500);
+            if (isTransient) {
+              await releaseIdempotencyKey(db, msgKey);
+              await adapters.enqueue({
+                type: 'PROCESS_DM_KEYWORD',
+                payload: event as unknown as Record<string, unknown>,
+                delayMs: 120_000,
+              });
+              return;
+            }
+            await db
+              .update(emailCaptureSessions)
+              .set({ status: 'completed', updatedAt: Date.now() })
+              .where(eq(emailCaptureSessions.id, pendingSession.id));
             const errorDetail = await handleMetaFailure(db, adapters, ctx, err);
             await logActivity(db, {
               userId: ctx.userId,
@@ -1461,7 +1578,6 @@ export async function processMessagingTextEvent(
   }
 
   const graphBaseUrl = resolveGraphBaseUrl(config, ctx.tokenMode);
-  const footer = PLAN_POLICIES[ctx.plan].dmBrandingFooter;
   const jobType = event.isStoryReply ? 'PROCESS_STORY_EVENT' : 'PROCESS_DM_KEYWORD';
 
   const releaseReservation = async (): Promise<void> => {
@@ -1612,7 +1728,7 @@ export async function processMessagingTextEvent(
       });
     }
   } catch (err) {
-    if (err instanceof MetaApiError && err.isRateLimited) {
+    if (err instanceof MetaApiError && (err.isRateLimited || err.status >= 500)) {
       await releaseReservation();
       await adapters.enqueue({
         type: jobType,
@@ -1696,7 +1812,13 @@ export async function runDueAutomationReminders(
       .from(users)
       .where(eq(users.id, item.userId))
       .limit(1);
-    if (!user) continue;
+    if (!user) {
+      await db
+        .update(automationDeliveries)
+        .set({ reminderStatus: 'skipped_window', reminderSentAt: null })
+        .where(eq(automationDeliveries.id, item.id));
+      continue;
+    }
 
     const [ruleRow] = item.ruleId
       ? await db
@@ -1811,6 +1933,7 @@ export async function runDueAutomationReminders(
           {
             igAccountId: acct.id,
             igUserId: acct.igUserId,
+            igAppScopedId: acct.igAppScopedId,
             username: acct.username,
           },
           err,

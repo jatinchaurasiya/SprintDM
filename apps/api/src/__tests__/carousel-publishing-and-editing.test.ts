@@ -417,4 +417,85 @@ describe('carousel scheduling, editing & resumable publishing', () => {
       'uploads/user_c1/s2.mp4',
     ]);
   });
+
+  it('preserves carousel child container IDs on Meta 429 rate limit and binds rules in stale reaper', async () => {
+    await seed();
+    const now = Date.now();
+    await db.insert(schema.scheduledPosts).values([
+      {
+        id: 'sp_car_429',
+        userId: 'user_c1',
+        igAccountId: 'acct_c1',
+        mediaType: 'CAROUSEL',
+        r2KeysJson: JSON.stringify([
+          'uploads/user_c1/a.jpg',
+          'uploads/user_c1/b.mp4',
+        ]),
+        caption: 'Rate limited carousel',
+        scheduledAt: now - 1000,
+        status: 'scheduled',
+        metaChildIdsJson: JSON.stringify([
+          { key: 'uploads/user_c1/a.jpg', id: 'child_a' },
+          { key: 'uploads/user_c1/b.mp4', id: 'child_b' },
+        ]),
+        containerCreatedAt: now - 60_000,
+        retryCount: 0,
+        createdAt: now,
+        updatedAt: now,
+      },
+      {
+        id: 'sp_stale_pub',
+        userId: 'user_c1',
+        igAccountId: 'acct_c1',
+        mediaType: 'IMAGE',
+        r2KeysJson: JSON.stringify(['uploads/user_c1/stale.jpg']),
+        caption: 'Recovered caption',
+        scheduledAt: now - 15 * 60_000,
+        status: 'publishing',
+        igMediaId: 'ig_recovered_1',
+        createdAt: now - 15 * 60_000,
+        updatedAt: now - 15 * 60_000,
+      },
+    ]);
+    await db.insert(schema.automationRules).values({
+      id: 'rule_stale_bind',
+      userId: 'user_c1',
+      igAccountId: 'acct_c1',
+      name: 'Bind on recovery',
+      triggerType: 'comment',
+      targetScope: 'specific_media',
+      scheduledPostId: 'sp_stale_pub',
+      mediaId: null,
+      matchType: 'any',
+      dmText: 'Hey!',
+      isEnabled: 1,
+      createdAt: now - 20 * 60_000,
+      updatedAt: now - 20 * 60_000,
+    });
+
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(JSON.stringify({ error: { message: 'Rate limited', code: 4 } }), {
+        status: 429,
+      }),
+    );
+
+    const outcome = await runDueScheduledPosts(db, config, adapters);
+    expect(outcome.published).toBe(1);
+    expect(outcome.failed).toBe(0);
+
+    const [carRow] = await db
+      .select()
+      .from(schema.scheduledPosts)
+      .where(eq(schema.scheduledPosts.id, 'sp_car_429'));
+    expect(carRow?.status).toBe('scheduled');
+    expect(carRow?.retryCount).toBe(0);
+    expect(JSON.parse(carRow!.metaChildIdsJson!)).toHaveLength(2);
+    expect(carRow?.containerCreatedAt).not.toBeNull();
+
+    const [boundRule] = await db
+      .select()
+      .from(schema.automationRules)
+      .where(eq(schema.automationRules.id, 'rule_stale_bind'));
+    expect(boundRule?.mediaId).toBe('ig_recovered_1');
+  });
 });

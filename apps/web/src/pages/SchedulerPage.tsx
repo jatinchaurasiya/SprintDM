@@ -11,6 +11,7 @@ import { TextArea } from '@astryxdesign/core/TextArea';
 import { FileInput } from '@astryxdesign/core/FileInput';
 import { DateTimeInput, type ISODateTimeString } from '@astryxdesign/core/DateTimeInput';
 import { Selector } from '@astryxdesign/core/Selector';
+import { Switch } from '@astryxdesign/core/Switch';
 import {
   SegmentedControl,
   SegmentedControlItem,
@@ -88,6 +89,7 @@ export function SchedulerPage({
   const [caption, setCaption] = useState('');
   const [dateTime, setDateTime] = useState('');
   const [autoAttachRuleId, setAutoAttachRuleId] = useState('none');
+  const [confirmRetargetRule, setConfirmRetargetRule] = useState(false);
   const [file, setFile] = useState<File | null>(null);
   const [filePreviewUrl, setFilePreviewUrl] = useState<string | null>(null);
   const [carouselSlides, setCarouselSlides] = useState<CarouselSlide[]>([]);
@@ -172,6 +174,14 @@ export function SchedulerPage({
   const ruleNameById = useMemo(
     () => new Map((rulesData?.rules ?? []).map((r) => [r.id, r.name])),
     [rulesData?.rules],
+  );
+  const needsRetargetConfirm = useMemo(
+    () =>
+      Boolean(
+        autoAttachRuleId !== 'none' &&
+          (rulesData?.rules ?? []).find((r) => r.id === autoAttachRuleId)?.mediaId,
+      ),
+    [autoAttachRuleId, rulesData?.rules],
   );
 
   const igMediaById = useMemo(
@@ -374,7 +384,12 @@ export function SchedulerPage({
             caption,
             scheduledAt: new Date(dateTime).getTime(),
             ...(autoAttachRuleId && autoAttachRuleId !== 'none'
-              ? { autoAttachRuleId }
+              ? {
+                  autoAttachRuleId,
+                  ...(needsRetargetConfirm && confirmRetargetRule
+                    ? { confirmRetargetRule: true }
+                    : {}),
+                }
               : {}),
           }),
         });
@@ -394,6 +409,7 @@ export function SchedulerPage({
       setCarouselSlides([]);
       setCaption('');
       setAutoAttachRuleId('none');
+      setConfirmRetargetRule(false);
       void qc.invalidateQueries({ queryKey: ['scheduler', selectedAccountId] });
       void qc.invalidateQueries({ queryKey: ['rules', selectedAccountId] });
       void qc.invalidateQueries({ queryKey: ['auth-me'] });
@@ -558,7 +574,10 @@ export function SchedulerPage({
               label="Auto-attach DM rule (optional)"
               description="Automatically binds this comment automation rule the moment the post publishes"
               value={autoAttachRuleId}
-              onChange={(val) => setAutoAttachRuleId(val || 'none')}
+              onChange={(val) => {
+                setAutoAttachRuleId(val || 'none');
+                setConfirmRetargetRule(false);
+              }}
               options={[
                 { value: 'none', label: 'None' },
                 ...(rulesData?.rules ?? [])
@@ -574,6 +593,14 @@ export function SchedulerPage({
               ]}
               width="100%"
             />
+
+            {needsRetargetConfirm && (
+              <Switch
+                label="Confirm moving this live rule from its published Instagram post to this scheduled post"
+                value={confirmRetargetRule}
+                onChange={setConfirmRetargetRule}
+              />
+            )}
 
             {statusState && (
               <Banner
@@ -604,6 +631,7 @@ export function SchedulerPage({
                 variant="primary"
                 size="md"
                 isLoading={scheduleMutation.isPending}
+                isDisabled={needsRetargetConfirm && !confirmRetargetRule}
                 label="Schedule post"
                 onClick={() => scheduleMutation.mutate()}
               />

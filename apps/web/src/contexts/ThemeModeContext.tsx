@@ -1,6 +1,7 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
 import { Theme, type ThemeMode } from '@astryxdesign/core/theme';
 import { sprintdmTheme } from '../themes/sprintdm';
+import { readStorage, writeStorage } from '../lib/storage';
 
 const STORAGE_KEY = 'sprintdm_theme_mode';
 
@@ -17,8 +18,7 @@ const ThemeModeContext = createContext<ThemeModeContextValue>({
 });
 
 function readInitialMode(): 'light' | 'dark' {
-  if (typeof window === 'undefined') return 'dark';
-  const stored = window.localStorage.getItem(STORAGE_KEY);
+  const stored = readStorage(STORAGE_KEY);
   if (stored === 'light' || stored === 'dark') return stored;
   return 'dark';
 }
@@ -27,7 +27,7 @@ export function ThemeModeProvider({ children }: { children: ReactNode }) {
   const [mode, setModeState] = useState<'light' | 'dark'>(readInitialMode);
 
   useEffect(() => {
-    window.localStorage.setItem(STORAGE_KEY, mode);
+    writeStorage(STORAGE_KEY, mode);
     document.documentElement.setAttribute('data-theme', mode);
   }, [mode]);
 

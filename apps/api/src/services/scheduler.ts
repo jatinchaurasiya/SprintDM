@@ -15,98 +15,153 @@ import {
 import { invalidateAccountCache } from './automation.js';
 
 const STALE_PUBLISHING_MS = 10 * 60_000;
-const POLL_ATTEMPTS = 30;
-const POLL_DELAY_MS = 10_000;
-const PUBLISH_RETRY_DELAYS_MS = [2_000, 4_000];
+const CONTAINER_RECHECK_DELAY_MS = 60_000;
+const TICK_MAX_POSTS = 5;
+const TICK_TIME_BUDGET_MS = 20_000;
+export const MAX_CONTAINER_WAIT_MS = 45 * 60_000;
 
-function getPollDelayMs(attempt: number): number {
-  if (attempt === 0) return 2_000;
-  if (attempt === 1) return 3_000;
-  if (attempt === 2) return 5_000;
-  return POLL_DELAY_MS;
+async function bindRulesForPublishedPost(
+  db: AppDb,
+  adapters: RuntimeAdapters,
+  post: {
+    id: string;
+    userId: string;
+    igAccountId: string;
+    caption: string;
+    autoAttachRuleId: string | null;
+  },
+  igMediaId: string,
+  acct: { igUserId: string; igAppScopedId: string | null },
+): Promise<void> {
+  const attachNow = Date.now();
+  const captionPreview = post.caption ? post.caption.slice(0, 180) : null;
+
+  // Bind ALL comment rules explicitly linked to this scheduled post
+  await db
+    .update(automationRules)
+    .set({
+      mediaId: igMediaId,
+      mediaCaptionPreview: captionPreview,
+      updatedAt: attachNow,
+    })
+    .where(
+      and(
+        eq(automationRules.scheduledPostId, post.id),
+        eq(automationRules.userId, post.userId),
+        eq(automationRules.igAccountId, post.igAccountId),
+        eq(automationRules.triggerType, 'comment'),
+        isNull(automationRules.mediaId),
+      ),
+    );
+
+  // Legacy fallback: bind autoAttachRuleId only when not moved elsewhere
+  if (post.autoAttachRuleId) {
+    await db
+      .update(automationRules)
+      .set({
+        mediaId: igMediaId,
+        scheduledPostId: post.id,
+        mediaCaptionPreview: captionPreview,
+        updatedAt: attachNow,
+      })
+      .where(
+        and(
+          eq(automationRules.id, post.autoAttachRuleId),
+          eq(automationRules.userId, post.userId),
+          eq(automationRules.igAccountId, post.igAccountId),
+          eq(automationRules.triggerType, 'comment'),
+          isNull(automationRules.scheduledPostId),
+          isNull(automationRules.mediaId),
+        ),
+      );
+  }
+
+  // Also bind any armed "Next post or Reel" rules waiting for the next upload
+  await db
+    .update(automationRules)
+    .set({
+      mediaId: igMediaId,
+      mediaCaptionPreview: captionPreview,
+      updatedAt: attachNow,
+    })
+    .where(
+      and(
+        eq(automationRules.igAccountId, post.igAccountId),
+        eq(automationRules.userId, post.userId),
+        eq(automationRules.targetScope, 'next_media'),
+        eq(automationRules.isEnabled, 1),
+        isNull(automationRules.mediaId),
+        lte(automationRules.createdAt, attachNow),
+      ),
+    );
+
+  await invalidateAccountCache(adapters, acct.igUserId, acct.igAppScopedId);
 }
 
-async function pollContainerReady(
+async function rescheduleOrTimeoutPending(
+  db: AppDb,
+  postId: string,
+  containerCreatedAt: number | null,
+): Promise<'failed' | 'rescheduled'> {
+  const failureNow = Date.now();
+  const waitExceeded =
+    containerCreatedAt !== null &&
+    failureNow - containerCreatedAt >= MAX_CONTAINER_WAIT_MS;
+  if (waitExceeded) {
+    await db
+      .update(scheduledPosts)
+      .set({
+        status: 'failed',
+        metaCreationId: null,
+        metaChildIdsJson: null,
+        containerCreatedAt: null,
+        updatedAt: failureNow,
+        errorMessage:
+          'Instagram media processing timed out after 45 minutes. Edit and reschedule to retry.',
+      })
+      .where(eq(scheduledPosts.id, postId));
+    return 'failed';
+  }
+  await db
+    .update(scheduledPosts)
+    .set({
+      status: 'scheduled',
+      scheduledAt: failureNow + CONTAINER_RECHECK_DELAY_MS,
+      updatedAt: failureNow,
+      errorMessage: 'Waiting for Instagram to finish processing',
+    })
+    .where(eq(scheduledPosts.id, postId));
+  return 'rescheduled';
+}
+
+async function checkContainerOnce(
   creationId: string,
   token: string,
   config: AppConfig,
   graphBaseUrl: string,
   label = 'Meta media',
-): Promise<boolean> {
-  for (let attempt = 0; attempt < POLL_ATTEMPTS; attempt++) {
-    const statusRes = await getContainerStatus(
-      creationId,
-      token,
-      config.metaGraphVersion,
-      graphBaseUrl,
-    );
-    if (statusRes.status_code === 'FINISHED') return true;
-    if (statusRes.status_code === 'EXPIRED') {
-      throw new MetaApiError(
-        400,
-        9007,
-        `${label} container expired before publishing`,
-        2207008,
-      );
-    }
-    if (statusRes.status_code === 'ERROR') {
-      throw new Error(
-        `${label} processing failed: ${statusRes.status ?? 'ERROR'}`,
-      );
-    }
-    await new Promise((r) => setTimeout(r, getPollDelayMs(attempt)));
-  }
-  return false;
-}
-
-async function publishContainerWithRetry(
-  igUserId: string,
-  creationId: string,
-  token: string,
-  config: AppConfig,
-  graphBaseUrl: string,
-): Promise<{ id: string }> {
-  const maxAttempts = PUBLISH_RETRY_DELAYS_MS.length + 1;
-  for (let attempt = 0; attempt < maxAttempts; attempt++) {
-    try {
-      return await publishMediaContainer(
-        igUserId,
-        creationId,
-        token,
-        config.metaGraphVersion,
-        graphBaseUrl,
-      );
-    } catch (err) {
-      const canRetry =
-        err instanceof MetaApiError &&
-        err.isMediaNotReady &&
-        !err.isContainerExpired &&
-        attempt < maxAttempts - 1;
-      if (!canRetry) throw err;
-      await new Promise((r) => setTimeout(r, PUBLISH_RETRY_DELAYS_MS[attempt]!));
-      // Re-verify container status before retrying media_publish so EXPIRED/ERROR fail fast.
-      const ready = await pollContainerReady(
-        creationId,
-        token,
-        config,
-        graphBaseUrl,
-      );
-      if (!ready) {
-        throw new MetaApiError(
-          400,
-          9007,
-          'Meta media container still processing after timeout',
-          2207027,
-        );
-      }
-    }
-  }
-  throw new MetaApiError(
-    400,
-    9007,
-    'Meta media container still processing',
-    2207027,
+): Promise<'READY' | 'PENDING'> {
+  const statusRes = await getContainerStatus(
+    creationId,
+    token,
+    config.metaGraphVersion,
+    graphBaseUrl,
   );
+  if (statusRes.status_code === 'FINISHED') return 'READY';
+  if (statusRes.status_code === 'EXPIRED') {
+    throw new MetaApiError(
+      400,
+      9007,
+      `${label} container expired before publishing`,
+      2207008,
+    );
+  }
+  if (statusRes.status_code === 'ERROR') {
+    throw new Error(
+      `${label} processing failed: ${statusRes.status ?? 'ERROR'}`,
+    );
+  }
+  return 'PENDING';
 }
 
 interface CarouselChildEntry {
@@ -185,8 +240,35 @@ export async function runDueScheduledPosts(
     if (stalePost.igMediaId) {
       await db
         .update(scheduledPosts)
-        .set({ status: 'published', updatedAt: Date.now() })
+        .set({
+          status: 'published',
+          metaChildIdsJson: null,
+          containerCreatedAt: null,
+          errorMessage: null,
+          updatedAt: Date.now(),
+        })
         .where(eq(scheduledPosts.id, stalePost.id));
+      try {
+        const [staleAcct] = await db
+          .select({
+            igUserId: igAccounts.igUserId,
+            igAppScopedId: igAccounts.igAppScopedId,
+          })
+          .from(igAccounts)
+          .where(eq(igAccounts.id, stalePost.igAccountId))
+          .limit(1);
+        if (staleAcct) {
+          await bindRulesForPublishedPost(
+            db,
+            adapters,
+            stalePost,
+            stalePost.igMediaId,
+            staleAcct,
+          );
+        }
+      } catch (attachErr) {
+        console.warn('Stale published post auto-attach failed:', attachErr);
+      }
       await deleteR2Objects(config, keys).catch(() => {});
       published += 1;
       continue;
@@ -196,6 +278,9 @@ export async function runDueScheduledPosts(
         .update(scheduledPosts)
         .set({
           status: 'failed',
+          metaCreationId: null,
+          metaChildIdsJson: null,
+          containerCreatedAt: null,
           errorMessage: 'Publishing timed out',
           updatedAt: Date.now(),
         })
@@ -211,6 +296,7 @@ export async function runDueScheduledPosts(
       .where(eq(scheduledPosts.id, stalePost.id));
   }
 
+  const tickStartedAt = Date.now();
   const duePosts = await db
     .select()
     .from(scheduledPosts)
@@ -220,9 +306,12 @@ export async function runDueScheduledPosts(
         lte(scheduledPosts.scheduledAt, now),
       ),
     )
-    .limit(10);
+    .limit(TICK_MAX_POSTS);
 
   for (const post of duePosts) {
+    if (Date.now() - tickStartedAt >= TICK_TIME_BUDGET_MS) {
+      break;
+    }
     // Atomically claim the post so concurrent cron ticks never double-publish
     const claimedRows = await db
       .update(scheduledPosts)
@@ -240,13 +329,20 @@ export async function runDueScheduledPosts(
 
     let r2Keys: string[] = [];
     let publishedMediaId: string | null = null;
-    let timedOut = false;
+    let containerCreatedAt: number | null = claimed.containerCreatedAt ?? null;
     let acctRef: {
       id: string;
       igUserId: string;
       igAppScopedId: string | null;
       username: string;
     } | null = null;
+
+    const ensureContainerStartedAt = (): number => {
+      if (containerCreatedAt === null) {
+        containerCreatedAt = Date.now();
+      }
+      return containerCreatedAt;
+    };
 
     try {
       r2Keys = parseKeys(claimed.r2KeysJson);
@@ -297,9 +393,8 @@ export async function runDueScheduledPosts(
           );
           creationId = res.id;
         } else {
-          // CAROUSEL: reuse already-created child containers (resumable across
-          // timeouts), persist each child immediately, and poll all children in
-          // parallel so multi-video carousels finish within one processing window.
+          // CAROUSEL: create/resume child containers, persist each immediately,
+          // and run one non-blocking status check across all children per tick.
           if (r2Keys.length < 2) {
             throw new Error('Carousel posts need at least two media files');
           }
@@ -327,10 +422,12 @@ export async function runDueScheduledPosts(
               );
               childId = child.id;
               childMap.set(key, childId);
+              const startedAt = ensureContainerStartedAt();
               await db
                 .update(scheduledPosts)
                 .set({
                   metaChildIdsJson: serializeCarouselChildIds(r2Keys, childMap),
+                  containerCreatedAt: startedAt,
                   updatedAt: Date.now(),
                 })
                 .where(eq(scheduledPosts.id, claimed.id));
@@ -342,9 +439,9 @@ export async function runDueScheduledPosts(
             });
           }
 
-          const pollResults = await Promise.allSettled(
+          const checkResults = await Promise.allSettled(
             orderedChildren.map((child) =>
-              pollContainerReady(
+              checkContainerOnce(
                 child.id,
                 token,
                 config,
@@ -353,7 +450,7 @@ export async function runDueScheduledPosts(
               ),
             ),
           );
-          const rejected = pollResults.find(
+          const rejected = checkResults.find(
             (r): r is PromiseRejectedResult => r.status === 'rejected',
           );
           if (rejected) {
@@ -363,15 +460,18 @@ export async function runDueScheduledPosts(
           }
           const pendingSlides = orderedChildren
             .filter((_, idx) => {
-              const res = pollResults[idx];
-              return res?.status === 'fulfilled' && !res.value;
+              const res = checkResults[idx];
+              return res?.status === 'fulfilled' && res.value === 'PENDING';
             })
             .map((c) => c.slideNumber);
           if (pendingSlides.length > 0) {
-            timedOut = true;
-            throw new Error(
-              `Carousel slide${pendingSlides.length === 1 ? '' : 's'} ${pendingSlides.join(', ')} still processing after timeout`,
+            const outcome = await rescheduleOrTimeoutPending(
+              db,
+              claimed.id,
+              ensureContainerStartedAt(),
             );
+            if (outcome === 'failed') failed += 1;
+            continue;
           }
 
           const parent = await createMediaContainer(
@@ -390,31 +490,49 @@ export async function runDueScheduledPosts(
 
         // Persist immediately: a later timeout/eviction resumes this
         // container instead of recreating (and orphaning) it.
+        const startedAt = ensureContainerStartedAt();
         await db
           .update(scheduledPosts)
-          .set({ metaCreationId: creationId, updatedAt: Date.now() })
+          .set({
+            metaCreationId: creationId,
+            containerCreatedAt: startedAt,
+            updatedAt: Date.now(),
+          })
+          .where(eq(scheduledPosts.id, claimed.id));
+      } else if (containerCreatedAt === null) {
+        // Legacy pre-migration row that already holds a metaCreationId.
+        const startedAt = Date.now();
+        containerCreatedAt = startedAt;
+        await db
+          .update(scheduledPosts)
+          .set({ containerCreatedAt: startedAt, updatedAt: startedAt })
           .where(eq(scheduledPosts.id, claimed.id));
       }
 
-      // Poll container readiness for ALL media types (IMAGE, REELS, CAROUSEL).
-      // Meta processes image_url asynchronously too and returns 9007 "Media ID
-      // is not available" if media_publish is called before status_code=FINISHED.
-      const ready = await pollContainerReady(
+      // Single non-blocking container readiness check per cron tick for ALL
+      // media types (IMAGE, REELS, CAROUSEL). If Meta is still processing,
+      // yield immediately and resume on the next 1-minute cron tick.
+      const state = await checkContainerOnce(
         creationId,
         token,
         config,
         graphBaseUrl,
       );
-      if (!ready) {
-        timedOut = true;
-        throw new Error('Meta media container still processing after timeout');
+      if (state === 'PENDING') {
+        const outcome = await rescheduleOrTimeoutPending(
+          db,
+          claimed.id,
+          containerCreatedAt,
+        );
+        if (outcome === 'failed') failed += 1;
+        continue;
       }
 
-      const pubRes = await publishContainerWithRetry(
+      const pubRes = await publishMediaContainer(
         acct.igUserId,
         creationId,
         token,
-        config,
+        config.metaGraphVersion,
         graphBaseUrl,
       );
       publishedMediaId = pubRes.id;
@@ -427,77 +545,14 @@ export async function runDueScheduledPosts(
           status: 'published',
           igMediaId: pubRes.id,
           metaChildIdsJson: null,
+          containerCreatedAt: null,
           errorMessage: null,
           updatedAt: Date.now(),
         })
         .where(eq(scheduledPosts.id, claimed.id));
 
       try {
-        const attachNow = Date.now();
-        const captionPreview = claimed.caption
-          ? claimed.caption.slice(0, 180)
-          : null;
-
-        // Bind ALL comment rules explicitly linked to this scheduled post
-        await db
-          .update(automationRules)
-          .set({
-            mediaId: pubRes.id,
-            mediaCaptionPreview: captionPreview,
-            updatedAt: attachNow,
-          })
-          .where(
-            and(
-              eq(automationRules.scheduledPostId, claimed.id),
-              eq(automationRules.userId, claimed.userId),
-              eq(automationRules.igAccountId, claimed.igAccountId),
-              eq(automationRules.triggerType, 'comment'),
-              isNull(automationRules.mediaId),
-            ),
-          );
-
-        // Legacy fallback: bind autoAttachRuleId only when not moved elsewhere
-        if (claimed.autoAttachRuleId) {
-          await db
-            .update(automationRules)
-            .set({
-              mediaId: pubRes.id,
-              scheduledPostId: claimed.id,
-              mediaCaptionPreview: captionPreview,
-              updatedAt: attachNow,
-            })
-            .where(
-              and(
-                eq(automationRules.id, claimed.autoAttachRuleId),
-                eq(automationRules.userId, claimed.userId),
-                eq(automationRules.igAccountId, claimed.igAccountId),
-                eq(automationRules.triggerType, 'comment'),
-                isNull(automationRules.scheduledPostId),
-                isNull(automationRules.mediaId),
-              ),
-            );
-        }
-
-        // Also bind any armed "Next post or Reel" rules waiting for the next upload
-        await db
-          .update(automationRules)
-          .set({
-            mediaId: pubRes.id,
-            mediaCaptionPreview: captionPreview,
-            updatedAt: attachNow,
-          })
-          .where(
-            and(
-              eq(automationRules.igAccountId, claimed.igAccountId),
-              eq(automationRules.userId, claimed.userId),
-              eq(automationRules.targetScope, 'next_media'),
-              eq(automationRules.isEnabled, 1),
-              isNull(automationRules.mediaId),
-              lte(automationRules.createdAt, attachNow),
-            ),
-          );
-
-        await invalidateAccountCache(adapters, acct.igUserId, acct.igAppScopedId);
+        await bindRulesForPublishedPost(db, adapters, claimed, pubRes.id, acct);
       } catch (attachErr) {
         console.warn('Scheduled post auto-attach failed:', attachErr);
       }
@@ -514,25 +569,32 @@ export async function runDueScheduledPosts(
             .set({
               status: 'published',
               igMediaId: publishedMediaId,
+              metaChildIdsJson: null,
+              containerCreatedAt: null,
               updatedAt: Date.now(),
             })
             .where(eq(scheduledPosts.id, claimed.id));
         } else if (
-          timedOut ||
-          (err instanceof MetaApiError &&
-            err.isMediaNotReady &&
-            !err.isContainerExpired)
+          err instanceof MetaApiError &&
+          err.isMediaNotReady &&
+          !err.isContainerExpired
         ) {
-          // Container still processing or eventually consistent at Meta:
-          // keep metaCreationId and resume on the next cron tick without
-          // discarding the container or burning retryCount.
+          const outcome = await rescheduleOrTimeoutPending(
+            db,
+            claimed.id,
+            containerCreatedAt,
+          );
+          if (outcome === 'failed') failed += 1;
+        } else if (err instanceof MetaApiError && err.isRateLimited) {
+          // Transient Meta rate limit: preserve already-created child/parent
+          // container IDs and do NOT burn retryCount; retry on a later tick.
           await db
             .update(scheduledPosts)
             .set({
               status: 'scheduled',
-              scheduledAt: Date.now() + 60_000,
+              scheduledAt: Date.now() + 2 * CONTAINER_RECHECK_DELAY_MS,
               updatedAt: Date.now(),
-              errorMessage: 'Waiting for Instagram to finish processing',
+              errorMessage: 'Meta API rate limited; retrying shortly',
             })
             .where(eq(scheduledPosts.id, claimed.id));
         } else if (err instanceof MetaApiError && err.isContainerExpired) {
@@ -545,6 +607,7 @@ export async function runDueScheduledPosts(
               retryCount: nextRetry,
               metaCreationId: null,
               metaChildIdsJson: null,
+              containerCreatedAt: null,
               scheduledAt: shouldFail ? claimed.scheduledAt : Date.now() + 30_000,
               updatedAt: Date.now(),
               errorMessage: 'Instagram media container expired; retrying upload',
@@ -588,6 +651,7 @@ export async function runDueScheduledPosts(
               retryCount: nextRetry,
               metaCreationId: null,
               metaChildIdsJson: null,
+              containerCreatedAt: null,
               scheduledAt: shouldFail ? claimed.scheduledAt : Date.now() + 120_000,
               updatedAt: Date.now(),
               errorMessage:

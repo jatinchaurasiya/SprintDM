@@ -111,25 +111,34 @@ export async function verifyAndParseMetaSignedRequest(
     str.replace(/-/g, '+').replace(/_/g, '/') +
     '='.repeat((4 - (str.length % 4)) % 4);
 
-  const sigBytes = base64ToBytes(toStdB64(encodedSig));
-  const key = await crypto.subtle.importKey(
-    'raw',
-    encoder.encode(appSecret),
-    { name: 'HMAC', hash: 'SHA-256' },
-    false,
-    ['sign'],
-  );
-  const expectedSig = new Uint8Array(
-    await crypto.subtle.sign('HMAC', key, encoder.encode(payload)),
-  );
-  if (!constantTimeEqual(sigBytes, expectedSig)) {
+  try {
+    const sigBytes = base64ToBytes(toStdB64(encodedSig));
+    const key = await crypto.subtle.importKey(
+      'raw',
+      encoder.encode(appSecret),
+      { name: 'HMAC', hash: 'SHA-256' },
+      false,
+      ['sign'],
+    );
+    const expectedSig = new Uint8Array(
+      await crypto.subtle.sign('HMAC', key, encoder.encode(payload)),
+    );
+    if (!constantTimeEqual(sigBytes, expectedSig)) {
+      return null;
+    }
+    const decoded = decoder.decode(base64ToBytes(toStdB64(payload)));
+    const parsed = JSON.parse(decoded) as unknown;
+    if (!parsed || typeof parsed !== 'object') return null;
+    return parsed as { user_id?: string };
+  } catch {
     return null;
   }
-  const decoded = decoder.decode(base64ToBytes(toStdB64(payload)));
-  return JSON.parse(decoded) as { user_id?: string };
 }
 
-function hexToBytes(hex: string): Uint8Array {
+function hexToBytes(hex: string): Uint8Array | null {
+  if (hex.length === 0 || hex.length % 2 !== 0 || !/^[0-9a-fA-F]+$/.test(hex)) {
+    return null;
+  }
   const bytes = new Uint8Array(hex.length / 2);
   for (let i = 0; i < hex.length; i += 2) {
     bytes[i / 2] = parseInt(hex.slice(i, i + 2), 16);
@@ -178,23 +187,33 @@ export async function verifyPassword(
     hashHex = parts[2] ?? '';
   }
   if (alg !== 'pbkdf2_sha256' || !saltHex || !hashHex) return false;
+  if (!Number.isInteger(iterations) || iterations < 10_000 || iterations > 600_000) {
+    return false;
+  }
   const salt = hexToBytes(saltHex);
   const expected = hexToBytes(hashHex);
-  const keyMaterial = await crypto.subtle.importKey(
-    'raw',
-    encoder.encode(password),
-    'PBKDF2',
-    false,
-    ['deriveBits'],
-  );
-  const derived = new Uint8Array(
-    await crypto.subtle.deriveBits(
-      { name: 'PBKDF2', salt, iterations, hash: 'SHA-256' },
-      keyMaterial,
-      256,
-    ),
-  );
-  return constantTimeEqual(derived, expected);
+  if (!salt || !expected || salt.length !== 16 || expected.length !== 32) {
+    return false;
+  }
+  try {
+    const keyMaterial = await crypto.subtle.importKey(
+      'raw',
+      encoder.encode(password),
+      'PBKDF2',
+      false,
+      ['deriveBits'],
+    );
+    const derived = new Uint8Array(
+      await crypto.subtle.deriveBits(
+        { name: 'PBKDF2', salt, iterations, hash: 'SHA-256' },
+        keyMaterial,
+        256,
+      ),
+    );
+    return constantTimeEqual(derived, expected);
+  } catch {
+    return false;
+  }
 }
 
 /** True when a stored hash predates the current iteration count. */

@@ -52,6 +52,8 @@ export interface AuthMeResponse {
   user: {
     id: string;
     email: string | null;
+    emailVerified?: boolean;
+    hasGoogle?: boolean;
     name: string | null;
     authProvider: 'instagram' | 'email' | 'google';
     hasPassword: boolean;
@@ -144,7 +146,8 @@ export async function apiFetch<T>(
     const pathOnly = path.split('?')[0] ?? path;
     const isCredentialEndpoint =
       pathOnly.startsWith('/api/auth/login') ||
-      pathOnly.startsWith('/api/auth/register');
+      pathOnly.startsWith('/api/auth/register') ||
+      pathOnly.startsWith('/api/auth/password');
     if (res.status === 401 && !isCredentialEndpoint && typeof window !== 'undefined') {
       window.dispatchEvent(new CustomEvent('sprintdm:session-expired'));
     }

@@ -94,6 +94,16 @@ export function createApp(
     await next();
 
     setHeaderSafe(c, 'X-Content-Type-Options', 'nosniff');
+    if (
+      c.get('config').apiUrl.startsWith('https://') &&
+      !c.res.headers.has('Strict-Transport-Security')
+    ) {
+      setHeaderSafe(
+        c,
+        'Strict-Transport-Security',
+        'max-age=31536000; includeSubDomains',
+      );
+    }
     if (!c.res.headers.has('Referrer-Policy')) {
       setHeaderSafe(c, 'Referrer-Policy', 'no-referrer');
     }
@@ -128,11 +138,47 @@ export function createApp(
       // production (https) configs never trust a developer port.
       ...(appUrl.startsWith('http://') ? ['http://localhost:5173'] : []),
     ]);
+
+    // P1-10: CSRF origin enforcement on state-changing cookie-auth requests.
+    // SameSite=Lax treats sibling *.sprintdm.site subdomains as same-site, so
+    // explicitly verify Origin / Referer / Sec-Fetch-Site on mutating verbs.
+    const method = c.req.method.toUpperCase();
+    if (
+      method === 'POST' ||
+      method === 'PUT' ||
+      method === 'PATCH' ||
+      method === 'DELETE'
+    ) {
+      const secFetchSite = c.req.header('sec-fetch-site');
+      if (secFetchSite === 'cross-site') {
+        return c.json({ error: 'Forbidden cross-site request' }, 403);
+      }
+      const originHeader = c.req.header('origin');
+      if (originHeader) {
+        if (!allowedOrigins.has(originHeader)) {
+          return c.json({ error: 'Forbidden origin' }, 403);
+        }
+      } else {
+        const refererHeader = c.req.header('referer');
+        if (refererHeader) {
+          try {
+            const refererOrigin = new URL(refererHeader).origin;
+            if (!allowedOrigins.has(refererOrigin)) {
+              return c.json({ error: 'Forbidden origin' }, 403);
+            }
+          } catch {
+            return c.json({ error: 'Forbidden origin' }, 403);
+          }
+        }
+      }
+    }
+
     const middleware = cors({
       origin: (origin) => (origin && allowedOrigins.has(origin) ? origin : appUrl),
       credentials: true,
       allowMethods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
       allowHeaders: ['Content-Type', 'Authorization'],
+      exposeHeaders: ['X-Total-Count', 'X-Truncated'],
     });
     const res = await middleware(c, next);
     if (res) {
@@ -149,7 +195,7 @@ export function createApp(
 
   app.use('/webhooks/*', async (c, next) => {
     await next();
-    c.header('X-Robots-Tag', 'noindex, nofollow');
+    setHeaderSafe(c, 'X-Robots-Tag', 'noindex, nofollow');
   });
 
   app.route('/', healthRoutes);

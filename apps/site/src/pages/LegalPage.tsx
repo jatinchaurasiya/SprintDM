@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 
 export function PrivacyPage() {
@@ -160,6 +161,59 @@ export function TermsPage() {
 export function DeletionStatusPage() {
   const { search } = useLocation();
   const code = new URLSearchParams(search).get('code')?.trim() || '';
+  const [statusState, setStatusState] = useState<{
+    loading: boolean;
+    status: 'completed' | 'pending' | 'not_found' | 'idle' | 'error';
+    completedAt?: string | null;
+  }>(() => ({
+    loading: Boolean(code),
+    status: code ? 'pending' : 'idle',
+  }));
+
+  useEffect(() => {
+    if (!code) {
+      setStatusState({ loading: false, status: 'idle' });
+      return;
+    }
+    let cancelled = false;
+    fetch(
+      `https://api.sprintdm.site/deletion-status?code=${encodeURIComponent(code)}&format=json`,
+      { headers: { Accept: 'application/json' } },
+    )
+      .then(async (res) => {
+        if (cancelled) return;
+        if (res.status === 404) {
+          setStatusState({ loading: false, status: 'not_found' });
+          return;
+        }
+        if (!res.ok) {
+          setStatusState({ loading: false, status: 'error' });
+          return;
+        }
+        const data = (await res.json()) as {
+          status?: 'completed' | 'pending' | 'not_found';
+          completed_at?: string | null;
+        };
+        setStatusState({
+          loading: false,
+          status:
+            data.status === 'completed'
+              ? 'completed'
+              : data.status === 'pending'
+                ? 'pending'
+                : 'not_found',
+          completedAt: data.completed_at ?? null,
+        });
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setStatusState({ loading: false, status: 'error' });
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [code]);
 
   return (
     <article className="py-12 md:py-16">
@@ -178,19 +232,70 @@ export function DeletionStatusPage() {
         </header>
 
         <section className="rounded-xl border border-border bg-card p-6 flex flex-col gap-3">
-          <h2 className="text-lg font-semibold">Deletion Completed</h2>
-          <p className="text-sm leading-relaxed text-secondary">
-            When you remove SprintDM in Instagram &rarr; Apps and Websites or trigger a Meta data deletion request, SprintDM immediately deletes your encrypted OAuth token, automation rules, scheduled posts and temporary media, Link-in-Bio page, analytics, and activity logs.
-          </p>
-          {code ? (
-            <p className="text-sm text-primary">
-              Confirmation code:{' '}
-              <code className="rounded bg-muted px-2 py-0.5 font-mono">{code}</code>
-            </p>
-          ) : (
-            <p className="text-sm text-secondary">
-              No confirmation code was provided in this link. If you removed SprintDM from Instagram or disconnected your account inside the dashboard, your Instagram data has already been purged.
-            </p>
+          {statusState.loading && (
+            <>
+              <h2 className="text-lg font-semibold">Checking Deletion Status...</h2>
+              <p className="text-sm leading-relaxed text-secondary">
+                Verifying confirmation code{' '}
+                <code className="rounded bg-muted px-2 py-0.5 font-mono">{code}</code>.
+              </p>
+            </>
+          )}
+          {!statusState.loading && statusState.status === 'completed' && (
+            <>
+              <h2 className="text-lg font-semibold">Deletion Completed</h2>
+              <p className="text-sm leading-relaxed text-secondary">
+                All encrypted OAuth tokens, automation rules, scheduled posts and temporary media, Link-in-Bio settings, analytics, and activity logs associated with this request have been deleted.
+              </p>
+              <p className="text-sm text-primary">
+                Confirmation code:{' '}
+                <code className="rounded bg-muted px-2 py-0.5 font-mono">{code}</code>
+              </p>
+              {statusState.completedAt && (
+                <p className="text-sm text-secondary">
+                  Completed at:{' '}
+                  <code className="rounded bg-muted px-2 py-0.5 font-mono">
+                    {statusState.completedAt}
+                  </code>
+                </p>
+              )}
+            </>
+          )}
+          {!statusState.loading && statusState.status === 'pending' && (
+            <>
+              <h2 className="text-lg font-semibold">Deletion In Progress</h2>
+              <p className="text-sm leading-relaxed text-secondary">
+                Your data deletion request{' '}
+                <code className="rounded bg-muted px-2 py-0.5 font-mono">{code}</code>{' '}
+                is currently being processed.
+              </p>
+            </>
+          )}
+          {!statusState.loading && statusState.status === 'not_found' && (
+            <>
+              <h2 className="text-lg font-semibold">Request Not Found</h2>
+              <p className="text-sm leading-relaxed text-secondary">
+                No Instagram data deletion request matches confirmation code{' '}
+                <code className="rounded bg-muted px-2 py-0.5 font-mono">{code}</code>.
+              </p>
+            </>
+          )}
+          {!statusState.loading && statusState.status === 'error' && (
+            <>
+              <h2 className="text-lg font-semibold">Unable to Check Status</h2>
+              <p className="text-sm leading-relaxed text-secondary">
+                We could not reach the status service right now. Please try again in a moment or email support with confirmation code{' '}
+                <code className="rounded bg-muted px-2 py-0.5 font-mono">{code}</code>.
+              </p>
+            </>
+          )}
+          {!statusState.loading && statusState.status === 'idle' && (
+            <>
+              <h2 className="text-lg font-semibold">How Data Deletion Works</h2>
+              <p className="text-sm leading-relaxed text-secondary">
+                No confirmation code was provided in this link. When you remove SprintDM in Instagram &rarr; Apps and Websites or disconnect your account inside the dashboard, SprintDM immediately deletes your Instagram data and issues a verifiable confirmation code.
+              </p>
+            </>
           )}
           <p className="text-sm text-secondary">
             For additional assistance or full account deletion, email{' '}

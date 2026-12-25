@@ -1,12 +1,15 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { META_GRAPH_VERSION } from '@sprintdm/shared';
 import type { AppConfig, QueueJob } from '../adapters/types.js';
 import { createWorkerAdapters } from '../adapters/worker-adapters.js';
 import { createApp, dispatchQueueJob } from '../app.js';
 import { assertRequiredSecrets } from '../lib/env-check.js';
+import { setWorkerR2BucketResolver } from '../lib/r2.js';
 import { createD1Db } from '../db/index.js';
 import { runDailyMaintenanceCron } from '../services/meta-oauth.js';
 import { runDueScheduledPosts } from '../services/scheduler.js';
 import { runDueAutomationReminders } from '../services/automation.js';
+import { runDueQueuedJobs } from '../services/job-queue.js';
 
 export interface WorkerEnv {
   DB: D1Database;
@@ -77,6 +80,28 @@ function buildConfig(env: WorkerEnv): AppConfig {
   return config;
 }
 
+interface WorkerRequestContext {
+  db: ReturnType<typeof createD1Db>;
+  config: AppConfig;
+  adapters: ReturnType<typeof createWorkerAdapters>;
+  r2Bucket: R2Bucket | null;
+}
+
+const requestStorage = new AsyncLocalStorage<WorkerRequestContext>();
+setWorkerR2BucketResolver(() => requestStorage.getStore()?.r2Bucket ?? null);
+
+const workerApp = createApp(() => {
+  const store = requestStorage.getStore();
+  if (!store) {
+    throw new Error('Worker request context missing');
+  }
+  return {
+    getDb: () => store.db,
+    getConfig: () => store.config,
+    getAdapters: () => store.adapters,
+  };
+});
+
 export default {
   async fetch(
     request: Request,
@@ -92,13 +117,10 @@ export default {
       db,
     );
 
-    const app = createApp(() => ({
-      getDb: () => db,
-      getConfig: () => config,
-      getAdapters: () => adapters,
-    }));
-
-    return app.fetch(request, env, ctx);
+    return requestStorage.run(
+      { db, config, adapters, r2Bucket: env.MEDIA_BUCKET ?? null },
+      () => workerApp.fetch(request, env, ctx),
+    );
   },
 
   async scheduled(
@@ -115,14 +137,43 @@ export default {
       db,
     );
 
+    const runCtx: WorkerRequestContext = {
+      db,
+      config,
+      adapters,
+      r2Bucket: env.MEDIA_BUCKET ?? null,
+    };
+
     if (controller.cron === '0 2 * * *') {
-      ctx.waitUntil(runDailyMaintenanceCron(db, config));
+      ctx.waitUntil(
+        requestStorage.run(runCtx, () =>
+          runDailyMaintenanceCron(db, config).catch((err) => {
+            console.error('[cron] Daily maintenance failed:', err);
+          }),
+        ),
+      );
     } else {
       ctx.waitUntil(
-        Promise.allSettled([
-          runDueScheduledPosts(db, config, adapters),
-          runDueAutomationReminders(db, config, adapters),
-        ]),
+        requestStorage.run(runCtx, () =>
+          Promise.allSettled([
+            runDueQueuedJobs(db, (job: QueueJob) =>
+              dispatchQueueJob(db, config, adapters, job),
+            ),
+            runDueScheduledPosts(db, config, adapters),
+            runDueAutomationReminders(db, config, adapters),
+          ]).then((results) => {
+            const labels = [
+              'runDueQueuedJobs',
+              'runDueScheduledPosts',
+              'runDueAutomationReminders',
+            ];
+            results.forEach((result, idx) => {
+              if (result.status === 'rejected') {
+                console.error(`[cron] ${labels[idx]} failed:`, result.reason);
+              }
+            });
+          }),
+        ),
       );
     }
   },

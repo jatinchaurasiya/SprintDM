@@ -198,6 +198,10 @@ export async function sendDirectMessage(
   });
 }
 
+function bearerHeaders(accessToken: string): Record<string, string> {
+  return { Authorization: `Bearer ${accessToken}` };
+}
+
 export async function checkUserFollowsCreator(
   igsid: string,
   accessToken: string,
@@ -206,11 +210,11 @@ export async function checkUserFollowsCreator(
 ): Promise<{ isFollowing: boolean; username?: string }> {
   const url =
     `${graphBaseUrl}/${version}/${encodeURIComponent(igsid)}` +
-    `?fields=is_user_follow_business,username&access_token=${encodeURIComponent(accessToken)}`;
+    `?fields=is_user_follow_business,username`;
   const res = await metaFetch<{
     is_user_follow_business?: boolean;
     username?: string;
-  }>(url);
+  }>(url, { headers: bearerHeaders(accessToken) });
   return {
     isFollowing: Boolean(res.is_user_follow_business),
     username: res.username,
@@ -237,8 +241,10 @@ export async function fetchCreatorMedia(
   const url =
     `${graphBaseUrl}/${version}/${encodeURIComponent(igUserId)}/media` +
     `?fields=id,caption,media_type,media_url,thumbnail_url,permalink,timestamp` +
-    `&limit=${limit}&access_token=${encodeURIComponent(accessToken)}`;
-  const res = await metaFetch<{ data?: IgMediaItem[] }>(url);
+    `&limit=${limit}`;
+  const res = await metaFetch<{ data?: IgMediaItem[] }>(url, {
+    headers: bearerHeaders(accessToken),
+  });
   return res.data ?? [];
 }
 
@@ -250,9 +256,8 @@ export async function fetchMediaDetails(
 ): Promise<IgMediaItem | null> {
   const url =
     `${graphBaseUrl}/${version}/${encodeURIComponent(mediaId)}` +
-    `?fields=id,caption,media_type,media_url,thumbnail_url,permalink,timestamp` +
-    `&access_token=${encodeURIComponent(accessToken)}`;
-  return metaFetch<IgMediaItem>(url);
+    `?fields=id,caption,media_type,media_url,thumbnail_url,permalink,timestamp`;
+  return metaFetch<IgMediaItem>(url, { headers: bearerHeaders(accessToken) });
 }
 
 export async function createMediaContainer(
@@ -281,8 +286,8 @@ export async function getContainerStatus(
 ): Promise<{ status_code?: string; status?: string }> {
   const url =
     `${graphBaseUrl}/${version}/${encodeURIComponent(creationId)}` +
-    `?fields=status_code,status&access_token=${encodeURIComponent(accessToken)}`;
-  return metaFetch(url);
+    `?fields=status_code,status`;
+  return metaFetch(url, { headers: bearerHeaders(accessToken) });
 }
 
 export async function publishMediaContainer(
@@ -320,17 +325,19 @@ export async function fetchMediaComments(
 ): Promise<IgCommentItem[]> {
   const baseUrl =
     `${graphBaseUrl}/${version}/${encodeURIComponent(mediaId)}/comments` +
-    `?limit=${limit}&access_token=${encodeURIComponent(accessToken)}`;
+    `?limit=${limit}`;
 
   try {
     const res = await metaFetch<{ data?: IgCommentItem[] }>(
       `${baseUrl}&fields=${encodeURIComponent('id,text,timestamp,from{id,username}')}`,
+      { headers: bearerHeaders(accessToken) },
     );
     return res.data ?? [];
   } catch (err) {
     if (err instanceof MetaApiError && err.status === 400 && !err.isTokenInvalid) {
       const res = await metaFetch<{ data?: IgCommentItem[] }>(
         `${baseUrl}&fields=${encodeURIComponent('id,text,timestamp')}`,
+        { headers: bearerHeaders(accessToken) },
       );
       return res.data ?? [];
     }
@@ -351,8 +358,7 @@ export async function fetchInstagramProfile(
 }> {
   const url =
     `${graphBaseUrl}/${version}/me` +
-    `?fields=id,user_id,username,account_type,profile_picture_url` +
-    `&access_token=${encodeURIComponent(accessToken)}`;
+    `?fields=id,user_id,username,account_type,profile_picture_url`;
   const raw = await metaFetch<{
     id?: string;
     user_id?: string;
@@ -366,7 +372,7 @@ export async function fetchInstagramProfile(
       account_type?: string;
       profile_picture_url?: string;
     }>;
-  }>(url);
+  }>(url, { headers: bearerHeaders(accessToken) });
   return raw.data?.[0] ?? raw;
 }
 
@@ -382,9 +388,11 @@ export async function subscribeAccountWebhooks(
   const postFields = async (fields: string[]) => {
     const url =
       `${graphBaseUrl}/${version}/${encodeURIComponent(igUserId)}/subscribed_apps` +
-      `?subscribed_fields=${encodeURIComponent(fields.join(','))}` +
-      `&access_token=${encodeURIComponent(accessToken)}`;
-    return metaFetch<{ success?: boolean }>(url, { method: 'POST' });
+      `?subscribed_fields=${encodeURIComponent(fields.join(','))}`;
+    return metaFetch<{ success?: boolean }>(url, {
+      method: 'POST',
+      headers: bearerHeaders(accessToken),
+    });
   };
 
   try {
@@ -406,11 +414,10 @@ export async function fetchAccountWebhookSubscriptions(
   graphBaseUrl = 'https://graph.instagram.com',
 ): Promise<Array<{ id?: string; subscribed_fields?: string[] }>> {
   const url =
-    `${graphBaseUrl}/${version}/${encodeURIComponent(igUserId)}/subscribed_apps` +
-    `?access_token=${encodeURIComponent(accessToken)}`;
+    `${graphBaseUrl}/${version}/${encodeURIComponent(igUserId)}/subscribed_apps`;
   const res = await metaFetch<{
     data?: Array<{ id?: string; subscribed_fields?: string[] }>;
-  }>(url);
+  }>(url, { headers: bearerHeaders(accessToken) });
   return res.data ?? [];
 }
 
@@ -421,10 +428,10 @@ export async function unsubscribeApp(
   graphBaseUrl = 'https://graph.instagram.com',
 ): Promise<void> {
   const url =
-    `${graphBaseUrl}/${version}/${encodeURIComponent(igUserId)}/subscribed_apps` +
-    `?access_token=${encodeURIComponent(accessToken)}`;
+    `${graphBaseUrl}/${version}/${encodeURIComponent(igUserId)}/subscribed_apps`;
   await fetch(url, {
     method: 'DELETE',
+    headers: bearerHeaders(accessToken),
     signal: AbortSignal.timeout(10_000),
   });
 }

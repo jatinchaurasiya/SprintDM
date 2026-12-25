@@ -13,6 +13,7 @@ import {
   users,
   igAccounts,
   monthlyUsage,
+  pendingUploads,
   scheduledPosts,
 } from '../db/schema.js';
 import { requireAuth } from '../lib/session.js';
@@ -114,8 +115,24 @@ schedulerRoutes.post(
       return c.json({ error: 'Cloudflare R2 credentials not configured' }, 500);
     }
 
-    const [acct] = await c
-      .get('db')
+    const db = c.get('db');
+    const [user] = await db
+      .select({ plan: users.plan })
+      .from(users)
+      .where(eq(users.id, userId))
+      .limit(1);
+    const maxUploadsPerHour = user?.plan === 'lifetime' ? 200 : 60;
+    const uploadCount = await c
+      .get('adapters')
+      .incrementCounter(`upload_hr:${userId}`, 3600);
+    if (uploadCount > maxUploadsPerHour) {
+      return c.json(
+        { error: 'Too many media uploads this hour. Please try again shortly.' },
+        429,
+      );
+    }
+
+    const [acct] = await db
       .select()
       .from(igAccounts)
       .where(
@@ -136,6 +153,20 @@ schedulerRoutes.post(
       300,
       input.fileSizeBytes,
     );
+
+    const now = Date.now();
+    await db
+      .insert(pendingUploads)
+      .values({
+        r2Key: key,
+        userId,
+        contentType: input.contentType,
+        fileSizeBytes: input.fileSizeBytes,
+        attachedAt: null,
+        expiresAt: now + 24 * 60 * 60 * 1000,
+        createdAt: now,
+      })
+      .onConflictDoNothing();
 
     return c.json({ uploadUrl, r2Key: key });
   },
@@ -163,6 +194,10 @@ async function handleDeleteUpload(
   }
 
   await deleteR2Objects(c.get('config'), [key]);
+  await c
+    .get('db')
+    .delete(pendingUploads)
+    .where(and(eq(pendingUploads.r2Key, key), eq(pendingUploads.userId, userId)));
   return c.json({ ok: true });
 }
 
@@ -240,6 +275,16 @@ schedulerRoutes.post(
       ) {
         return c.json({ error: 'autoAttachRuleId is not a comment rule on this account' }, 400);
       }
+      if (rule.mediaId && !input.confirmRetargetRule) {
+        return c.json(
+          {
+            error:
+              'This rule is already active on a published Instagram post. Confirm to move it to this scheduled post.',
+            code: 'RULE_ALREADY_LIVE',
+          },
+          409,
+        );
+      }
     }
 
     const monthKey = new Date().toISOString().slice(0, 7);
@@ -313,6 +358,16 @@ schedulerRoutes.post(
         );
       throw err;
     }
+
+    await db
+      .update(pendingUploads)
+      .set({ attachedAt: Date.now() })
+      .where(
+        and(
+          eq(pendingUploads.userId, userId),
+          inArray(pendingUploads.r2Key, input.r2Keys),
+        ),
+      );
 
     if (input.autoAttachRuleId) {
       await syncRuleLinkFromPostAutoAttach(db, {
@@ -438,6 +493,16 @@ schedulerRoutes.patch(
           400,
         );
       }
+      if (rule.mediaId && !input.confirmRetargetRule) {
+        return c.json(
+          {
+            error:
+              'This rule is already active on a published Instagram post. Confirm to move it to this scheduled post.',
+            code: 'RULE_ALREADY_LIVE',
+          },
+          409,
+        );
+      }
     }
 
     const keysChanged =
@@ -462,7 +527,11 @@ schedulerRoutes.patch(
         status: nextStatus,
         autoAttachRuleId: nextAutoAttachRuleId,
         ...(shouldResetMetaContainer
-          ? { metaCreationId: null, metaChildIdsJson: null }
+          ? {
+              metaCreationId: null,
+              metaChildIdsJson: null,
+              containerCreatedAt: null,
+            }
           : {}),
         ...(existing.status === 'failed' && nextStatus === 'scheduled'
           ? { errorMessage: null, retryCount: 0 }
@@ -526,6 +595,15 @@ schedulerRoutes.patch(
     }
 
     if (keysChanged) {
+      await db
+        .update(pendingUploads)
+        .set({ attachedAt: now })
+        .where(
+          and(
+            eq(pendingUploads.userId, userId),
+            inArray(pendingUploads.r2Key, nextR2Keys),
+          ),
+        );
       const removedKeys = existingKeys.filter((k) => !nextR2Keys.includes(k));
       const safeToDelete = await findUnreferencedR2Keys(
         db,
@@ -583,6 +661,22 @@ schedulerRoutes.delete('/:id', async (c) => {
       { error: 'Post is currently publishing — try again in a moment' },
       409,
     );
+  }
+
+  // P2-13: Refund monthly scheduled-post quota when an unpublished post is deleted.
+  if (existing.status === 'draft' || existing.status === 'scheduled') {
+    const monthKey = new Date(existing.createdAt).toISOString().slice(0, 7);
+    await db
+      .update(monthlyUsage)
+      .set({
+        postsScheduled: sql`CASE WHEN ${monthlyUsage.postsScheduled} > 0 THEN ${monthlyUsage.postsScheduled} - 1 ELSE 0 END`,
+      })
+      .where(
+        and(
+          eq(monthlyUsage.userId, userId),
+          eq(monthlyUsage.monthKey, monthKey),
+        ),
+      );
   }
 
   const detachedRulesCount = await detachRulesForDeletedPost(db, existing);

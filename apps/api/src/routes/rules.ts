@@ -1,5 +1,5 @@
 import { Hono } from 'hono';
-import { eq, and, desc, inArray, isNull } from 'drizzle-orm';
+import { eq, and, desc, inArray, isNull, sql } from 'drizzle-orm';
 import { zValidator } from '@hono/zod-validator';
 import {
   PLAN_POLICIES,
@@ -88,17 +88,21 @@ async function serializeRulesWithPosts(
   );
   const postMap = new Map<string, SerializedScheduledPostSummary>();
   if (postIds.length > 0) {
-    const postRows = await db
-      .select()
-      .from(scheduledPosts)
-      .where(
-        and(
-          eq(scheduledPosts.userId, userId),
-          inArray(scheduledPosts.id, postIds),
-        ),
-      );
-    for (const p of postRows) {
-      postMap.set(p.id, serializeScheduledPostSummary(p, r2PublicBaseUrl));
+    const CHUNK_SIZE = 80;
+    for (let i = 0; i < postIds.length; i += CHUNK_SIZE) {
+      const chunk = postIds.slice(i, i + CHUNK_SIZE);
+      const postRows = await db
+        .select()
+        .from(scheduledPosts)
+        .where(
+          and(
+            eq(scheduledPosts.userId, userId),
+            inArray(scheduledPosts.id, chunk),
+          ),
+        );
+      for (const p of postRows) {
+        postMap.set(p.id, serializeScheduledPostSummary(p, r2PublicBaseUrl));
+      }
     }
   }
   return rows.map((r) =>
@@ -339,33 +343,38 @@ ruleRoutes.post('/', zValidator('json', createRuleSchema), async (c) => {
 ruleRoutes.get('/leads', async (c) => {
   const userId = c.get('userId')!;
   const igAccountId = c.req.query('igAccountId');
+  const requestedLimit = Number(c.req.query('limit') ?? '200');
+  const requestedOffset = Number(c.req.query('offset') ?? '0');
+  const limit = Math.min(Math.max(1, Math.floor(requestedLimit || 200)), 500);
+  const offset = Math.max(0, Math.floor(requestedOffset || 0));
   const db = c.get('db');
 
-  const [leadRows, rulesRows] = await Promise.all([
-    igAccountId
-      ? db
-          .select()
-          .from(capturedLeads)
-          .where(
-            and(
-              eq(capturedLeads.userId, userId),
-              eq(capturedLeads.igAccountId, igAccountId),
-            ),
-          )
-          .orderBy(desc(capturedLeads.createdAt))
-          .limit(500)
-      : db
-          .select()
-          .from(capturedLeads)
-          .where(eq(capturedLeads.userId, userId))
-          .orderBy(desc(capturedLeads.createdAt))
-          .limit(500),
+  const leadFilter = igAccountId
+    ? and(
+        eq(capturedLeads.userId, userId),
+        eq(capturedLeads.igAccountId, igAccountId),
+      )
+    : eq(capturedLeads.userId, userId);
+
+  const [leadRows, countRows, rulesRows] = await Promise.all([
+    db
+      .select()
+      .from(capturedLeads)
+      .where(leadFilter)
+      .orderBy(desc(capturedLeads.createdAt))
+      .limit(limit)
+      .offset(offset),
+    db
+      .select({ count: sql<number>`COUNT(*)` })
+      .from(capturedLeads)
+      .where(leadFilter),
     db
       .select({ id: automationRules.id, name: automationRules.name })
       .from(automationRules)
       .where(eq(automationRules.userId, userId)),
   ]);
 
+  const total = Number(countRows[0]?.count ?? 0);
   const ruleNameMap = new Map(rulesRows.map((r) => [r.id, r.name]));
   return c.json({
     leads: leadRows.map((l) => ({
@@ -377,6 +386,12 @@ ruleRoutes.get('/leads', async (c) => {
       email: l.email,
       createdAt: l.createdAt,
     })),
+    pagination: {
+      limit,
+      offset,
+      total,
+      hasMore: offset + leadRows.length < total,
+    },
   });
 });
 
@@ -384,31 +399,37 @@ ruleRoutes.get('/leads/export', async (c) => {
   const userId = c.get('userId')!;
   const igAccountId = c.req.query('igAccountId');
   const db = c.get('db');
+  const EXPORT_CAP = 5000;
 
-  const [leadRows, rulesRows] = await Promise.all([
-    igAccountId
-      ? db
-          .select()
-          .from(capturedLeads)
-          .where(
-            and(
-              eq(capturedLeads.userId, userId),
-              eq(capturedLeads.igAccountId, igAccountId),
-            ),
-          )
-          .orderBy(desc(capturedLeads.createdAt))
-          .limit(5000)
-      : db
-          .select()
-          .from(capturedLeads)
-          .where(eq(capturedLeads.userId, userId))
-          .orderBy(desc(capturedLeads.createdAt))
-          .limit(5000),
+  const leadFilter = igAccountId
+    ? and(
+        eq(capturedLeads.userId, userId),
+        eq(capturedLeads.igAccountId, igAccountId),
+      )
+    : eq(capturedLeads.userId, userId);
+
+  const [leadRowsPlus, countRows, rulesRows] = await Promise.all([
+    db
+      .select()
+      .from(capturedLeads)
+      .where(leadFilter)
+      .orderBy(desc(capturedLeads.createdAt))
+      .limit(EXPORT_CAP + 1),
+    db
+      .select({ count: sql<number>`COUNT(*)` })
+      .from(capturedLeads)
+      .where(leadFilter),
     db
       .select({ id: automationRules.id, name: automationRules.name })
       .from(automationRules)
       .where(eq(automationRules.userId, userId)),
   ]);
+
+  const truncated = leadRowsPlus.length > EXPORT_CAP;
+  const leadRows = truncated ? leadRowsPlus.slice(0, EXPORT_CAP) : leadRowsPlus;
+  const totalCount = Number(countRows[0]?.count ?? leadRows.length);
+  c.header('X-Total-Count', String(totalCount));
+  c.header('X-Truncated', truncated ? 'true' : 'false');
 
   const ruleNameMap = new Map(rulesRows.map((r) => [r.id, r.name]));
   const lines = [

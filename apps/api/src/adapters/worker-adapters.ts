@@ -2,6 +2,11 @@ import { sql } from 'drizzle-orm';
 import type { QueueJob, RuntimeAdapters } from './types.js';
 import type { AppDb } from '../db/index.js';
 import { rateCounters } from '../db/schema.js';
+import {
+  enqueueDurableJob,
+  markJobCompleted,
+  markJobFailedOrRetry,
+} from '../services/job-queue.js';
 
 const CACHE_ORIGIN = 'https://cache.sprintdm.internal/';
 
@@ -18,13 +23,32 @@ export function createWorkerAdapters(
 ): RuntimeAdapters {
   return {
     async enqueue(job: QueueJob): Promise<void> {
+      // P1-5: Persist jobs durably in D1 `job_queue` so delayed retries
+      // (e.g. 120s rate-limit backoff) are NEVER truncated to 25s and isolate
+      // evictions never silently drop webhook automation jobs.
+      if (db) {
+        if (job.delayMs && job.delayMs > 0) {
+          await enqueueDurableJob(db, job, 'pending');
+          return;
+        }
+        const jobId = await enqueueDurableJob(db, job, 'processing');
+        const task = (async () => {
+          try {
+            await getJobRunner()(job);
+            await markJobCompleted(db, jobId);
+          } catch (err) {
+            console.error(`[worker-queue] Job failed (${job.type}, ${jobId}):`, err);
+            await markJobFailedOrRetry(db, jobId, err).catch((qErr) => {
+              console.error('[worker-queue] Failed to update job retry state:', qErr);
+            });
+          }
+        })();
+        ctx.waitUntil(task);
+        return;
+      }
+
       const task = (async () => {
         try {
-          if (job.delayMs && job.delayMs > 0) {
-            await new Promise((resolve) =>
-              setTimeout(resolve, Math.min(job.delayMs!, 25_000)),
-            );
-          }
           await getJobRunner()(job);
         } catch (err) {
           console.error(`[worker-queue] Unhandled job error (${job.type}):`, err);

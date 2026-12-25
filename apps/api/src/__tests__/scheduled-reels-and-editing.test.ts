@@ -961,7 +961,7 @@ describe('scheduled Reel automations, rule editing & scheduler editing', () => {
     ]);
   });
 
-  it('polls IMAGE containers until FINISHED and retries transient 9007 without dropping metaCreationId', async () => {
+  it('advances IMAGE containers non-blockingly across cron ticks and retries transient 9007 without dropping metaCreationId', async () => {
     const { now } = await seedWorkspace('lifetime');
     await db.insert(schema.scheduledPosts).values({
       id: 'sp_img_9007',
@@ -978,19 +978,17 @@ describe('scheduled Reel automations, rule editing & scheduler editing', () => {
 
     const fetchSpy = vi
       .spyOn(globalThis, 'fetch')
-      // 1. Create IMAGE container
+      // Tick 1: create container -> IN_PROGRESS (returns immediately, no sleep)
       .mockResolvedValueOnce(
         new Response(JSON.stringify({ id: 'c_img_1' }), { status: 200 }),
       )
-      // 2. Poll container -> IN_PROGRESS
       .mockResolvedValueOnce(
         new Response(JSON.stringify({ status_code: 'IN_PROGRESS' }), { status: 200 }),
       )
-      // 3. Poll container -> FINISHED
+      // Tick 2: status FINISHED -> media_publish transiently returns 9007
       .mockResolvedValueOnce(
         new Response(JSON.stringify({ status_code: 'FINISHED' }), { status: 200 }),
       )
-      // 4. media_publish transiently returns 9007 / 2207027 Media ID is not available
       .mockResolvedValueOnce(
         new Response(
           JSON.stringify({
@@ -1003,46 +1001,98 @@ describe('scheduled Reel automations, rule editing & scheduler editing', () => {
           { status: 400 },
         ),
       )
-      // 5. Re-check container status -> FINISHED
+      // Tick 3: status FINISHED -> media_publish succeeds on the SAME creationId
       .mockResolvedValueOnce(
         new Response(JSON.stringify({ status_code: 'FINISHED' }), { status: 200 }),
       )
-      // 6. Retry media_publish succeeds on the SAME creationId
       .mockResolvedValueOnce(
         new Response(JSON.stringify({ id: 'ig_img_pub_1' }), { status: 200 }),
       );
 
-    const run = await runDueScheduledPosts(db, config, adapters);
-    expect(run.published).toBe(1);
-    expect(run.failed).toBe(0);
+    // Tick 1
+    const run1 = await runDueScheduledPosts(db, config, adapters);
+    expect(run1.published).toBe(0);
+    expect(run1.failed).toBe(0);
+    let [post] = await db
+      .select()
+      .from(schema.scheduledPosts)
+      .where(eq(schema.scheduledPosts.id, 'sp_img_9007'));
+    expect(post?.status).toBe('scheduled');
+    expect(post?.metaCreationId).toBe('c_img_1');
+    expect(post?.containerCreatedAt).not.toBeNull();
+    expect(post?.retryCount).toBe(0);
+
+    // Advance scheduledAt to simulate next cron tick (Tick 2)
+    await db
+      .update(schema.scheduledPosts)
+      .set({ scheduledAt: Date.now() - 1000 })
+      .where(eq(schema.scheduledPosts.id, 'sp_img_9007'));
+    const run2 = await runDueScheduledPosts(db, config, adapters);
+    expect(run2.published).toBe(0);
+    expect(run2.failed).toBe(0);
+    [post] = await db
+      .select()
+      .from(schema.scheduledPosts)
+      .where(eq(schema.scheduledPosts.id, 'sp_img_9007'));
+    expect(post?.status).toBe('scheduled');
+    expect(post?.metaCreationId).toBe('c_img_1');
+    expect(post?.retryCount).toBe(0);
+
+    // Advance scheduledAt to simulate next cron tick (Tick 3)
+    await db
+      .update(schema.scheduledPosts)
+      .set({ scheduledAt: Date.now() - 1000 })
+      .where(eq(schema.scheduledPosts.id, 'sp_img_9007'));
+    const run3 = await runDueScheduledPosts(db, config, adapters);
+    expect(run3.published).toBe(1);
+    expect(run3.failed).toBe(0);
     expect(fetchSpy).toHaveBeenCalledTimes(6);
 
-    const [post] = await db
+    [post] = await db
       .select()
       .from(schema.scheduledPosts)
       .where(eq(schema.scheduledPosts.id, 'sp_img_9007'));
     expect(post?.status).toBe('published');
     expect(post?.igMediaId).toBe('ig_img_pub_1');
     expect(post?.metaCreationId).toBe('c_img_1');
+    expect(post?.containerCreatedAt).toBeNull();
     expect(post?.errorMessage).toBeNull();
-  }, 15_000);
+  });
 
-  it('preserves metaCreationId and does not burn retries when Meta keeps returning 9007', async () => {
+  it('preserves metaCreationId within deadline and fails cleanly after 45-minute container wait', async () => {
     const { now } = await seedWorkspace('lifetime');
-    await db.insert(schema.scheduledPosts).values({
-      id: 'sp_img_pending',
-      userId: 'user_1',
-      igAccountId: 'acct_1',
-      mediaType: 'IMAGE',
-      r2KeysJson: JSON.stringify(['uploads/user_1/slow.jpg']),
-      caption: 'Slow image',
-      scheduledAt: now - 1000,
-      status: 'scheduled',
-      metaCreationId: 'c_img_slow',
-      retryCount: 0,
-      createdAt: now,
-      updatedAt: now,
-    });
+    await db.insert(schema.scheduledPosts).values([
+      {
+        id: 'sp_img_pending',
+        userId: 'user_1',
+        igAccountId: 'acct_1',
+        mediaType: 'IMAGE',
+        r2KeysJson: JSON.stringify(['uploads/user_1/slow.jpg']),
+        caption: 'Slow image',
+        scheduledAt: now - 1000,
+        status: 'scheduled',
+        metaCreationId: 'c_img_slow',
+        containerCreatedAt: now - 5 * 60_000,
+        retryCount: 0,
+        createdAt: now,
+        updatedAt: now,
+      },
+      {
+        id: 'sp_img_stuck_forever',
+        userId: 'user_1',
+        igAccountId: 'acct_1',
+        mediaType: 'IMAGE',
+        r2KeysJson: JSON.stringify(['uploads/user_1/stuck.jpg']),
+        caption: 'Stuck image',
+        scheduledAt: now - 1000,
+        status: 'scheduled',
+        metaCreationId: 'c_img_stuck',
+        containerCreatedAt: now - 50 * 60_000,
+        retryCount: 0,
+        createdAt: now,
+        updatedAt: now,
+      },
+    ]);
 
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => {
       const u = String(url);
@@ -1065,7 +1115,7 @@ describe('scheduled Reel automations, rule editing & scheduler editing', () => {
 
     const run = await runDueScheduledPosts(db, config, adapters);
     expect(run.published).toBe(0);
-    expect(run.failed).toBe(0);
+    expect(run.failed).toBe(1);
 
     const [post] = await db
       .select()
@@ -1075,7 +1125,18 @@ describe('scheduled Reel automations, rule editing & scheduler editing', () => {
     expect(post?.metaCreationId).toBe('c_img_slow');
     expect(post?.retryCount).toBe(0);
     expect(post?.errorMessage).toBe('Waiting for Instagram to finish processing');
-  }, 15_000);
+
+    const [stuck] = await db
+      .select()
+      .from(schema.scheduledPosts)
+      .where(eq(schema.scheduledPosts.id, 'sp_img_stuck_forever'));
+    expect(stuck?.status).toBe('failed');
+    expect(stuck?.metaCreationId).toBeNull();
+    expect(stuck?.containerCreatedAt).toBeNull();
+    expect(stuck?.errorMessage).toContain('45 minutes');
+    // Keeps R2 media so creator can inspect and reschedule
+    expect(JSON.parse(stuck!.r2KeysJson)).toEqual(['uploads/user_1/stuck.jpg']);
+  });
 
   it('clears metaCreationId and retries cleanly when Meta reports EXPIRED container', async () => {
     const { now } = await seedWorkspace('lifetime');

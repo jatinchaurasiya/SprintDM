@@ -71,6 +71,27 @@
       "when": 1797841957861,
       "tag": "0009_legal_the_renegades",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "6",
+      "when": 1798190359403,
+      "tag": "0010_curious_proteus",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "6",
+      "when": 1798191324535,
+      "tag": "0011_thankful_shinobi_shaw",
+      "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "6",
+      "when": 1798193245146,
+      "tag": "0012_orange_proteus",
+      "breakpoints": true
     }
   ]
 }

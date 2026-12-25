@@ -152,7 +152,7 @@ export function getCarouselWarnings(slides: CarouselSlide[]): string[] {
 }
 
 /**
- * Upload only newly added carousel slides to R2 in order, reporting progress.
+ * Upload only newly added carousel slides to cloud storage in order, reporting progress.
  * If any upload fails, cleans up all objects uploaded during this batch so no
  * orphaned files remain in storage.
  */

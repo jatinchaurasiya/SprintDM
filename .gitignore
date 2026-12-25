@@ -27,3 +27,6 @@ build/
 # OS / Editor
 .DS_Store
 Thumbs.db
+
+# Local review assets
+app-review-videos/

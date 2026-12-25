@@ -1,6 +1,9 @@
 import { mkdirSync } from 'node:fs';
-import { dirname } from 'node:path';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import Database from 'better-sqlite3';
+import { drizzle as drizzleBetterSqlite } from 'drizzle-orm/better-sqlite3';
+import { migrate } from 'drizzle-orm/better-sqlite3/migrator';
 import { serve } from '@hono/node-server';
 import { Queue, Worker } from 'bullmq';
 import { Redis } from 'ioredis';
@@ -62,6 +65,11 @@ sqlite.pragma('journal_mode = WAL');
 sqlite.pragma('synchronous = NORMAL');
 sqlite.pragma('foreign_keys = ON');
 const db = createSqliteDb(sqlite);
+const migrationsFolder = resolve(
+  dirname(fileURLToPath(import.meta.url)),
+  '../db/migrations',
+);
+migrate(drizzleBetterSqlite(sqlite), { migrationsFolder });
 
 const redisUrl = process.env.REDIS_URL ?? 'redis://127.0.0.1:6379';
 const redis = new Redis(redisUrl, { maxRetriesPerRequest: null });
@@ -79,13 +87,73 @@ worker.on('failed', (job, err) => {
   console.error(`Queue job ${job?.id} (${job?.name}) failed:`, err.message);
 });
 
+const RELEASE_LOCK_LUA = `
+if redis.call('GET', KEYS[1]) == ARGV[1] then
+  return redis.call('DEL', KEYS[1])
+end
+return 0
+`;
+
+async function withCronLock(
+  lockName: string,
+  ttlSeconds: number,
+  fn: () => Promise<unknown>,
+): Promise<void> {
+  const key = `cron:lock:${lockName}`;
+  const ownerToken = crypto.randomUUID();
+  const acquired = await redis.set(key, ownerToken, 'EX', ttlSeconds, 'NX');
+  if (acquired !== 'OK') return;
+  try {
+    await fn();
+  } finally {
+    await redis.eval(RELEASE_LOCK_LUA, 1, key, ownerToken).catch(() => {});
+  }
+}
+
+let postsRunning = false;
+let remindersRunning = false;
+let maintenanceRunning = false;
+
 cron.schedule('* * * * *', () => {
-  void runDueScheduledPosts(db, config, adapters);
-  void runDueAutomationReminders(db, config, adapters);
+  if (!postsRunning) {
+    postsRunning = true;
+    withCronLock('scheduled-posts', 55, () =>
+      runDueScheduledPosts(db, config, adapters),
+    )
+      .catch((err) => {
+        console.error('[cron] runDueScheduledPosts failed:', err);
+      })
+      .finally(() => {
+        postsRunning = false;
+      });
+  }
+  if (!remindersRunning) {
+    remindersRunning = true;
+    withCronLock('automation-reminders', 55, () =>
+      runDueAutomationReminders(db, config, adapters),
+    )
+      .catch((err) => {
+        console.error('[cron] runDueAutomationReminders failed:', err);
+      })
+      .finally(() => {
+        remindersRunning = false;
+      });
+  }
 });
 
 cron.schedule('0 2 * * *', () => {
-  void runDailyMaintenanceCron(db, config);
+  if (!maintenanceRunning) {
+    maintenanceRunning = true;
+    withCronLock('daily-maintenance', 300, () =>
+      runDailyMaintenanceCron(db, config),
+    )
+      .catch((err) => {
+        console.error('[cron] runDailyMaintenanceCron failed:', err);
+      })
+      .finally(() => {
+        maintenanceRunning = false;
+      });
+  }
 });
 
 const app = createApp(() => ({
@@ -95,6 +163,42 @@ const app = createApp(() => ({
 }));
 
 const port = Number(process.env.PORT ?? '3000');
-serve({ fetch: app.fetch, port }, (info) => {
+const httpServer = serve({ fetch: app.fetch, port }, (info) => {
   console.log(`SprintDM VPS API running on http://0.0.0.0:${info.port}`);
 });
+
+let shuttingDown = false;
+async function gracefulShutdown(signal: string): Promise<void> {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  console.log(`[server] Received ${signal}, draining connections...`);
+  const forceTimer = setTimeout(() => {
+    console.error('[server] Forced exit after shutdown timeout');
+    process.exit(1);
+  }, 10_000);
+  forceTimer.unref();
+  try {
+    for (const task of cron.getTasks().values()) {
+      task.stop();
+    }
+    if (
+      'closeAllConnections' in httpServer &&
+      typeof httpServer.closeAllConnections === 'function'
+    ) {
+      httpServer.closeAllConnections();
+    }
+    await new Promise<void>((res) => httpServer.close(() => res()));
+    await worker.close();
+    await queue.close();
+    await redis.quit();
+    sqlite.close();
+  } catch (err) {
+    console.error('[server] Shutdown error:', err);
+  } finally {
+    clearTimeout(forceTimer);
+    process.exit(0);
+  }
+}
+
+process.on('SIGTERM', () => void gracefulShutdown('SIGTERM'));
+process.on('SIGINT', () => void gracefulShutdown('SIGINT'));

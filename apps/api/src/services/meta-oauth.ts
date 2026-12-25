@@ -1,4 +1,4 @@
-import { eq, lt, and, ne, sql } from 'drizzle-orm';
+import { eq, lt, and, asc, ne, sql } from 'drizzle-orm';
 import {
   META_OAUTH_SCOPES,
   PLAN_POLICIES,
@@ -11,7 +11,12 @@ import type { AppDb } from '../db/index.js';
 import {
   users,
   igAccounts,
+  automationDeliveries,
   automationRules,
+  capturedLeads,
+  emailCaptureSessions,
+  jobQueue,
+  pendingUploads,
   scheduledPosts,
   linkInBioPages,
   dailyAnalytics,
@@ -46,6 +51,17 @@ function fetchWithTimeout(
   });
 }
 
+function redactUrlForLog(rawUrl: string): string {
+  if (!rawUrl) return '';
+  try {
+    const parsed = new URL(rawUrl);
+    return `${parsed.origin}${parsed.pathname}`;
+  } catch {
+    const qIdx = rawUrl.indexOf('?');
+    return qIdx >= 0 ? rawUrl.slice(0, qIdx) : rawUrl.slice(0, 120);
+  }
+}
+
 async function fetchOAuthJson<T>(
   url: string,
   init: RequestInit | undefined,
@@ -55,7 +71,7 @@ async function fetchOAuthJson<T>(
   if (res.status >= 300 && res.status < 400) {
     const location = res.headers.get('location') ?? '';
     console.error(
-      `[oauth] Unexpected redirect (${res.status}) during ${stepLabel} -> ${location}`,
+      `[oauth] Unexpected redirect (${res.status}) during ${stepLabel} -> ${redactUrlForLog(location)}`,
     );
     throw new Error(
       `Instagram redirected unexpectedly during ${stepLabel} (HTTP ${res.status}). Please try signing in again.`,
@@ -87,14 +103,14 @@ async function fetchOAuthJson<T>(
       (typeof errObj?.error === 'string'
         ? errObj.error
         : errObj?.error?.message) ||
-      (parseErr ? `HTTP ${res.status} (${contentType || 'non-JSON'})` : rawText.slice(0, 200));
-    throw new Error(`${stepLabel} failed: ${detail}`);
+      `HTTP ${res.status} (${contentType || 'unknown content-type'})`;
+    throw new Error(`${stepLabel} failed: ${detail.slice(0, 200)}`);
   }
 
   if (parseErr || parsed === null || typeof parsed !== 'object') {
     const looksHtml = /^\s*</.test(rawText);
     console.error(
-      `[oauth] Non-JSON response on ${stepLabel}: status=${res.status} contentType=${contentType} finalUrl=${res.url} body=${rawText.slice(0, 200)}`,
+      `[oauth] Non-JSON response on ${stepLabel}: status=${res.status} contentType=${contentType} finalUrl=${redactUrlForLog(res.url)} looksHtml=${looksHtml} bodyLength=${rawText.length}`,
     );
     throw new Error(
       looksHtml
@@ -163,8 +179,12 @@ async function exchangeUnifiedLoginToken(
     `https://graph.facebook.com/${config.metaGraphVersion}/oauth/access_token?${tokenParams.toString()}`,
   );
   if (!tokenRes.ok) {
-    const errText = await tokenRes.text();
-    throw new Error(`Unified Login token exchange failed: ${errText}`);
+    const errJson = (await tokenRes.json().catch(() => null)) as {
+      error?: { message?: string };
+    } | null;
+    const safeMsg =
+      errJson?.error?.message?.slice(0, 200) ?? `HTTP ${tokenRes.status}`;
+    throw new Error(`Unified Login token exchange failed: ${safeMsg}`);
   }
   const tokenData = (await tokenRes.json()) as {
     access_token?: string;
@@ -176,14 +196,17 @@ async function exchangeUnifiedLoginToken(
   const accessToken = tokenData.access_token;
 
   // 1. Query assigned Instagram accounts under the Business Integration SUAT
+  const authHeaders = { Authorization: `Bearer ${accessToken}` };
   let assignedRes = await fetchWithTimeout(
     `https://graph.facebook.com/${config.metaGraphVersion}/me/assigned_instagram_accounts` +
-      `?fields=id,username,profile_picture_url&access_token=${encodeURIComponent(accessToken)}`,
+      `?fields=id,username,profile_picture_url`,
+    { headers: authHeaders },
   );
   if (!assignedRes.ok) {
     assignedRes = await fetchWithTimeout(
       `https://graph.facebook.com/${config.metaGraphVersion}/me/assigned_instagram_accounts` +
-        `?fields=id,username&access_token=${encodeURIComponent(accessToken)}`,
+        `?fields=id,username`,
+      { headers: authHeaders },
     );
   }
   let targetId: string | undefined;
@@ -207,8 +230,8 @@ async function exchangeUnifiedLoginToken(
     const appAccessToken = `${config.metaAppId}|${config.metaAppSecret}`;
     const debugRes = await fetchWithTimeout(
       `https://graph.facebook.com/${config.metaGraphVersion}/debug_token` +
-        `?input_token=${encodeURIComponent(accessToken)}` +
-        `&access_token=${encodeURIComponent(appAccessToken)}`,
+        `?input_token=${encodeURIComponent(accessToken)}`,
+      { headers: { Authorization: `Bearer ${appAccessToken}` } },
     );
     if (debugRes.ok) {
       const debugJson = (await debugRes.json()) as {
@@ -239,12 +262,14 @@ async function exchangeUnifiedLoginToken(
   if (!username) {
     let profileRes = await fetchWithTimeout(
       `https://graph.facebook.com/${config.metaGraphVersion}/${encodeURIComponent(targetId)}` +
-        `?fields=id,username,profile_picture_url&access_token=${encodeURIComponent(accessToken)}`,
+        `?fields=id,username,profile_picture_url`,
+      { headers: authHeaders },
     );
     if (!profileRes.ok) {
       profileRes = await fetchWithTimeout(
         `https://graph.facebook.com/${config.metaGraphVersion}/${encodeURIComponent(targetId)}` +
-          `?fields=id,username&access_token=${encodeURIComponent(accessToken)}`,
+          `?fields=id,username`,
+        { headers: authHeaders },
       );
     }
     if (profileRes.ok) {
@@ -316,8 +341,7 @@ async function exchangeStandaloneInstagramToken(
   // 3. Fetch profile (both `id` app-scoped and `user_id` professional account ID)
   const meUrl =
     `https://graph.instagram.com/${config.metaGraphVersion}/me` +
-    `?fields=id,user_id,username,account_type,profile_picture_url` +
-    `&access_token=${encodeURIComponent(longData.access_token)}`;
+    `?fields=id,user_id,username,account_type,profile_picture_url`;
   const meRaw = await fetchOAuthJson<{
     id?: string;
     user_id?: string;
@@ -331,7 +355,14 @@ async function exchangeStandaloneInstagramToken(
       account_type?: string;
       profile_picture_url?: string;
     }>;
-  }>(meUrl, { redirect: 'manual' }, 'Instagram profile fetch');
+  }>(
+    meUrl,
+    {
+      redirect: 'manual',
+      headers: { Authorization: `Bearer ${longData.access_token}` },
+    },
+    'Instagram profile fetch',
+  );
   const me = meRaw.data?.[0] ?? meRaw;
   const igScopedUserId = String(me.user_id ?? me.id ?? '');
   const igAppScopedId = me.id ? String(me.id) : null;
@@ -409,55 +440,135 @@ export async function completeInstagramOAuth(
         throw new Error('Target user account not found');
       }
       const recipientPlan = recipient.plan;
-      const activeAccounts = await db
-        .select({ id: igAccounts.id })
-        .from(igAccounts)
-        .where(and(eq(igAccounts.userId, userId), eq(igAccounts.isActive, 1)));
-      if (activeAccounts.length >= PLAN_POLICIES[recipientPlan].maxIgAccounts) {
+      const maxAccounts = PLAN_POLICIES[recipientPlan].maxIgAccounts;
+
+      // Atomic conditional transfer: prevents concurrent transfers from
+      // exceeding maxIgAccounts on the recipient workspace.
+      const transferred = await db
+        .update(igAccounts)
+        .set({
+          userId,
+          igAppScopedId: profile.igAppScopedId,
+          username: profile.username,
+          profilePicUrl: profile.profilePicUrl,
+          accountType: profile.accountType,
+          accessTokenEncrypted: encryptedToken,
+          tokenMode,
+          tokenExpiresAt: profile.expiresAt,
+          lastRefreshedAt: now,
+          isActive: 1,
+        })
+        .where(
+          and(
+            eq(igAccounts.id, existingAccount.id),
+            sql`(
+              SELECT COUNT(*) FROM ig_accounts
+              WHERE user_id = ${userId} AND is_active = 1
+            ) < ${maxAccounts}`,
+          ),
+        )
+        .returning({ id: igAccounts.id });
+
+      if (transferred.length === 0) {
         throw new Error(
-          `Your ${recipientPlan} plan allows up to ${PLAN_POLICIES[recipientPlan].maxIgAccounts} Instagram account(s). Upgrade to connect more.`,
+          `Your ${recipientPlan} plan allows up to ${maxAccounts} Instagram account(s). Upgrade to connect more.`,
         );
       }
-    }
 
-    await db
-      .update(igAccounts)
-      .set({
-        userId,
-        igAppScopedId: profile.igAppScopedId,
-        username: profile.username,
-        profilePicUrl: profile.profilePicUrl,
-        accountType: profile.accountType,
-        accessTokenEncrypted: encryptedToken,
-        tokenMode,
-        tokenExpiresAt: profile.expiresAt,
-        lastRefreshedAt: now,
-        isActive: 1,
-      })
-      .where(eq(igAccounts.id, existingAccount.id));
-
-    if (isTransfer) {
-      // Keep child entities owned by the account consistent with the new owner.
+      // Atomically transfer ALL child entities owned by the account (including
+      // captured leads, email capture sessions, and deliveries) so the previous
+      // owner loses all access immediately and no userId drifts.
+      if (typeof (db as { batch?: unknown }).batch === 'function') {
+        await db.batch([
+          db
+            .update(automationRules)
+            .set({ userId, updatedAt: now })
+            .where(eq(automationRules.igAccountId, existingAccount.id)),
+          db
+            .update(scheduledPosts)
+            .set({ userId, updatedAt: now })
+            .where(eq(scheduledPosts.igAccountId, existingAccount.id)),
+          db
+            .update(linkInBioPages)
+            .set({ userId, updatedAt: now })
+            .where(eq(linkInBioPages.igAccountId, existingAccount.id)),
+          db
+            .update(dailyAnalytics)
+            .set({ userId })
+            .where(eq(dailyAnalytics.igAccountId, existingAccount.id)),
+          db
+            .update(recentActivityLogs)
+            .set({ userId })
+            .where(eq(recentActivityLogs.igAccountId, existingAccount.id)),
+          db
+            .update(capturedLeads)
+            .set({ userId })
+            .where(eq(capturedLeads.igAccountId, existingAccount.id)),
+          db
+            .update(emailCaptureSessions)
+            .set({ userId, updatedAt: now })
+            .where(eq(emailCaptureSessions.igAccountId, existingAccount.id)),
+          db
+            .update(automationDeliveries)
+            .set({ userId })
+            .where(eq(automationDeliveries.igAccountId, existingAccount.id)),
+        ]);
+      } else {
+        (
+          db as unknown as {
+            transaction: <T>(fn: (tx: typeof db) => T) => T;
+          }
+        ).transaction((tx) => {
+          tx.update(automationRules)
+            .set({ userId, updatedAt: now })
+            .where(eq(automationRules.igAccountId, existingAccount.id))
+            .run();
+          tx.update(scheduledPosts)
+            .set({ userId, updatedAt: now })
+            .where(eq(scheduledPosts.igAccountId, existingAccount.id))
+            .run();
+          tx.update(linkInBioPages)
+            .set({ userId, updatedAt: now })
+            .where(eq(linkInBioPages.igAccountId, existingAccount.id))
+            .run();
+          tx.update(dailyAnalytics)
+            .set({ userId })
+            .where(eq(dailyAnalytics.igAccountId, existingAccount.id))
+            .run();
+          tx.update(recentActivityLogs)
+            .set({ userId })
+            .where(eq(recentActivityLogs.igAccountId, existingAccount.id))
+            .run();
+          tx.update(capturedLeads)
+            .set({ userId })
+            .where(eq(capturedLeads.igAccountId, existingAccount.id))
+            .run();
+          tx.update(emailCaptureSessions)
+            .set({ userId, updatedAt: now })
+            .where(eq(emailCaptureSessions.igAccountId, existingAccount.id))
+            .run();
+          tx.update(automationDeliveries)
+            .set({ userId })
+            .where(eq(automationDeliveries.igAccountId, existingAccount.id))
+            .run();
+        });
+      }
+    } else {
       await db
-        .update(automationRules)
-        .set({ userId, updatedAt: now })
-        .where(eq(automationRules.igAccountId, existingAccount.id));
-      await db
-        .update(scheduledPosts)
-        .set({ userId, updatedAt: now })
-        .where(eq(scheduledPosts.igAccountId, existingAccount.id));
-      await db
-        .update(linkInBioPages)
-        .set({ userId, updatedAt: now })
-        .where(eq(linkInBioPages.igAccountId, existingAccount.id));
-      await db
-        .update(dailyAnalytics)
-        .set({ userId })
-        .where(eq(dailyAnalytics.igAccountId, existingAccount.id));
-      await db
-        .update(recentActivityLogs)
-        .set({ userId })
-        .where(eq(recentActivityLogs.igAccountId, existingAccount.id));
+        .update(igAccounts)
+        .set({
+          userId,
+          igAppScopedId: profile.igAppScopedId,
+          username: profile.username,
+          profilePicUrl: profile.profilePicUrl,
+          accountType: profile.accountType,
+          accessTokenEncrypted: encryptedToken,
+          tokenMode,
+          tokenExpiresAt: profile.expiresAt,
+          lastRefreshedAt: now,
+          isActive: 1,
+        })
+        .where(eq(igAccounts.id, existingAccount.id));
     }
   } else {
     const [user] = await db
@@ -587,7 +698,9 @@ export async function runDailyMaintenanceCron(
           eq(igAccounts.tokenMode, 'instagram'),
           lt(igAccounts.lastRefreshedAt, refreshCutoff),
         ),
-      );
+      )
+      .orderBy(asc(igAccounts.lastRefreshedAt))
+      .limit(25);
 
     for (const acct of staleAccounts) {
       try {
@@ -625,18 +738,102 @@ export async function runDailyMaintenanceCron(
           data.access_token,
           config.tokenEncryptionKey,
         );
+        // P2-5: Refresh expiring Meta CDN profile_picture_url best-effort.
+        let refreshedAvatarUrl: string | null = null;
+        try {
+          const meRes = await fetchWithTimeout(
+            `https://graph.instagram.com/${config.metaGraphVersion}/me?fields=profile_picture_url`,
+            { headers: { Authorization: `Bearer ${data.access_token}` } },
+          );
+          if (meRes.ok) {
+            const meJson = (await meRes.json()) as {
+              profile_picture_url?: string;
+            };
+            if (meJson.profile_picture_url) {
+              refreshedAvatarUrl = meJson.profile_picture_url;
+            }
+          }
+        } catch {
+          // Non-fatal: keep existing avatarUrl if profile fetch fails.
+        }
         await db
           .update(igAccounts)
           .set({
             accessTokenEncrypted: encrypted,
             tokenExpiresAt: now + (data.expires_in ?? 5184000) * 1000,
             lastRefreshedAt: now,
+            ...(refreshedAvatarUrl ? { profilePicUrl: refreshedAvatarUrl } : {}),
           })
           .where(eq(igAccounts.id, acct.id));
+        if (refreshedAvatarUrl) {
+          await db
+            .update(linkInBioPages)
+            .set({ avatarUrl: refreshedAvatarUrl, updatedAt: now })
+            .where(eq(linkInBioPages.igAccountId, acct.id));
+        }
         refreshed += 1;
       } catch (err) {
         console.warn(
           `[cron] Token refresh failed for @${acct.username} (${acct.id}):`,
+          err,
+        );
+      }
+    }
+
+    // Also refresh expiring Meta CDN profile pictures for Unified Login accounts
+    // (never calls ig_refresh_token on SUAT tokens).
+    const staleUnifiedAccounts = await db
+      .select()
+      .from(igAccounts)
+      .where(
+        and(
+          eq(igAccounts.isActive, 1),
+          eq(igAccounts.tokenMode, 'unified'),
+          lt(igAccounts.lastRefreshedAt, refreshCutoff),
+        ),
+      )
+      .orderBy(asc(igAccounts.lastRefreshedAt))
+      .limit(25);
+
+    for (const acct of staleUnifiedAccounts) {
+      try {
+        const currentToken = await decryptSecret(
+          acct.accessTokenEncrypted,
+          config.tokenEncryptionKey,
+        );
+        const meRes = await fetchWithTimeout(
+          `https://graph.facebook.com/${config.metaGraphVersion}/${encodeURIComponent(acct.igUserId)}?fields=profile_picture_url`,
+          { headers: { Authorization: `Bearer ${currentToken}` } },
+        );
+        if (meRes.ok) {
+          const meJson = (await meRes.json()) as {
+            profile_picture_url?: string;
+          };
+          if (meJson.profile_picture_url) {
+            await db
+              .update(igAccounts)
+              .set({
+                profilePicUrl: meJson.profile_picture_url,
+                lastRefreshedAt: now,
+              })
+              .where(eq(igAccounts.id, acct.id));
+            await db
+              .update(linkInBioPages)
+              .set({
+                avatarUrl: meJson.profile_picture_url,
+                updatedAt: now,
+              })
+              .where(eq(linkInBioPages.igAccountId, acct.id));
+          } else {
+            await db
+              .update(igAccounts)
+              .set({ lastRefreshedAt: now })
+              .where(eq(igAccounts.id, acct.id));
+          }
+        }
+      } catch (err) {
+        console.warn(
+          `[cron] Avatar refresh failed for unified @${acct.username} (${acct.id}):`,
           err,
         );
       }
@@ -677,6 +874,93 @@ export async function runDailyMaintenanceCron(
           db
             .delete(webhookEvents)
             .where(lt(webhookEvents.createdAt, now - EVENT_DEDUP_RETENTION_MS)),
+      ],
+      [
+        'job_queue',
+        () =>
+          db
+            .delete(jobQueue)
+            .where(
+              and(
+                ne(jobQueue.status, 'pending'),
+                ne(jobQueue.status, 'processing'),
+                lt(jobQueue.updatedAt, now - EVENT_DEDUP_RETENTION_MS),
+              ),
+            ),
+      ],
+      [
+        'stale_sending_deliveries',
+        () =>
+          db
+            .delete(automationDeliveries)
+            .where(
+              and(
+                eq(automationDeliveries.reminderStatus, 'sending'),
+                lt(automationDeliveries.createdAt, now - EVENT_DEDUP_RETENTION_MS),
+              ),
+            ),
+      ],
+      [
+        'expired_email_capture_sessions',
+        () =>
+          db
+            .delete(emailCaptureSessions)
+            .where(
+              sql`${emailCaptureSessions.id} IN (SELECT id FROM email_capture_sessions WHERE expires_at < ${now - EVENT_DEDUP_RETENTION_MS} LIMIT 500)`,
+            ),
+      ],
+      [
+        'old_terminal_deliveries',
+        () =>
+          db
+            .delete(automationDeliveries)
+            .where(
+              sql`${automationDeliveries.id} IN (SELECT id FROM automation_deliveries WHERE reminder_status NOT IN ('pending', 'sending') AND created_at < ${now - 90 * 24 * 60 * 60 * 1000} LIMIT 500)`,
+            ),
+      ],
+      [
+        'expired_pending_uploads',
+        async () => {
+          const expired = await db
+            .select({ r2Key: pendingUploads.r2Key })
+            .from(pendingUploads)
+            .where(
+              and(
+                sql`${pendingUploads.attachedAt} IS NULL`,
+                lt(pendingUploads.expiresAt, now),
+              ),
+            )
+            .limit(100);
+          if (expired.length > 0) {
+            const keys = expired.map((r) => r.r2Key);
+            let deleted = false;
+            try {
+              await deleteR2Objects(config, keys);
+              deleted = true;
+            } catch (r2Err) {
+              console.error(
+                '[maintenance] Failed to delete expired pending_uploads from R2; retaining DB rows for retry:',
+                r2Err,
+              );
+            }
+            if (deleted) {
+              for (const key of keys) {
+                await db
+                  .delete(pendingUploads)
+                  .where(eq(pendingUploads.r2Key, key));
+              }
+            }
+          }
+          // Prune old records of already-attached uploads after 7 days
+          await db
+            .delete(pendingUploads)
+            .where(
+              and(
+                sql`${pendingUploads.attachedAt} IS NOT NULL`,
+                lt(pendingUploads.attachedAt, now - 7 * 24 * 60 * 60 * 1000),
+              ),
+            );
+        },
       ],
       [
         'expired_failed_post_media',

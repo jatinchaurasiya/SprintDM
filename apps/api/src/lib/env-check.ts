@@ -44,6 +44,12 @@ export function assertRequiredSecrets(config: AppConfig): void {
     if (!config.instagramAppSecret) missing.add('INSTAGRAM_APP_SECRET');
   }
 
+  if (config.devLoginEnabled && config.appUrl.startsWith('https://')) {
+    throw new Error(
+      'Refusing to start: DEV_LOGIN_ENABLED=true is forbidden when APP_URL uses https://',
+    );
+  }
+
   if (missing.size > 0) {
     throw new Error(
       `Missing/invalid server configuration: ${[...missing].join(', ')}`,

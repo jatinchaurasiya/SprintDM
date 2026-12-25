@@ -30,6 +30,7 @@ import {
 } from '../lib/crypto.js';
 import {
   countFailedLogins,
+  countFailedLoginsByEmail,
   countIpAttempts,
   getClientIp,
   hashIp,
@@ -90,6 +91,8 @@ authRoutes.get('/me', requireAuth, async (c) => {
     user: {
       id: user.id,
       email: user.email,
+      emailVerified: Boolean(user.emailVerifiedAt),
+      hasGoogle: Boolean(user.googleId),
       name: user.name,
       authProvider: user.authProvider,
       hasPassword: Boolean(user.passwordHash),
@@ -131,7 +134,8 @@ authRoutes.patch(
     if (!user) return c.json({ error: 'User not found' }, 404);
 
     let nextEmail = user.email;
-    if (input.email && input.email !== user.email) {
+    const isLinkingNewEmail = Boolean(input.email && input.email !== user.email);
+    if (isLinkingNewEmail && input.email) {
       if (user.email) {
         return c.json(
           { error: 'Changing an existing sign-in email requires contacting support.' },
@@ -155,6 +159,7 @@ authRoutes.patch(
         .set({
           name: input.name,
           email: nextEmail,
+          ...(isLinkingNewEmail ? { emailVerifiedAt: null } : {}),
           updatedAt: Date.now(),
         })
         .where(eq(users.id, userId));
@@ -264,93 +269,111 @@ authRoutes.get('/export', requireAuth, async (c) => {
     .limit(1);
   if (!user) return c.json({ error: 'User not found' }, 404);
 
-  const [accounts, rules, posts, leads, pages, analytics] = await Promise.all([
-    db
-      .select({
-        id: igAccounts.id,
-        igUserId: igAccounts.igUserId,
-        username: igAccounts.username,
-        accountType: igAccounts.accountType,
-        tokenExpiresAt: igAccounts.tokenExpiresAt,
-        isActive: igAccounts.isActive,
-        createdAt: igAccounts.createdAt,
-      })
-      .from(igAccounts)
-      .where(eq(igAccounts.userId, userId)),
-    db
-      .select({
-        id: automationRules.id,
-        igAccountId: automationRules.igAccountId,
-        name: automationRules.name,
-        triggerType: automationRules.triggerType,
-        targetScope: automationRules.targetScope,
-        mediaId: automationRules.mediaId,
-        matchType: automationRules.matchType,
-        keywordsJson: automationRules.keywordsJson,
-        publicRepliesJson: automationRules.publicRepliesJson,
-        dmText: automationRules.dmText,
-        dmButtonsJson: automationRules.dmButtonsJson,
-        captureEmail: automationRules.captureEmail,
-        requireFollowGate: automationRules.requireFollowGate,
-        reminderEnabled: automationRules.reminderEnabled,
-        isEnabled: automationRules.isEnabled,
-        createdAt: automationRules.createdAt,
-      })
-      .from(automationRules)
-      .where(eq(automationRules.userId, userId))
-      .orderBy(desc(automationRules.createdAt)),
-    db
-      .select({
-        id: scheduledPosts.id,
-        igAccountId: scheduledPosts.igAccountId,
-        mediaType: scheduledPosts.mediaType,
-        caption: scheduledPosts.caption,
-        scheduledAt: scheduledPosts.scheduledAt,
-        status: scheduledPosts.status,
-        igMediaId: scheduledPosts.igMediaId,
-        createdAt: scheduledPosts.createdAt,
-      })
-      .from(scheduledPosts)
-      .where(eq(scheduledPosts.userId, userId))
-      .orderBy(desc(scheduledPosts.scheduledAt)),
-    db
-      .select({
-        id: capturedLeads.id,
-        igAccountId: capturedLeads.igAccountId,
-        ruleId: capturedLeads.ruleId,
-        username: capturedLeads.username,
-        email: capturedLeads.email,
-        sourceText: capturedLeads.sourceText,
-        createdAt: capturedLeads.createdAt,
-      })
-      .from(capturedLeads)
-      .where(eq(capturedLeads.userId, userId))
-      .orderBy(desc(capturedLeads.createdAt)),
-    db
-      .select({
-        id: linkInBioPages.id,
-        igAccountId: linkInBioPages.igAccountId,
-        slug: linkInBioPages.slug,
-        displayName: linkInBioPages.displayName,
-        bioText: linkInBioPages.bioText,
-        totalViews: linkInBioPages.totalViews,
-      })
-      .from(linkInBioPages)
-      .where(eq(linkInBioPages.userId, userId)),
-    db
-      .select({
-        date: dailyAnalytics.date,
-        igAccountId: dailyAnalytics.igAccountId,
-        ruleId: dailyAnalytics.ruleId,
-        commentsMatched: dailyAnalytics.commentsMatched,
-        dmsSent: dailyAnalytics.dmsSent,
-        followGatePrompts: dailyAnalytics.followGatePrompts,
-        followGatePassed: dailyAnalytics.followGatePassed,
-        linkClicks: dailyAnalytics.linkClicks,
-      })
-      .from(dailyAnalytics)
-      .where(eq(dailyAnalytics.userId, userId)),
-  ]);
+  const EXPORT_LIMITS = {
+    automationRules: 500,
+    scheduledPosts: 1000,
+    capturedLeads: 5000,
+    dailyAnalytics: 10000,
+  } as const;
+
+  const [accounts, rulesPlus, postsPlus, leadsPlus, pages, analyticsPlus] =
+    await Promise.all([
+      db
+        .select({
+          id: igAccounts.id,
+          igUserId: igAccounts.igUserId,
+          username: igAccounts.username,
+          accountType: igAccounts.accountType,
+          tokenExpiresAt: igAccounts.tokenExpiresAt,
+          isActive: igAccounts.isActive,
+          createdAt: igAccounts.createdAt,
+        })
+        .from(igAccounts)
+        .where(eq(igAccounts.userId, userId)),
+      db
+        .select({
+          id: automationRules.id,
+          igAccountId: automationRules.igAccountId,
+          name: automationRules.name,
+          triggerType: automationRules.triggerType,
+          targetScope: automationRules.targetScope,
+          mediaId: automationRules.mediaId,
+          matchType: automationRules.matchType,
+          keywordsJson: automationRules.keywordsJson,
+          publicRepliesJson: automationRules.publicRepliesJson,
+          dmText: automationRules.dmText,
+          dmButtonsJson: automationRules.dmButtonsJson,
+          captureEmail: automationRules.captureEmail,
+          requireFollowGate: automationRules.requireFollowGate,
+          reminderEnabled: automationRules.reminderEnabled,
+          isEnabled: automationRules.isEnabled,
+          createdAt: automationRules.createdAt,
+        })
+        .from(automationRules)
+        .where(eq(automationRules.userId, userId))
+        .orderBy(desc(automationRules.createdAt))
+        .limit(EXPORT_LIMITS.automationRules + 1),
+      db
+        .select({
+          id: scheduledPosts.id,
+          igAccountId: scheduledPosts.igAccountId,
+          mediaType: scheduledPosts.mediaType,
+          caption: scheduledPosts.caption,
+          scheduledAt: scheduledPosts.scheduledAt,
+          status: scheduledPosts.status,
+          igMediaId: scheduledPosts.igMediaId,
+          createdAt: scheduledPosts.createdAt,
+        })
+        .from(scheduledPosts)
+        .where(eq(scheduledPosts.userId, userId))
+        .orderBy(desc(scheduledPosts.scheduledAt))
+        .limit(EXPORT_LIMITS.scheduledPosts + 1),
+      db
+        .select({
+          id: capturedLeads.id,
+          igAccountId: capturedLeads.igAccountId,
+          ruleId: capturedLeads.ruleId,
+          username: capturedLeads.username,
+          email: capturedLeads.email,
+          sourceText: capturedLeads.sourceText,
+          createdAt: capturedLeads.createdAt,
+        })
+        .from(capturedLeads)
+        .where(eq(capturedLeads.userId, userId))
+        .orderBy(desc(capturedLeads.createdAt))
+        .limit(EXPORT_LIMITS.capturedLeads + 1),
+      db
+        .select({
+          id: linkInBioPages.id,
+          igAccountId: linkInBioPages.igAccountId,
+          slug: linkInBioPages.slug,
+          displayName: linkInBioPages.displayName,
+          bioText: linkInBioPages.bioText,
+          totalViews: linkInBioPages.totalViews,
+        })
+        .from(linkInBioPages)
+        .where(eq(linkInBioPages.userId, userId)),
+      db
+        .select({
+          date: dailyAnalytics.date,
+          igAccountId: dailyAnalytics.igAccountId,
+          ruleId: dailyAnalytics.ruleId,
+          commentsMatched: dailyAnalytics.commentsMatched,
+          dmsSent: dailyAnalytics.dmsSent,
+          followGatePrompts: dailyAnalytics.followGatePrompts,
+          followGatePassed: dailyAnalytics.followGatePassed,
+          linkClicks: dailyAnalytics.linkClicks,
+        })
+        .from(dailyAnalytics)
+        .where(eq(dailyAnalytics.userId, userId))
+        .orderBy(desc(dailyAnalytics.date))
+        .limit(EXPORT_LIMITS.dailyAnalytics + 1),
+    ]);
+
+  const rules = rulesPlus.slice(0, EXPORT_LIMITS.automationRules);
+  const posts = postsPlus.slice(0, EXPORT_LIMITS.scheduledPosts);
+  const leads = leadsPlus.slice(0, EXPORT_LIMITS.capturedLeads);
+  const analytics = analyticsPlus.slice(0, EXPORT_LIMITS.dailyAnalytics);
 
   const pageIds = pages.map((p) => p.id);
   const bioLinks =
@@ -370,6 +393,12 @@ authRoutes.get('/export', requireAuth, async (c) => {
 
   const payload = {
     exportedAt: new Date().toISOString(),
+    truncated: {
+      automationRules: rulesPlus.length > EXPORT_LIMITS.automationRules,
+      scheduledPosts: postsPlus.length > EXPORT_LIMITS.scheduledPosts,
+      capturedLeads: leadsPlus.length > EXPORT_LIMITS.capturedLeads,
+      dailyAnalytics: analyticsPlus.length > EXPORT_LIMITS.dailyAnalytics,
+    },
     user,
     igAccounts: accounts.map((a) => ({ ...a, isActive: a.isActive === 1 })),
     automationRules: rules,
@@ -436,6 +465,7 @@ authRoutes.post(
       await db.insert(users).values({
         id: userId,
         email: input.email,
+        emailVerifiedAt: null,
         name: input.name,
         passwordHash,
         authProvider: 'email',
@@ -462,7 +492,10 @@ authRoutes.post('/login', zValidator('json', loginEmailSchema), async (c) => {
   const db = c.get('db');
   const ipHash = await hashIp(getClientIp(c));
 
-  if ((await countFailedLogins(db, input.email, ipHash, 15 * 60_000)) >= 10) {
+  if (
+    (await countFailedLogins(db, input.email, ipHash, 15 * 60_000)) >= 10 ||
+    (await countFailedLoginsByEmail(db, input.email, 15 * 60_000)) >= 30
+  ) {
     return c.json({ error: 'Too many failed attempts. Try again later.' }, 429);
   }
 
@@ -512,10 +545,24 @@ authRoutes.get('/google', async (c) => {
     );
   }
 
+  let linkUserId: string | null = null;
+  if (c.req.query('mode') === 'link') {
+    const token = getCookie(c, SESSION_COOKIE_NAME);
+    const session = await verifyActiveSession(
+      c.get('db'),
+      token,
+      config.jwtSecret,
+    );
+    if (!session) {
+      return c.redirect(`${config.appUrl}/login?error=session_expired`);
+    }
+    linkUserId = session.sub;
+  }
+
   const nonce = crypto.randomUUID();
   const state = await signOAuthState(
     nonce,
-    null,
+    linkUserId,
     config.jwtSecret,
     600,
     'google_oauth_state',
@@ -579,6 +626,7 @@ authRoutes.get('/google/callback', async (c) => {
         redirect_uri: config.googleRedirectUri,
         grant_type: 'authorization_code',
       }).toString(),
+      signal: AbortSignal.timeout(15_000),
     });
 
     if (!tokenRes.ok) {
@@ -593,6 +641,7 @@ authRoutes.get('/google/callback', async (c) => {
       'https://openidconnect.googleapis.com/v1/userinfo',
       {
         headers: { Authorization: `Bearer ${tokenData.access_token}` },
+        signal: AbortSignal.timeout(15_000),
       },
     );
     if (!userInfoRes.ok) {
@@ -613,6 +662,64 @@ authRoutes.get('/google/callback', async (c) => {
     const db = c.get('db');
     const now = Date.now();
 
+    // Explicit authenticated account-linking flow initiated from Settings
+    if (parsedState.userId) {
+      if (profile.email_verified !== true) {
+        return c.redirect(
+          `${config.appUrl}/settings?error=${encodeURIComponent('google_email_not_verified')}`,
+        );
+      }
+
+      const [currentUser] = await db
+        .select()
+        .from(users)
+        .where(eq(users.id, parsedState.userId))
+        .limit(1);
+      if (!currentUser) {
+        return c.redirect(`${config.appUrl}/login?error=session_expired`);
+      }
+
+      const [linkedOwner] = await db
+        .select({ id: users.id })
+        .from(users)
+        .where(eq(users.googleId, profile.sub))
+        .limit(1);
+      if (linkedOwner && linkedOwner.id !== currentUser.id) {
+        return c.redirect(
+          `${config.appUrl}/settings?error=${encodeURIComponent('google_already_linked')}`,
+        );
+      }
+
+      if (currentUser.email && currentUser.email !== normalizedEmail) {
+        return c.redirect(
+          `${config.appUrl}/settings?error=${encodeURIComponent('google_email_mismatch')}`,
+        );
+      }
+
+      try {
+        await db
+          .update(users)
+          .set({
+            googleId: profile.sub,
+            email: currentUser.email ?? normalizedEmail,
+            emailVerifiedAt: now,
+            name: currentUser.name ?? profile.name ?? normalizedEmail.split('@')[0],
+            updatedAt: now,
+          })
+          .where(eq(users.id, currentUser.id));
+      } catch (err) {
+        if (isUniqueConstraintError(err)) {
+          return c.redirect(
+            `${config.appUrl}/settings?error=${encodeURIComponent('google_already_linked')}`,
+          );
+        }
+        throw err;
+      }
+
+      await setSessionCookie(c, currentUser.id, currentUser.tokenVersion);
+      return c.redirect(`${config.appUrl}/settings?google=linked`);
+    }
+
     const [byGoogleId] = await db
       .select()
       .from(users)
@@ -627,12 +734,19 @@ authRoutes.get('/google/callback', async (c) => {
         .where(eq(users.email, normalizedEmail))
         .limit(1);
       if (byEmail) {
-        // Only link to a pre-existing password account when Google has
-        // verified ownership of the email — otherwise anyone could
-        // pre-register an email and capture the victim's Google login.
+        // Only link to a pre-existing account when BOTH Google has verified
+        // ownership of the email AND the local account's email was previously
+        // verified — otherwise an attacker could pre-register or attach a
+        // victim's email via email/profile and retain password takeover after
+        // the victim later signs in with Google.
         if (profile.email_verified !== true) {
           return c.redirect(
             `${config.appUrl}/login?error=${encodeURIComponent('google_email_not_verified')}`,
+          );
+        }
+        if (!byEmail.emailVerifiedAt) {
+          return c.redirect(
+            `${config.appUrl}/login?error=${encodeURIComponent('google_email_conflict_unverified')}`,
           );
         }
         existing = byEmail;
@@ -666,6 +780,15 @@ authRoutes.get('/google/callback', async (c) => {
           userId = linked.id;
           tokenVersion = linked.tokenVersion;
         }
+      } else if (
+        !existing.emailVerifiedAt &&
+        profile.email_verified === true &&
+        existing.email === normalizedEmail
+      ) {
+        await db
+          .update(users)
+          .set({ emailVerifiedAt: now, updatedAt: now })
+          .where(eq(users.id, userId));
       }
     } else {
       userId = crypto.randomUUID();
@@ -673,6 +796,7 @@ authRoutes.get('/google/callback', async (c) => {
         await db.insert(users).values({
           id: userId,
           email: normalizedEmail,
+          emailVerifiedAt: profile.email_verified === true ? now : null,
           name: profile.name ?? normalizedEmail.split('@')[0],
           googleId: profile.sub,
           authProvider: 'google',
@@ -700,6 +824,11 @@ authRoutes.get('/google/callback', async (c) => {
           if (!racedByEmail || profile.email_verified !== true) {
             return c.redirect(
               `${config.appUrl}/login?error=${encodeURIComponent('google_email_not_verified')}`,
+            );
+          }
+          if (!racedByEmail.emailVerifiedAt) {
+            return c.redirect(
+              `${config.appUrl}/login?error=${encodeURIComponent('google_email_conflict_unverified')}`,
             );
           }
           userId = racedByEmail.id;

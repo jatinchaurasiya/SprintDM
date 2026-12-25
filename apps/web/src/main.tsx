@@ -18,9 +18,19 @@ if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
         const keys = await caches.keys();
         await Promise.all(keys.map((key) => caches.delete(key).catch(() => false)));
       }
-      if (hadController && !sessionStorage.getItem('sprintdm_sw_purged')) {
-        sessionStorage.setItem('sprintdm_sw_purged', '1');
-        window.location.reload();
+      if (hadController) {
+        let alreadyPurged = false;
+        try {
+          alreadyPurged = sessionStorage.getItem('sprintdm_sw_purged') === '1';
+          if (!alreadyPurged) {
+            sessionStorage.setItem('sprintdm_sw_purged', '1');
+          }
+        } catch {
+          alreadyPurged = true;
+        }
+        if (!alreadyPurged) {
+          window.location.reload();
+        }
       }
     })
     .catch(() => undefined);

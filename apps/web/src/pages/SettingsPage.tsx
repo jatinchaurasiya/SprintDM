@@ -107,6 +107,36 @@ export function SettingsPage({
     setEmail(me.user.email ?? '');
   }, [me.user.name, me.user.email]);
 
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const googleStatus = params.get('google');
+    const errParam = params.get('error');
+    if (googleStatus === 'linked') {
+      setPasswordNotice({
+        kind: 'success',
+        text: 'Google Sign-In linked and email verified for this account.',
+      });
+      void qc.invalidateQueries({ queryKey: ['auth-me'] });
+      window.history.replaceState({}, '', window.location.pathname);
+    } else if (errParam) {
+      const messages: Record<string, string> = {
+        google_already_linked:
+          'That Google account is already linked to a different SprintDM account.',
+        google_email_mismatch:
+          'Choose a Google account matching your SprintDM email address.',
+        google_email_not_verified:
+          'Your Google account email must be verified before linking.',
+        google_login_failed:
+          'Could not link Google right now. Please try again.',
+      };
+      setPasswordNotice({
+        kind: 'error',
+        text: messages[errParam] ?? errParam,
+      });
+      window.history.replaceState({}, '', window.location.pathname);
+    }
+  }, [qc]);
+
   const canLinkEmail = !me.user.email;
   const profileDirty =
     name.trim() !== (me.user.name ?? '').trim() ||
@@ -249,9 +279,21 @@ export function SettingsPage({
   async function handleExportData() {
     setExporting(true);
     try {
-      const res = await fetch(`${API_BASE}/api/auth/export`, {
-        credentials: 'include',
-      });
+      const controller = new AbortController();
+      const timeoutId = window.setTimeout(() => controller.abort(), 30_000);
+      let res: Response;
+      try {
+        res = await fetch(`${API_BASE}/api/auth/export`, {
+          credentials: 'include',
+          signal: controller.signal,
+        });
+      } finally {
+        window.clearTimeout(timeoutId);
+      }
+      if (res.status === 401) {
+        window.dispatchEvent(new Event('sprintdm:session-expired'));
+        throw new Error('Session expired. Please sign in again.');
+      }
       if (!res.ok) {
         throw new Error(`Export failed (${res.status})`);
       }
@@ -614,6 +656,29 @@ export function SettingsPage({
               </HStack>
             </VStack>
           )}
+
+          <Divider />
+
+          <HStack justify="between" align="center" wrap="wrap" gap={3}>
+            <VStack gap={0.5}>
+              <Text weight="medium">Google Sign-In</Text>
+              <Text type="supporting" color="secondary">
+                {me.user.hasGoogle
+                  ? 'Linked to your Google account with verified email ownership.'
+                  : 'Link Google to verify your email and enable one-click Google Sign-In.'}
+              </Text>
+            </VStack>
+            {me.user.hasGoogle ? (
+              <Badge variant="success" label="Linked" />
+            ) : (
+              <Button
+                variant="secondary"
+                size="sm"
+                label="Link Google account"
+                href={`${API_BASE}/api/auth/google?mode=link`}
+              />
+            )}
+          </HStack>
 
           <Divider />
 

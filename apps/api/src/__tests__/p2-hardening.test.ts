@@ -587,7 +587,7 @@ describe('P2 production hardening suite', () => {
     // Populated bio page appears in /sitemap-creators.xml while empty page is excluded
     await db
       .update(schema.linkInBioPages)
-      .set({ bioText: 'Creator links' })
+      .set({ bioText: 'Creator links', isIndexable: 1 })
       .where(eq(schema.linkInBioPages.id, 'p1'));
     const sitemapRes = await app.request('/sitemap-creators.xml');
     expect(sitemapRes.status).toBe(200);

@@ -745,6 +745,7 @@ describe('automation engine integration', () => {
     await db
       .update(schema.automationRules)
       .set({
+        triggerType: 'dm_keyword',
         templateId: 'link_reminder',
         reminderEnabled: 1,
         reminderDelayMinutes: 15,
@@ -754,15 +755,13 @@ describe('automation engine integration', () => {
 
     const fetchSpy = vi
       .spyOn(globalThis, 'fetch')
-      // Fan A comment: public reply + tracked DM
-      .mockResolvedValueOnce(new Response(JSON.stringify({ id: 'pub_rem_1' }), { status: 200 }))
+      // Fan A DM: tracked reply
       .mockResolvedValueOnce(
         new Response(JSON.stringify({ message_id: 'dm_rem_1', recipient_id: 'igsid_a' }), {
           status: 200,
         }),
       )
-      // Fan B comment: public reply + tracked DM
-      .mockResolvedValueOnce(new Response(JSON.stringify({ id: 'pub_rem_2' }), { status: 200 }))
+      // Fan B DM: tracked reply
       .mockResolvedValueOnce(
         new Response(JSON.stringify({ message_id: 'dm_rem_2', recipient_id: 'igsid_b' }), {
           status: 200,
@@ -773,22 +772,20 @@ describe('automation engine integration', () => {
         new Response(JSON.stringify({ message_id: 'dm_rem_followup' }), { status: 200 }),
       );
 
-    await processCommentEvent(db, config, adapters, {
+    await processMessagingTextEvent(db, config, adapters, {
       igUserId: 'ig_999',
-      commentId: 'c_rem_a',
-      mediaId: 'media_1',
-      commenterId: 'fan_a',
-      commenterUsername: 'fan_a',
+      senderIgsid: 'igsid_a',
+      mid: 'mid_rem_a',
       text: 'guide',
+      isStoryReply: false,
     });
 
-    await processCommentEvent(db, config, adapters, {
+    await processMessagingTextEvent(db, config, adapters, {
       igUserId: 'ig_999',
-      commentId: 'c_rem_b',
-      mediaId: 'media_1',
-      commenterId: 'fan_b',
-      commenterUsername: 'fan_b',
+      senderIgsid: 'igsid_b',
+      mid: 'mid_rem_b',
       text: 'link',
+      isStoryReply: false,
     });
 
     const deliveries = await db.select().from(schema.automationDeliveries);
@@ -797,7 +794,7 @@ describe('automation engine integration', () => {
     const delB = deliveries.find((d) => d.recipientIgsid === 'igsid_b')!;
 
     // Verify tracked /r/:id URL was sent in initial DM
-    const initialBody = JSON.parse(fetchSpy.mock.calls[1]![1]?.body as string);
+    const initialBody = JSON.parse(fetchSpy.mock.calls[0]![1]?.body as string);
     expect(initialBody.message.attachment.payload.elements[0].buttons[0].url).toBe(
       `http://localhost:8787/r/${delA.id}`,
     );
@@ -819,9 +816,9 @@ describe('automation engine integration', () => {
 
     const cronRes = await runDueAutomationReminders(db, config, adapters);
     expect(cronRes.sent).toBe(1);
-    expect(fetchSpy).toHaveBeenCalledTimes(5);
+    expect(fetchSpy).toHaveBeenCalledTimes(3);
 
-    const reminderCallBody = JSON.parse(fetchSpy.mock.calls[4]![1]?.body as string);
+    const reminderCallBody = JSON.parse(fetchSpy.mock.calls[2]![1]?.body as string);
     expect(reminderCallBody.recipient.id).toBe('igsid_a');
     expect(reminderCallBody.message.attachment.payload.elements[0].title).toContain(
       'Still want the guide?',
@@ -900,7 +897,8 @@ describe('automation engine integration', () => {
     expect(enqueued).toHaveLength(1);
 
     const whLogs = await db.select().from(schema.webhookEvents);
-    expect(whLogs.some((w) => w.outcome === 'invalid_signature')).toBe(true);
+    // P1-4: Unauthenticated invalid signatures are logged to console, never persisted to D1.
+    expect(whLogs.some((w) => w.outcome === 'invalid_signature')).toBe(false);
     expect(whLogs.some((w) => w.outcome === 'enqueued')).toBe(true);
   });
 

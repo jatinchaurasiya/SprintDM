@@ -1,4 +1,4 @@
-import { eq, inArray, or } from 'drizzle-orm';
+import { and, eq, inArray, or } from 'drizzle-orm';
 import type { AppConfig, RuntimeAdapters } from '../adapters/types.js';
 import type { AppDb } from '../db/index.js';
 import {
@@ -45,9 +45,32 @@ export async function deleteInstagramAccountData(
   config: AppConfig,
   adapters: RuntimeAdapters,
   account: IgAccountTarget,
-  opts: { purgeOrphanedIgUsers?: boolean; unsubscribeMeta?: boolean } = {},
+  opts: {
+    purgeOrphanedIgUsers?: boolean;
+    unsubscribeMeta?: boolean;
+    blockIfPublishing?: boolean;
+  } = {},
 ): Promise<void> {
-  // 1. Collect and delete R2 scheduled media objects
+  if (opts.blockIfPublishing) {
+    const [activePublish] = await db
+      .select({ id: scheduledPosts.id })
+      .from(scheduledPosts)
+      .where(
+        and(
+          eq(scheduledPosts.igAccountId, account.id),
+          eq(scheduledPosts.status, 'publishing'),
+        ),
+      )
+      .limit(1);
+    if (activePublish) {
+      throw new Error(
+        'A post is currently publishing on this account. Please try again in a minute.',
+      );
+    }
+  }
+
+  // 1. Collect R2 scheduled media keys FIRST, but delete them ONLY AFTER DB
+  //    deletion succeeds so a transient DB failure never permanently wipes media.
   const postRows = await db
     .select({ r2KeysJson: scheduledPosts.r2KeysJson })
     .from(scheduledPosts)
@@ -62,9 +85,6 @@ export async function deleteInstagramAccountData(
       ? parsed.filter((k): k is string => typeof k === 'string')
       : [];
   });
-  if (r2Keys.length > 0) {
-    await deleteR2Objects(config, r2Keys).catch(() => {});
-  }
 
   // 2. Best-effort Meta webhook unsubscribe
   if (opts.unsubscribeMeta) {
@@ -130,6 +150,15 @@ export async function deleteInstagramAccountData(
       ),
     );
   await db.delete(igAccounts).where(eq(igAccounts.id, account.id));
+
+  if (r2Keys.length > 0) {
+    await deleteR2Objects(config, r2Keys).catch((err) => {
+      console.error(
+        `[cleanup] Failed to delete ${r2Keys.length} R2 objects for removed account ${account.id}:`,
+        err,
+      );
+    });
+  }
 
   await invalidateAccountCache(adapters, account.igUserId, account.igAppScopedId);
 

@@ -13,6 +13,7 @@ import { TextArea } from '@astryxdesign/core/TextArea';
 import { FileInput } from '@astryxdesign/core/FileInput';
 import { DateTimeInput, type ISODateTimeString } from '@astryxdesign/core/DateTimeInput';
 import { Selector } from '@astryxdesign/core/Selector';
+import { Switch } from '@astryxdesign/core/Switch';
 import { ProgressBar } from '@astryxdesign/core/ProgressBar';
 import {
   SegmentedControl,
@@ -90,6 +91,7 @@ export function EditScheduledPostDialog({
   const [caption, setCaption] = useState('');
   const [dateTime, setDateTime] = useState('');
   const [autoAttachRuleId, setAutoAttachRuleId] = useState('none');
+  const [confirmRetargetRule, setConfirmRetargetRule] = useState(false);
   const [file, setFile] = useState<File | null>(null);
   const [filePreviewUrl, setFilePreviewUrl] = useState<string | null>(null);
   const [carouselSlides, setCarouselSlides] = useState<CarouselSlide[]>([]);
@@ -125,6 +127,7 @@ export function EditScheduledPostDialog({
       ),
     );
     setAutoAttachRuleId(post.autoAttachRuleId ?? 'none');
+    setConfirmRetargetRule(false);
     setFile(null);
     if (
       post.mediaType === 'CAROUSEL' &&
@@ -280,6 +283,15 @@ export function EditScheduledPostDialog({
     post?.autoAttachRuleId &&
       autoAttachRuleId !== post.autoAttachRuleId,
   );
+  const selectedRuleForAttach = useMemo(
+    () => commentRules.find((r) => r.id === autoAttachRuleId) ?? null,
+    [commentRules, autoAttachRuleId],
+  );
+  const needsRetargetConfirm = Boolean(
+    post &&
+      autoAttachRuleId !== (post.autoAttachRuleId ?? 'none') &&
+      selectedRuleForAttach?.mediaId,
+  );
 
   const saveMutation = useMutation({
     mutationFn: async () => {
@@ -365,7 +377,12 @@ export function EditScheduledPostDialog({
           : {}),
         ...(post.status === 'failed' ? { status: 'scheduled' } : {}),
         ...(nextRuleId !== (post.autoAttachRuleId ?? null)
-          ? { autoAttachRuleId: nextRuleId }
+          ? {
+              autoAttachRuleId: nextRuleId,
+              ...(needsRetargetConfirm && confirmRetargetRule
+                ? { confirmRetargetRule: true }
+                : {}),
+            }
           : {}),
       };
 
@@ -609,10 +626,21 @@ export function EditScheduledPostDialog({
                   label="Primary auto-attach DM rule (optional)"
                   description="Binds automatically when this post publishes"
                   value={autoAttachRuleId}
-                  onChange={(val) => setAutoAttachRuleId(val || 'none')}
+                  onChange={(val) => {
+                    setAutoAttachRuleId(val || 'none');
+                    setConfirmRetargetRule(false);
+                  }}
                   options={ruleOptions}
                   width="100%"
                 />
+
+                {needsRetargetConfirm && (
+                  <Switch
+                    label="Confirm moving this live rule from its published Instagram post to this scheduled post"
+                    value={confirmRetargetRule}
+                    onChange={setConfirmRetargetRule}
+                  />
+                )}
 
                 {isDetachingPrimaryRule && (
                   <Text type="supporting" color="secondary">
@@ -689,7 +717,11 @@ export function EditScheduledPostDialog({
                   variant="primary"
                   size="md"
                   isLoading={saveMutation.isPending}
-                  isDisabled={missingRequiredFile || isScheduledInPast}
+                  isDisabled={
+                    missingRequiredFile ||
+                    isScheduledInPast ||
+                    (needsRetargetConfirm && !confirmRetargetRule)
+                  }
                   label={
                     post.status === 'failed'
                       ? 'Save & reschedule'

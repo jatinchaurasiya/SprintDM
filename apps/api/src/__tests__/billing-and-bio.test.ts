@@ -542,4 +542,312 @@ describe('Dodo billing webhook & Link-in-Bio public routes', () => {
     expect(expandedHtml).toContain('aria-label="Vimeo"');
     expect(expandedHtml).toContain('M4 4l11.733 16h4.267l-11.733-16z');
   });
+
+  it('blocks Google OAuth auto-linking into unverified pre-registered email accounts (P0-1)', async () => {
+    const app = createApp(() => ({
+      getDb: () => db,
+      getConfig: () => config,
+      getAdapters: () => adapters,
+    }));
+
+    // Attacker pre-registers victim email without verifying it
+    const regRes = await app.request('/api/auth/register', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: 'Attacker',
+        email: 'victim@gmail.com',
+        password: 'AttackerPassword123',
+      }),
+    });
+    expect(regRes.status).toBe(201);
+
+    // Real victim clicks Continue with Google (email_verified: true)
+    const startRes = await app.request('/api/auth/google');
+    const authUrl = new URL(startRes.headers.get('location')!);
+    const state = authUrl.searchParams.get('state')!;
+    const cookieHeader = startRes.headers.get('set-cookie')!.split(';')[0]!;
+
+    vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ access_token: 'g_tok_victim' }), { status: 200 }),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            sub: 'google_victim_sub',
+            email: 'victim@gmail.com',
+            email_verified: true,
+            name: 'Victim',
+          }),
+          { status: 200 },
+        ),
+      );
+
+    const cbRes = await app.request(
+      `/api/auth/google/callback?code=g_code_v&state=${encodeURIComponent(state)}`,
+      { headers: { Cookie: cookieHeader } },
+    );
+    expect(cbRes.status).toBe(302);
+    expect(cbRes.headers.get('location')).toContain(
+      'error=google_email_conflict_unverified',
+    );
+    expect(cbRes.headers.get('set-cookie') ?? '').not.toContain('sprintdm_session=');
+
+    const [row] = await db
+      .select()
+      .from(schema.users)
+      .where(eq(schema.users.email, 'victim@gmail.com'));
+    expect(row?.googleId).toBeNull();
+    expect(row?.emailVerifiedAt).toBeNull();
+  });
+
+  it('ignores foreign/duplicate link IDs on PUT /api/bio without wiping caller links (P0-2)', async () => {
+    const now = Date.now();
+    await db.insert(schema.users).values({
+      id: 'u_2',
+      email: 'u2@sprintdm.site',
+      name: 'User Two',
+      plan: 'free',
+      createdAt: now,
+      updatedAt: now,
+    });
+    await db.insert(schema.igAccounts).values([
+      {
+        id: 'acct_u1',
+        userId: 'u_1',
+        igUserId: 'ig_u1',
+        username: 'owner_one',
+        accountType: 'CREATOR',
+        accessTokenEncrypted: 'enc',
+        tokenExpiresAt: now + 10000,
+        lastRefreshedAt: now,
+        isActive: 1,
+        createdAt: now,
+      },
+      {
+        id: 'acct_u2',
+        userId: 'u_2',
+        igUserId: 'ig_u2',
+        username: 'owner_two',
+        accountType: 'CREATOR',
+        accessTokenEncrypted: 'enc',
+        tokenExpiresAt: now + 10000,
+        lastRefreshedAt: now,
+        isActive: 1,
+        createdAt: now,
+      },
+    ]);
+    await db.insert(schema.linkInBioPages).values([
+      {
+        id: 'page_u1',
+        userId: 'u_1',
+        igAccountId: 'acct_u1',
+        slug: 'owner_one',
+        displayName: 'Owner One',
+        bioText: '',
+        themeJson: '{}',
+        totalViews: 0,
+        updatedAt: now,
+      },
+      {
+        id: 'page_u2',
+        userId: 'u_2',
+        igAccountId: 'acct_u2',
+        slug: 'owner_two',
+        displayName: 'Owner Two',
+        bioText: '',
+        themeJson: '{}',
+        totalViews: 0,
+        updatedAt: now,
+      },
+    ]);
+    await db.insert(schema.linkInBioLinks).values([
+      {
+        id: 'foreign_link_id',
+        pageId: 'page_u2',
+        title: 'User Two Secret Link',
+        url: 'https://example.com/u2',
+        sortOrder: 0,
+        clicks: 42,
+        isActive: 1,
+      },
+      {
+        id: 'owned_link_id',
+        pageId: 'page_u1',
+        title: 'User One Original',
+        url: 'https://example.com/u1',
+        sortOrder: 0,
+        clicks: 7,
+        isActive: 1,
+      },
+    ]);
+
+    const app = createApp(() => ({
+      getDb: () => db,
+      getConfig: () => config,
+      getAdapters: () => adapters,
+    }));
+    const { signJwt } = await import('../lib/jwt.js');
+    const u1Cookie = `sprintdm_session=${await signJwt('u_1', config.jwtSecret)}`;
+
+    const putRes = await app.request('/api/bio', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', Cookie: u1Cookie },
+      body: JSON.stringify({
+        igAccountId: 'acct_u1',
+        slug: 'owner_one',
+        displayName: 'Owner One',
+        bioText: 'Updated bio',
+        theme: { preset: 'ink' },
+        links: [
+          {
+            id: 'owned_link_id',
+            title: 'Kept Link',
+            url: 'https://example.com/kept',
+            isActive: true,
+          },
+          {
+            id: 'owned_link_id',
+            title: 'Duplicate ID Link',
+            url: 'https://example.com/dup',
+            isActive: true,
+          },
+          {
+            id: 'foreign_link_id',
+            title: 'Attempted Hijack',
+            url: 'https://example.com/hijack',
+            isActive: true,
+          },
+        ],
+      }),
+    });
+    expect(putRes.status).toBe(200);
+
+    const u1Links = await db
+      .select()
+      .from(schema.linkInBioLinks)
+      .where(eq(schema.linkInBioLinks.pageId, 'page_u1'));
+    expect(u1Links).toHaveLength(3);
+    const kept = u1Links.find((l) => l.id === 'owned_link_id');
+    expect(kept?.clicks).toBe(7);
+    expect(u1Links.find((l) => l.id === 'foreign_link_id')).toBeUndefined();
+
+    // User 2's link stays completely untouched
+    const [u2Link] = await db
+      .select()
+      .from(schema.linkInBioLinks)
+      .where(eq(schema.linkInBioLinks.id, 'foreign_link_id'));
+    expect(u2Link?.pageId).toBe('page_u2');
+    expect(u2Link?.clicks).toBe(42);
+  });
+
+  it('supports authenticated Google account linking and saves 20 bio links atomically', async () => {
+    const app = createApp(() => ({
+      getDb: () => db,
+      getConfig: () => config,
+      getAdapters: () => adapters,
+    }));
+    const { signJwt } = await import('../lib/jwt.js');
+    const cookie = `sprintdm_session=${await signJwt('u_1', config.jwtSecret)}`;
+
+    // 1. Mismatched Google email is rejected during authenticated linking
+    const linkStart1 = await app.request('/api/auth/google?mode=link', {
+      headers: { Cookie: cookie },
+    });
+    expect(linkStart1.status).toBe(302);
+    const state1 = new URL(linkStart1.headers.get('location')!).searchParams.get('state')!;
+    const nonce1 = linkStart1.headers.get('set-cookie')!.split(';')[0]!;
+    vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ access_token: 'g_tok_m' }), { status: 200 }),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            sub: 'g_sub_mismatch',
+            email: 'different@gmail.com',
+            email_verified: true,
+          }),
+          { status: 200 },
+        ),
+      );
+    const mismatchRes = await app.request(
+      `/api/auth/google/callback?code=c1&state=${encodeURIComponent(state1)}`,
+      { headers: { Cookie: nonce1 } },
+    );
+    expect(mismatchRes.headers.get('location')).toContain('error=google_email_mismatch');
+
+    // 2. Matching verified Google email links cleanly and sets emailVerifiedAt
+    const linkStart2 = await app.request('/api/auth/google?mode=link', {
+      headers: { Cookie: cookie },
+    });
+    const state2 = new URL(linkStart2.headers.get('location')!).searchParams.get('state')!;
+    const nonce2 = linkStart2.headers.get('set-cookie')!.split(';')[0]!;
+    vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ access_token: 'g_tok_ok' }), { status: 200 }),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            sub: 'g_sub_u1',
+            email: 'u1@sprintdm.site',
+            email_verified: true,
+          }),
+          { status: 200 },
+        ),
+      );
+    const linkedRes = await app.request(
+      `/api/auth/google/callback?code=c2&state=${encodeURIComponent(state2)}`,
+      { headers: { Cookie: nonce2 } },
+    );
+    expect(linkedRes.status).toBe(302);
+    expect(linkedRes.headers.get('location')).toContain('/settings?google=linked');
+    const [u1After] = await db
+      .select()
+      .from(schema.users)
+      .where(eq(schema.users.id, 'u_1'));
+    expect(u1After?.googleId).toBe('g_sub_u1');
+    expect(u1After?.emailVerifiedAt).not.toBeNull();
+
+    // 3. Save maximum 20 bio links atomically (row-by-row inserts stay under D1 100-param limit)
+    const now = Date.now();
+    await db.insert(schema.igAccounts).values({
+      id: 'acct_20',
+      userId: 'u_1',
+      igUserId: 'ig_20',
+      username: 'twenty_links',
+      accountType: 'CREATOR',
+      accessTokenEncrypted: 'enc',
+      tokenExpiresAt: now + 10000,
+      lastRefreshedAt: now,
+      isActive: 1,
+      createdAt: now,
+    });
+    const twentyLinks = Array.from({ length: 20 }, (_, i) => ({
+      title: `Link ${i + 1}`,
+      url: `https://example.com/item-${i + 1}`,
+      isActive: true,
+    }));
+    const save20 = await app.request('/api/bio', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', Cookie: cookie },
+      body: JSON.stringify({
+        igAccountId: 'acct_20',
+        slug: 'twenty_links',
+        displayName: 'Twenty Links',
+        bioText: 'Max link count test',
+        theme: { preset: 'ink' },
+        links: twentyLinks,
+        socials: [],
+      }),
+    });
+    expect(save20.status).toBe(200);
+    const get20 = await app.request('/api/bio?igAccountId=acct_20', {
+      headers: { Cookie: cookie },
+    });
+    const get20Body = (await get20.json()) as { links: Array<{ title: string }> };
+    expect(get20Body.links).toHaveLength(20);
+  });
 });

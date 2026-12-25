@@ -45,6 +45,26 @@ export async function countFailedLogins(
   return rows.length;
 }
 
+export async function countFailedLoginsByEmail(
+  db: AppDb,
+  email: string,
+  windowMs: number,
+): Promise<number> {
+  const since = Date.now() - windowMs;
+  const rows = await db
+    .select({ id: authAttempts.id })
+    .from(authAttempts)
+    .where(
+      and(
+        eq(authAttempts.email, email),
+        eq(authAttempts.success, 0),
+        gte(authAttempts.createdAt, since),
+      ),
+    )
+    .limit(31);
+  return rows.length;
+}
+
 export async function countIpAttempts(
   db: AppDb,
   ipHash: string,

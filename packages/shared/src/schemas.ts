@@ -17,9 +17,26 @@ export const targetScopeSchema = z.enum([
 export const matchTypeSchema = z.enum(['exact', 'contains', 'any']);
 export const mediaTypeSchema = z.enum(['IMAGE', 'REELS', 'CAROUSEL']);
 
+const httpUrlSchema = z
+  .string()
+  .trim()
+  .url()
+  .max(500)
+  .refine(
+    (raw) => {
+      try {
+        const parsed = new URL(raw);
+        return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+      } catch {
+        return false;
+      }
+    },
+    { message: 'URL must start with http:// or https://' },
+  );
+
 export const dmButtonSchema = z.object({
   title: z.string().trim().min(1).max(20),
-  url: z.string().trim().url().max(500),
+  url: httpUrlSchema,
 });
 
 export const createRuleSchema = z
@@ -148,6 +165,7 @@ export const createScheduledPostSchema = z
     caption: z.string().max(2200).default(''),
     scheduledAt: z.number().int().positive(),
     autoAttachRuleId: z.string().min(1).nullable().optional(),
+    confirmRetargetRule: z.boolean().optional(),
   })
   .superRefine((data, ctx) => {
     if (new Set(data.r2Keys).size !== data.r2Keys.length) {
@@ -166,6 +184,7 @@ export const updateScheduledPostSchema = z
     caption: z.string().max(2200).optional(),
     scheduledAt: z.number().int().positive().optional(),
     autoAttachRuleId: z.string().min(1).nullable().optional(),
+    confirmRetargetRule: z.boolean().optional(),
     status: z.enum(['draft', 'scheduled']).optional(),
   })
   .superRefine((data, ctx) => {
@@ -205,7 +224,7 @@ export const bioSocialItemSchema = z
 export const bioLinkItemSchema = z.object({
   id: z.string().optional(),
   title: z.string().trim().min(1).max(80),
-  url: z.string().trim().url().max(500),
+  url: httpUrlSchema,
   isActive: z.boolean().default(true),
 });
 

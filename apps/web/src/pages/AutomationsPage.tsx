@@ -23,6 +23,7 @@ import {
   SegmentedControlItem,
 } from '@astryxdesign/core/SegmentedControl';
 import { SelectableCardGroup } from '@astryxdesign/core/SelectableCardGroup';
+import { readStorage, writeStorage } from '../lib/storage';
 import { SelectableCard } from '@astryxdesign/core/SelectableCard';
 import { Banner } from '@astryxdesign/core/Banner';
 import { Badge } from '@astryxdesign/core/Badge';
@@ -184,9 +185,7 @@ export function AutomationsPage({
     text: string;
   } | null>(null);
   const [showDmAccessBanner, setShowDmAccessBanner] = useState(
-    () =>
-      typeof window !== 'undefined' &&
-      window.localStorage.getItem(DM_ACCESS_DISMISSED_KEY) !== '1',
+    () => readStorage(DM_ACCESS_DISMISSED_KEY) !== '1',
   );
 
   const [name, setName] = useState('');
@@ -565,6 +564,38 @@ export function AutomationsPage({
     },
   });
 
+  const selectableScheduledPosts = useMemo(() => {
+    const allPosts = scheduledData?.posts ?? [];
+    const upcoming: ScheduledPostSummary[] = allPosts
+      .filter(
+        (p) =>
+          p.status === 'scheduled' ||
+          p.status === 'publishing' ||
+          p.status === 'draft',
+      )
+      .sort((a, b) => a.scheduledAt - b.scheduledAt);
+    if (
+      editingRuleLinkedPost &&
+      !upcoming.some((p) => p.id === editingRuleLinkedPost.id)
+    ) {
+      upcoming.unshift(editingRuleLinkedPost);
+    }
+    return upcoming;
+  }, [scheduledData?.posts, editingRuleLinkedPost]);
+
+  const filteredScheduledPosts = useMemo(() => {
+    return selectableScheduledPosts.filter((p) => {
+      if (scheduledFormatFilter === 'all') return true;
+      return p.mediaType === scheduledFormatFilter;
+    });
+  }, [selectableScheduledPosts, scheduledFormatFilter]);
+
+  const selectedScheduledPost = useMemo(
+    () =>
+      selectableScheduledPosts.find((p) => p.id === scheduledPostId) ?? null,
+    [selectableScheduledPosts, scheduledPostId],
+  );
+
   if (!selectedAccountId) {
     return (
       <Card padding={8}>
@@ -647,38 +678,6 @@ export function AutomationsPage({
               : buttonUrlInvalid
                 ? 'Button URL must start with https:// or http://.'
                 : 'Add a rule name and DM text to save.';
-  const selectableScheduledPosts = useMemo(() => {
-    const allPosts = scheduledData?.posts ?? [];
-    const upcoming: ScheduledPostSummary[] = allPosts
-      .filter(
-        (p) =>
-          p.status === 'scheduled' ||
-          p.status === 'publishing' ||
-          p.status === 'draft',
-      )
-      .sort((a, b) => a.scheduledAt - b.scheduledAt);
-    if (
-      editingRuleLinkedPost &&
-      !upcoming.some((p) => p.id === editingRuleLinkedPost.id)
-    ) {
-      upcoming.unshift(editingRuleLinkedPost);
-    }
-    return upcoming;
-  }, [scheduledData?.posts, editingRuleLinkedPost]);
-
-  const filteredScheduledPosts = useMemo(() => {
-    return selectableScheduledPosts.filter((p) => {
-      if (scheduledFormatFilter === 'all') return true;
-      return p.mediaType === scheduledFormatFilter;
-    });
-  }, [selectableScheduledPosts, scheduledFormatFilter]);
-
-  const selectedScheduledPost = useMemo(
-    () =>
-      selectableScheduledPosts.find((p) => p.id === scheduledPostId) ?? null,
-    [selectableScheduledPosts, scheduledPostId],
-  );
-
   const mediaWithImages = (mediaData?.media ?? []).filter(
     (m) => m.thumbnail_url || m.media_url,
   );
@@ -709,16 +708,28 @@ export function AutomationsPage({
 
   function dismissDmAccessBanner() {
     setShowDmAccessBanner(false);
-    window.localStorage.setItem(DM_ACCESS_DISMISSED_KEY, '1');
+    writeStorage(DM_ACCESS_DISMISSED_KEY, '1');
   }
 
   async function handleExportLeadsCsv() {
     try {
-      const res = await fetch(
-        `${API_BASE}/api/rules/leads/export?igAccountId=${encodeURIComponent(selectedAccountId)}`,
-        { credentials: 'include' },
-      );
+      const controller = new AbortController();
+      const timeoutId = window.setTimeout(() => controller.abort(), 30_000);
+      let res: Response;
+      try {
+        res = await fetch(
+          `${API_BASE}/api/rules/leads/export?igAccountId=${encodeURIComponent(selectedAccountId)}`,
+          { credentials: 'include', signal: controller.signal },
+        );
+      } finally {
+        window.clearTimeout(timeoutId);
+      }
+      if (res.status === 401) {
+        window.dispatchEvent(new Event('sprintdm:session-expired'));
+        throw new Error('Session expired');
+      }
       if (!res.ok) throw new Error('Export failed');
+      const truncated = res.headers.get('X-Truncated') === 'true';
       const blob = await res.blob();
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
@@ -728,6 +739,12 @@ export function AutomationsPage({
       a.click();
       a.remove();
       URL.revokeObjectURL(url);
+      if (truncated) {
+        setNotice({
+          kind: 'success',
+          text: 'Exported the latest 5,000 leads. Contact support if you need older archives.',
+        });
+      }
     } catch {
       setNotice({ kind: 'error', text: 'Could not export CSV right now.' });
     }
@@ -1374,6 +1391,13 @@ export function AutomationsPage({
                     labelSpacing="spread"
                     width="100%"
                   />
+                  {reminderEnabled && triggerType === 'comment' && (
+                    <Notice
+                      tone="info"
+                      title="Reminders require a DM reply window"
+                      description="Meta only allows follow-up reminder DMs after the recipient messages you first (DM keyword, Story reply, or Follow-Gate). Comment-only Private Replies will automatically skip reminders instead of failing."
+                    />
+                  )}
                   {reminderEnabled && (
                     <Grid columns={{ minWidth: 180, max: 3 }} gap={4}>
                       <Selector

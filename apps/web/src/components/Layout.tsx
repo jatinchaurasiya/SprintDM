@@ -23,6 +23,7 @@ import {
   SideNavSection,
 } from '@astryxdesign/core/SideNav';
 import { TopNav, TopNavHeading } from '@astryxdesign/core/TopNav';
+import { readStorage, writeStorage } from '../lib/storage';
 import { Button } from '@astryxdesign/core/Button';
 import { IconButton } from '@astryxdesign/core/IconButton';
 import { Selector } from '@astryxdesign/core/Selector';
@@ -72,18 +73,13 @@ export function Layout({
   const [installPrompt, setInstallPrompt] =
     useState<BeforeInstallPromptEvent | null>(null);
   const [showIosTip, setShowIosTip] = useState(false);
-  const [isSideNavCollapsed, setIsSideNavCollapsed] = useState(() => {
-    if (typeof window === 'undefined') return false;
-    return window.localStorage.getItem(SIDENAV_COLLAPSED_KEY) === '1';
-  });
+  const [isSideNavCollapsed, setIsSideNavCollapsed] = useState(
+    () => readStorage(SIDENAV_COLLAPSED_KEY) === '1',
+  );
 
   function handleSideNavCollapsedChange(collapsed: boolean) {
     setIsSideNavCollapsed(collapsed);
-    try {
-      window.localStorage.setItem(SIDENAV_COLLAPSED_KEY, collapsed ? '1' : '0');
-    } catch {
-      // Ignore storage errors
-    }
+    writeStorage(SIDENAV_COLLAPSED_KEY, collapsed ? '1' : '0');
   }
 
   useEffect(() => {
@@ -95,7 +91,7 @@ export function Layout({
 
     const isIos = /iPad|iPhone|iPod/.test(navigator.userAgent);
     const isStandalone = window.matchMedia('(display-mode: standalone)').matches;
-    const dismissed = window.localStorage.getItem(IOS_TIP_DISMISSED_KEY) === '1';
+    const dismissed = readStorage(IOS_TIP_DISMISSED_KEY) === '1';
     if (isIos && !isStandalone && !dismissed) setShowIosTip(true);
 
     return () => window.removeEventListener('beforeinstallprompt', handler);
@@ -117,7 +113,7 @@ export function Layout({
 
   function dismissIosTip() {
     setShowIosTip(false);
-    window.localStorage.setItem(IOS_TIP_DISMISSED_KEY, '1');
+    writeStorage(IOS_TIP_DISMISSED_KEY, '1');
   }
 
   const planLabel =

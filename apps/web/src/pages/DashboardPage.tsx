@@ -16,6 +16,7 @@ import { EmptyState } from '@astryxdesign/core/EmptyState';
 import { Skeleton } from '@astryxdesign/core/Skeleton';
 import { Link } from '@astryxdesign/core/Link';
 import { API_BASE, apiFetch, type AuthMeResponse } from '../lib/api';
+import { readStorage, writeStorage } from '../lib/storage';
 import { BrandLogo } from '../components/BrandLogo';
 import { Notice } from '../components/Notice';
 import { QueryError } from '../components/QueryError';
@@ -140,8 +141,7 @@ export function DashboardPage({
   const isDmWarningDismissed =
     Boolean(dmWarningStorageKey) &&
     (dismissedWarningKey === dmWarningStorageKey ||
-      (typeof window !== 'undefined' &&
-        window.localStorage.getItem(dmWarningStorageKey!) === '1'));
+      readStorage(dmWarningStorageKey!) === '1');
 
   const stats = [
     {
@@ -169,7 +169,7 @@ export function DashboardPage({
           title="Instagram blocked an automated DM"
           description="In the Instagram app, open Settings and activity, then Messages and story replies, then Message controls, then Connected tools. Turn on Allow access to messages."
           onDismiss={() => {
-            window.localStorage.setItem(dmWarningStorageKey, '1');
+            writeStorage(dmWarningStorageKey, '1');
             setDismissedWarningKey(dmWarningStorageKey);
           }}
         />

@@ -81,13 +81,27 @@ export function LoginPage({
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const isLocal = window.location.hostname === 'localhost';
+  const isLocal =
+    window.location.hostname === 'localhost' ||
+    window.location.hostname === '127.0.0.1';
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const oauthErr = params.get('error');
     if (oauthErr) {
-      setError(oauthErr);
+      const errorMessages: Record<string, string> = {
+        google_email_conflict_unverified:
+          'An unverified account already exists for this email. For your security, Google Sign-In cannot auto-link to it — sign in with your password or Instagram, or contact support@sprintdm.site.',
+        google_email_not_verified:
+          'Your Google account email must be verified before signing in.',
+        google_login_failed:
+          'Google Sign-In failed. Please try again.',
+        invalid_google_state:
+          'Your Google Sign-In session expired. Please try again.',
+        invalid_state:
+          'Your Instagram sign-in session expired. Please try again.',
+      };
+      setError(errorMessages[oauthErr] ?? oauthErr);
       window.history.replaceState({}, '', window.location.pathname);
     }
   }, []);

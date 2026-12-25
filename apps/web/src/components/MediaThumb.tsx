@@ -15,7 +15,7 @@ interface MediaThumbProps {
 }
 
 /**
- * Compact media preview tile that handles both image URLs and R2 video URLs
+ * Compact media preview tile that handles both image URLs and hosted video URLs
  * (.mp4 / .mov) with a graceful icon fallback when preview decoding fails.
  */
 export function MediaThumb({

@@ -105,7 +105,17 @@ igAccountRoutes.get('/callback', async (c) => {
       `${config.appUrl}/dashboard?connected=${encodeURIComponent(result.username)}`,
     );
   } catch (err) {
-    const msg = err instanceof Error ? err.message : 'oauth_failed';
+    const rawMsg = err instanceof Error ? err.message : 'oauth_failed';
+    const msg = rawMsg
+      .replace(/https?:\/\/\S+/g, (u) => {
+        try {
+          const parsed = new URL(u);
+          return `${parsed.origin}${parsed.pathname}`;
+        } catch {
+          return '[redacted-url]';
+        }
+      })
+      .slice(0, 240);
     const targetPath = parsedState.userId ? '/dashboard' : '/login';
     return c.redirect(
       `${config.appUrl}${targetPath}?error=${encodeURIComponent(msg)}`,
@@ -153,8 +163,17 @@ igAccountRoutes.delete('/accounts/:id', requireAuth, async (c) => {
     .limit(1);
   if (!acct) return c.json({ error: 'Account not found' }, 404);
 
-  await deleteInstagramAccountData(db, c.get('config'), c.get('adapters'), acct, {
-    unsubscribeMeta: true,
-  });
+  try {
+    await deleteInstagramAccountData(db, c.get('config'), c.get('adapters'), acct, {
+      unsubscribeMeta: true,
+      blockIfPublishing: true,
+    });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Unable to disconnect account';
+    if (msg.includes('currently publishing')) {
+      return c.json({ error: msg }, 409);
+    }
+    throw err;
+  }
   return c.json({ ok: true });
 });

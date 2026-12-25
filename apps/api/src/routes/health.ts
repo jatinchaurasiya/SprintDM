@@ -1,7 +1,7 @@
 import { Hono, type Context } from 'hono';
 import { sql, eq, or } from 'drizzle-orm';
 import type { HonoVariables } from '../adapters/types.js';
-import { igAccounts } from '../db/schema.js';
+import { dataDeletionRequests, igAccounts } from '../db/schema.js';
 import { verifyAndParseMetaSignedRequest } from '../lib/crypto.js';
 import { deleteInstagramAccountData } from '../services/account-cleanup.js';
 
@@ -17,10 +17,11 @@ healthRoutes.get('/health', async (c) => {
       timestamp: Date.now(),
     });
   } catch (err) {
+    console.error('[health] DB check failed:', err);
     return c.json(
       {
         ok: false,
-        error: err instanceof Error ? err.message : 'Database unreachable',
+        error: 'Database unreachable',
       },
       500,
     );
@@ -151,7 +152,7 @@ async function handleMetaSignedDeletion(
     });
   }
 
-  return { ok: true as const, igUserId };
+  return { ok: true as const, igUserId, accountsDeleted: matchingAccounts.length };
 }
 
 healthRoutes.post('/webhooks/meta/data-deletion', async (c) => {
@@ -160,6 +161,14 @@ healthRoutes.post('/webhooks/meta/data-deletion', async (c) => {
     return c.json({ error: result.error }, result.status);
   }
   const confirmationCode = `del_${crypto.randomUUID().slice(0, 12)}`;
+  const now = Date.now();
+  await c.get('db').insert(dataDeletionRequests).values({
+    code: confirmationCode,
+    status: 'completed',
+    accountsDeleted: result.accountsDeleted,
+    createdAt: now,
+    completedAt: now,
+  });
   const apiUrl = c.get('config').apiUrl.replace(/\/$/, '');
   return c.json({
     url: `${apiUrl}/deletion-status?code=${confirmationCode}`,
@@ -175,8 +184,8 @@ healthRoutes.post('/webhooks/meta/deauthorize', async (c) => {
   return c.json({ ok: true });
 });
 
-healthRoutes.get('/deletion-status', (c) => {
-  const code = c.req.query('code') ?? c.req.query('id') ?? 'verified';
+healthRoutes.get('/deletion-status', async (c) => {
+  const code = (c.req.query('code') ?? c.req.query('id') ?? '').trim();
   const siteUrl = c.get('config').siteUrl.replace(/\/$/, '');
   c.header('X-Robots-Tag', 'noindex, nofollow');
   c.header('Cache-Control', 'no-store');
@@ -186,10 +195,60 @@ healthRoutes.get('/deletion-status', (c) => {
     c.req.query('format') === 'json' ||
     (accept.includes('application/json') && !accept.includes('text/html'));
   if (wantsJson) {
+    c.header('Access-Control-Allow-Origin', c.get('config').siteUrl);
+  }
+
+  const [record] = code
+    ? await c
+        .get('db')
+        .select()
+        .from(dataDeletionRequests)
+        .where(eq(dataDeletionRequests.code, code))
+        .limit(1)
+    : [];
+
+  if (!record) {
+    if (wantsJson) {
+      return c.json(
+        {
+          status: 'not_found',
+          confirmation_code: code || null,
+          message: 'No data deletion request was found for this confirmation code.',
+        },
+        404,
+      );
+    }
+    return c.html(
+      `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Data Deletion Status | SprintDM</title>
+<style>${LEGAL_SHELL_STYLE}</style></head>
+<body>
+<nav class="nav"><a href="${escapeLegalHtml(siteUrl)}">SprintDM Home</a><a href="${escapeLegalHtml(siteUrl)}/privacy">Privacy Policy</a></nav>
+<h1>Deletion Request Not Found</h1>
+<div class="box">
+  <p><strong>Status:</strong> Not found</p>
+  <p>No Instagram data deletion request matches the confirmation code provided. If you disconnected your account directly inside SprintDM or need help verifying deletion, contact <a href="mailto:support@sprintdm.site">support@sprintdm.site</a>.</p>
+</div>
+</body></html>`,
+      404,
+    );
+  }
+
+  const completedLabel = record.completedAt
+    ? new Date(record.completedAt).toISOString()
+    : null;
+  if (wantsJson) {
     return c.json({
-      status: 'completed',
-      confirmation_code: code,
-      message: 'All Instagram tokens and account data have been deleted.',
+      status: record.status,
+      confirmation_code: record.code,
+      accounts_deleted: record.accountsDeleted,
+      completed_at: completedLabel,
+      message:
+        record.status === 'completed'
+          ? 'All Instagram tokens and account data have been deleted.'
+          : 'Your data deletion request is being processed.',
     });
   }
 
@@ -200,11 +259,12 @@ healthRoutes.get('/deletion-status', (c) => {
 <style>${LEGAL_SHELL_STYLE}</style></head>
 <body>
 <nav class="nav"><a href="${escapeLegalHtml(siteUrl)}">SprintDM Home</a><a href="${escapeLegalHtml(siteUrl)}/privacy">Privacy Policy</a></nav>
-<h1>Instagram Data Deletion Completed</h1>
+<h1>Instagram Data Deletion ${record.status === 'completed' ? 'Completed' : 'In Progress'}</h1>
 <div class="box">
-  <p><strong>Status:</strong> Completed</p>
-  <p><strong>Confirmation code:</strong> <code>${escapeLegalHtml(code)}</code></p>
-  <p>All Instagram access tokens, automation rules, scheduled posts and media, Link-in-Bio settings, analytics, and activity logs associated with your Instagram account have been deleted.</p>
+  <p><strong>Status:</strong> ${record.status === 'completed' ? 'Completed' : 'Pending'}</p>
+  <p><strong>Confirmation code:</strong> <code>${escapeLegalHtml(record.code)}</code></p>
+  ${completedLabel ? `<p><strong>Completed at:</strong> <code>${escapeLegalHtml(completedLabel)}</code></p>` : ''}
+  <p>All Instagram access tokens, automation rules, scheduled posts and media, Link-in-Bio settings, analytics, and activity logs associated with the request have been removed.</p>
   <p>Questions? Contact <a href="mailto:support@sprintdm.site">support@sprintdm.site</a>.</p>
 </div>
 </body></html>`);

@@ -10,6 +10,7 @@ import {
 export const users = sqliteTable('users', {
   id: text('id').primaryKey(),
   email: text('email').unique(),
+  emailVerifiedAt: integer('email_verified_at'),
   name: text('name'),
   passwordHash: text('password_hash'),
   googleId: text('google_id').unique(),
@@ -130,6 +131,7 @@ export const scheduledPosts = sqliteTable(
     igMediaId: text('ig_media_id'),
     metaCreationId: text('meta_creation_id'),
     metaChildIdsJson: text('meta_child_ids_json'),
+    containerCreatedAt: integer('container_created_at'),
     updatedAt: integer('updated_at').notNull().default(0),
     autoAttachRuleId: text('auto_attach_rule_id'),
     errorMessage: text('error_message'),
@@ -139,24 +141,29 @@ export const scheduledPosts = sqliteTable(
   (table) => [index('idx_sched_due').on(table.status, table.scheduledAt)],
 );
 
-export const linkInBioPages = sqliteTable('link_in_bio_pages', {
-  id: text('id').primaryKey(),
-  userId: text('user_id')
-    .notNull()
-    .references(() => users.id, { onDelete: 'cascade' }),
-  igAccountId: text('ig_account_id')
-    .notNull()
-    .unique()
-    .references(() => igAccounts.id, { onDelete: 'cascade' }),
-  slug: text('slug').notNull().unique(),
-  displayName: text('display_name').notNull(),
-  bioText: text('bio_text').notNull().default(''),
-  avatarUrl: text('avatar_url'),
-  themeJson: text('theme_json').notNull().default('{}'),
-  socialsJson: text('socials_json').notNull().default('[]'),
-  totalViews: integer('total_views').notNull().default(0),
-  updatedAt: integer('updated_at').notNull(),
-});
+export const linkInBioPages = sqliteTable(
+  'link_in_bio_pages',
+  {
+    id: text('id').primaryKey(),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    igAccountId: text('ig_account_id')
+      .notNull()
+      .unique()
+      .references(() => igAccounts.id, { onDelete: 'cascade' }),
+    slug: text('slug').notNull().unique(),
+    displayName: text('display_name').notNull(),
+    bioText: text('bio_text').notNull().default(''),
+    avatarUrl: text('avatar_url'),
+    themeJson: text('theme_json').notNull().default('{}'),
+    socialsJson: text('socials_json').notNull().default('[]'),
+    totalViews: integer('total_views').notNull().default(0),
+    isIndexable: integer('is_indexable').notNull().default(0),
+    updatedAt: integer('updated_at').notNull(),
+  },
+  (table) => [index('idx_bio_indexable').on(table.isIndexable, table.updatedAt)],
+);
 
 export const linkInBioLinks = sqliteTable('link_in_bio_links', {
   id: text('id').primaryKey(),
@@ -372,6 +379,7 @@ export const automationDeliveries = sqliteTable(
     reminderStatus: text('reminder_status', {
       enum: [
         'none',
+        'sending',
         'pending',
         'sent',
         'cancelled_clicked',
@@ -385,5 +393,65 @@ export const automationDeliveries = sqliteTable(
   },
   (table) => [
     index('idx_deliveries_due').on(table.reminderStatus, table.reminderDueAt),
+    index('idx_deliveries_acct_time').on(table.igAccountId, table.createdAt),
+    index('idx_deliveries_created').on(table.createdAt),
   ],
+);
+
+export const dataDeletionRequests = sqliteTable(
+  'data_deletion_requests',
+  {
+    code: text('code').primaryKey(),
+    status: text('status', { enum: ['pending', 'completed'] })
+      .notNull()
+      .default('completed'),
+    accountsDeleted: integer('accounts_deleted').notNull().default(0),
+    createdAt: integer('created_at').notNull(),
+    completedAt: integer('completed_at'),
+  },
+  (table) => [index('idx_deletion_created').on(table.createdAt)],
+);
+
+export const jobQueue = sqliteTable(
+  'job_queue',
+  {
+    id: text('id').primaryKey(),
+    type: text('type', {
+      enum: [
+        'PROCESS_COMMENT',
+        'PROCESS_POSTBACK',
+        'PROCESS_STORY_EVENT',
+        'PROCESS_DM_KEYWORD',
+      ],
+    }).notNull(),
+    payloadJson: text('payload_json').notNull(),
+    status: text('status', {
+      enum: ['pending', 'processing', 'completed', 'failed'],
+    })
+      .notNull()
+      .default('pending'),
+    attempts: integer('attempts').notNull().default(0),
+    maxAttempts: integer('max_attempts').notNull().default(4),
+    runAt: integer('run_at').notNull(),
+    lastError: text('last_error'),
+    createdAt: integer('created_at').notNull(),
+    updatedAt: integer('updated_at').notNull(),
+  },
+  (table) => [index('idx_job_queue_due').on(table.status, table.runAt)],
+);
+
+export const pendingUploads = sqliteTable(
+  'pending_uploads',
+  {
+    r2Key: text('r2_key').primaryKey(),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    contentType: text('content_type').notNull(),
+    fileSizeBytes: integer('file_size_bytes').notNull(),
+    attachedAt: integer('attached_at'),
+    expiresAt: integer('expires_at').notNull(),
+    createdAt: integer('created_at').notNull(),
+  },
+  (table) => [index('idx_pending_uploads_exp').on(table.attachedAt, table.expiresAt)],
 );

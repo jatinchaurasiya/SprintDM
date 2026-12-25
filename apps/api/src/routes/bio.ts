@@ -303,36 +303,128 @@ bioApiRoutes.put('/', zValidator('json', updateBioSchema), async (c) => {
     .where(eq(linkInBioPages.igAccountId, input.igAccountId))
     .limit(1);
 
-  let pageId: string;
+  const pageId = existingPage ? existingPage.id : crypto.randomUUID();
+
+  // Preserve accumulated click counts ONLY for link IDs that already belong to
+  // this exact pageId (never trust arbitrary client-supplied global primary keys,
+  // and deduplicate IDs so a duplicate cannot fail after delete).
+  const existingLinks = existingPage
+    ? await db
+        .select({ id: linkInBioLinks.id, clicks: linkInBioLinks.clicks })
+        .from(linkInBioLinks)
+        .where(eq(linkInBioLinks.pageId, pageId))
+    : [];
+  const clicksById = new Map(existingLinks.map((l) => [l.id, l.clicks]));
+  const assignedIds = new Set<string>();
+
+  const rowsToInsert = input.links.map((l, idx) => {
+    const canReuseId = Boolean(
+      l.id && clicksById.has(l.id) && !assignedIds.has(l.id),
+    );
+    const resolvedId = canReuseId ? l.id! : crypto.randomUUID();
+    assignedIds.add(resolvedId);
+    return {
+      id: resolvedId,
+      pageId,
+      title: l.title,
+      url: l.url,
+      sortOrder: idx,
+      clicks: canReuseId ? (clicksById.get(resolvedId) ?? 0) : 0,
+      isActive: l.isActive ? 1 : 0,
+    };
+  });
+
+  const isIndexable =
+    rowsToInsert.some((r) => r.isActive === 1) ||
+    input.bioText.trim().length > 0 ||
+    normalizedSocials.some((s) => s.isActive)
+      ? 1
+      : 0;
+
+  // Update page row + delete old links + insert each link row inside ONE atomic
+  // transaction. Inserting row-by-row stays at 7 bound params per statement
+  // (well below Cloudflare D1's 100-bind-parameter limit even at 20 links).
   try {
-    if (existingPage) {
-      pageId = existingPage.id;
-      await db
-        .update(linkInBioPages)
-        .set({
-          slug: input.slug,
-          displayName: input.displayName,
-          bioText: input.bioText,
-          avatarUrl: acct.profilePicUrl ?? existingPage.avatarUrl ?? null,
-          themeJson: JSON.stringify(effectiveTheme),
-          socialsJson: JSON.stringify(normalizedSocials),
-          updatedAt: now,
-        })
-        .where(eq(linkInBioPages.id, pageId));
+    if (typeof (db as { batch?: unknown }).batch === 'function') {
+      const pageStmt = existingPage
+        ? db
+            .update(linkInBioPages)
+            .set({
+              slug: input.slug,
+              displayName: input.displayName,
+              bioText: input.bioText,
+              avatarUrl: acct.profilePicUrl ?? existingPage.avatarUrl ?? null,
+              themeJson: JSON.stringify(effectiveTheme),
+              socialsJson: JSON.stringify(normalizedSocials),
+              isIndexable,
+              updatedAt: now,
+            })
+            .where(eq(linkInBioPages.id, pageId))
+        : db.insert(linkInBioPages).values({
+            id: pageId,
+            userId,
+            igAccountId: input.igAccountId,
+            slug: input.slug,
+            displayName: input.displayName,
+            bioText: input.bioText,
+            avatarUrl: acct.profilePicUrl ?? null,
+            themeJson: JSON.stringify(effectiveTheme),
+            socialsJson: JSON.stringify(normalizedSocials),
+            totalViews: 0,
+            isIndexable,
+            updatedAt: now,
+          });
+      const deleteStmt = db
+        .delete(linkInBioLinks)
+        .where(eq(linkInBioLinks.pageId, pageId));
+      const insertStmts = rowsToInsert.map((row) =>
+        db.insert(linkInBioLinks).values(row),
+      );
+      await db.batch([pageStmt, deleteStmt, ...insertStmts]);
     } else {
-      pageId = crypto.randomUUID();
-      await db.insert(linkInBioPages).values({
-        id: pageId,
-        userId,
-        igAccountId: input.igAccountId,
-        slug: input.slug,
-        displayName: input.displayName,
-        bioText: input.bioText,
-        avatarUrl: acct.profilePicUrl ?? null,
-        themeJson: JSON.stringify(effectiveTheme),
-        socialsJson: JSON.stringify(normalizedSocials),
-        totalViews: 0,
-        updatedAt: now,
+      (
+        db as unknown as {
+          transaction: <T>(fn: (tx: typeof db) => T) => T;
+        }
+      ).transaction((tx) => {
+        if (existingPage) {
+          tx.update(linkInBioPages)
+            .set({
+              slug: input.slug,
+              displayName: input.displayName,
+              bioText: input.bioText,
+              avatarUrl: acct.profilePicUrl ?? existingPage.avatarUrl ?? null,
+              themeJson: JSON.stringify(effectiveTheme),
+              socialsJson: JSON.stringify(normalizedSocials),
+              isIndexable,
+              updatedAt: now,
+            })
+            .where(eq(linkInBioPages.id, pageId))
+            .run();
+        } else {
+          tx.insert(linkInBioPages)
+            .values({
+              id: pageId,
+              userId,
+              igAccountId: input.igAccountId,
+              slug: input.slug,
+              displayName: input.displayName,
+              bioText: input.bioText,
+              avatarUrl: acct.profilePicUrl ?? null,
+              themeJson: JSON.stringify(effectiveTheme),
+              socialsJson: JSON.stringify(normalizedSocials),
+              totalViews: 0,
+              isIndexable,
+              updatedAt: now,
+            })
+            .run();
+        }
+        tx.delete(linkInBioLinks)
+          .where(eq(linkInBioLinks.pageId, pageId))
+          .run();
+        for (const row of rowsToInsert) {
+          tx.insert(linkInBioLinks).values(row).run();
+        }
       });
     }
   } catch (err) {
@@ -343,28 +435,6 @@ bioApiRoutes.put('/', zValidator('json', updateBioSchema), async (c) => {
       );
     }
     throw err;
-  }
-
-  // Preserve accumulated click counts for links that survive the save.
-  const existingLinks = await db
-    .select({ id: linkInBioLinks.id, clicks: linkInBioLinks.clicks })
-    .from(linkInBioLinks)
-    .where(eq(linkInBioLinks.pageId, pageId));
-  const clicksById = new Map(existingLinks.map((l) => [l.id, l.clicks]));
-
-  await db.delete(linkInBioLinks).where(eq(linkInBioLinks.pageId, pageId));
-  if (input.links.length > 0) {
-    await db.insert(linkInBioLinks).values(
-      input.links.map((l, idx) => ({
-        id: l.id || crypto.randomUUID(),
-        pageId,
-        title: l.title,
-        url: l.url,
-        sortOrder: idx,
-        clicks: l.id ? (clicksById.get(l.id) ?? 0) : 0,
-        isActive: l.isActive ? 1 : 0,
-      })),
-    );
   }
 
   return c.json({ ok: true, slug: input.slug });
@@ -862,29 +932,44 @@ async function handleBioLinkClick(
     .limit(1);
   if (!link) return c.text('Link not found', 404);
 
-  await db
-    .update(linkInBioLinks)
-    .set({ clicks: sql`${linkInBioLinks.clicks} + 1` })
-    .where(eq(linkInBioLinks.id, link.id));
+  const userAgent = c.req.header('user-agent') ?? '';
+  const isBot = BOT_UA_PATTERN.test(userAgent);
+  let shouldCount = !isBot;
+  if (shouldCount) {
+    const ipHash = await hashIp(getClientIp(c));
+    const hits = await c
+      .get('adapters')
+      .incrementCounter(`bio_click:${link.id}:${ipHash}`, 60);
+    if (hits > 10) {
+      shouldCount = false;
+    }
+  }
 
-  const date = new Date().toISOString().slice(0, 10);
-  await db
-    .insert(dailyAnalytics)
-    .values({
-      date,
-      userId: page.userId,
-      igAccountId: page.igAccountId,
-      ruleId: '__bio__',
-      commentsMatched: 0,
-      dmsSent: 0,
-      followGatePrompts: 0,
-      followGatePassed: 0,
-      linkClicks: 1,
-    })
-    .onConflictDoUpdate({
-      target: [dailyAnalytics.date, dailyAnalytics.igAccountId, dailyAnalytics.ruleId],
-      set: { linkClicks: sql`${dailyAnalytics.linkClicks} + 1` },
-    });
+  if (shouldCount) {
+    await db
+      .update(linkInBioLinks)
+      .set({ clicks: sql`${linkInBioLinks.clicks} + 1` })
+      .where(eq(linkInBioLinks.id, link.id));
+
+    const date = new Date().toISOString().slice(0, 10);
+    await db
+      .insert(dailyAnalytics)
+      .values({
+        date,
+        userId: page.userId,
+        igAccountId: page.igAccountId,
+        ruleId: '__bio__',
+        commentsMatched: 0,
+        dmsSent: 0,
+        followGatePrompts: 0,
+        followGatePassed: 0,
+        linkClicks: 1,
+      })
+      .onConflictDoUpdate({
+        target: [dailyAnalytics.date, dailyAnalytics.igAccountId, dailyAnalytics.ruleId],
+        set: { linkClicks: sql`${dailyAnalytics.linkClicks} + 1` },
+      });
+  }
 
   return c.redirect(safeHref(link.url), 302);
 }
@@ -922,27 +1007,15 @@ bioSitemapRoutes.get('/sitemap-creators.xml', async (c) => {
 
   const pages = await db
     .select({
-      id: linkInBioPages.id,
       slug: linkInBioPages.slug,
-      bioText: linkInBioPages.bioText,
-      socialsJson: linkInBioPages.socialsJson,
       updatedAt: linkInBioPages.updatedAt,
     })
-    .from(linkInBioPages);
-
-  const activeLinkPages = await db
-    .select({ pageId: linkInBioLinks.pageId })
-    .from(linkInBioLinks)
-    .where(eq(linkInBioLinks.isActive, 1));
-  const pagesWithLinks = new Set(activeLinkPages.map((row) => row.pageId));
+    .from(linkInBioPages)
+    .where(eq(linkInBioPages.isIndexable, 1))
+    .orderBy(sql`${linkInBioPages.updatedAt} DESC`)
+    .limit(5000);
 
   const urls = pages
-    .filter((p) => {
-      if (pagesWithLinks.has(p.id)) return true;
-      if (p.bioText.trim()) return true;
-      return parseBioSocials(p.socialsJson, `sitemap:${p.id}`).some((s) => s.isActive);
-    })
-    .slice(0, 5000)
     .map((p) => {
       const loc = escapeHtml(buildPublicBioUrl(p.slug, siteBase));
       const lastmod = new Date(p.updatedAt || Date.now()).toISOString().slice(0, 10);

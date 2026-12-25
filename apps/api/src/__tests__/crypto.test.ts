@@ -12,7 +12,11 @@ import {
   buildInstagramAuthUrl,
   completeInstagramOAuth,
 } from '../services/meta-oauth.js';
-import { resolveGraphBaseUrl } from '../services/meta-graph.js';
+import {
+  checkUserFollowsCreator,
+  getContainerStatus,
+  resolveGraphBaseUrl,
+} from '../services/meta-graph.js';
 
 const TEST_AES_KEY = 'MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=';
 
@@ -285,6 +289,61 @@ describe('crypto & jwt helpers', () => {
       await expect(
         completeInstagramOAuth(noopDb, baseConfig, noopAdapters, 'code_456'),
       ).rejects.toThrow(/redirected unexpectedly.*HTTP 302/i);
+
+      // P0-3: Verify query-string secrets/tokens and raw truncated token bodies are redacted
+      const errLogSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const htmlResWithSecrets = new Response(
+        '{"access_token":"PARTIAL_BODY_SECRET_999',
+        {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        },
+      );
+      Object.defineProperty(htmlResWithSecrets, 'url', {
+        value:
+          'https://graph.instagram.com/access_token?client_secret=ig_sec_789&access_token=tok_secret_abc',
+      });
+      fetchSpy
+        .mockResolvedValueOnce(
+          new Response(JSON.stringify({ access_token: 'short_tok_1' }), {
+            status: 200,
+          }),
+        )
+        .mockResolvedValueOnce(htmlResWithSecrets);
+      await expect(
+        completeInstagramOAuth(noopDb, baseConfig, noopAdapters, 'code_789'),
+      ).rejects.toThrow(/access_token|exchange/i);
+      const loggedText = errLogSpy.mock.calls.flat().map(String).join(' ');
+      expect(loggedText).toContain('https://graph.instagram.com/access_token');
+      expect(loggedText).not.toContain('ig_sec_789');
+      expect(loggedText).not.toContain('tok_secret_abc');
+      expect(loggedText).not.toContain('PARTIAL_BODY_SECRET_999');
+      errLogSpy.mockRestore();
+
+      // P0-3: Verify Graph API helper calls pass token in Authorization header, not query string
+      fetchSpy.mockResolvedValueOnce(
+        new Response(JSON.stringify({ is_user_follow_business: true }), {
+          status: 200,
+        }),
+      );
+      await checkUserFollowsCreator('igsid_1', 'bearer_tok_123');
+      const lastCall1 = fetchSpy.mock.calls.at(-1)!;
+      expect(String(lastCall1[0])).not.toContain('access_token=');
+      expect(new Headers(lastCall1[1]?.headers).get('Authorization')).toBe(
+        'Bearer bearer_tok_123',
+      );
+
+      fetchSpy.mockResolvedValueOnce(
+        new Response(JSON.stringify({ status_code: 'FINISHED' }), {
+          status: 200,
+        }),
+      );
+      await getContainerStatus('container_1', 'bearer_tok_456');
+      const lastCall2 = fetchSpy.mock.calls.at(-1)!;
+      expect(String(lastCall2[0])).not.toContain('access_token=');
+      expect(new Headers(lastCall2[1]?.headers).get('Authorization')).toBe(
+        'Bearer bearer_tok_456',
+      );
     } finally {
       fetchSpy.mockRestore();
     }
