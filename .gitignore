@@ -9,6 +9,7 @@ dist-server/
 build/
 .wrangler/
 .vite/
+*.tsbuildinfo
 
 # Environment & Secrets
 .env
