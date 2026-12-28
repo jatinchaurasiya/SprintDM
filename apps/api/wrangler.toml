@@ -3,6 +3,15 @@ main = "src/entries/worker.ts"
 compatibility_date = "2025-01-15"
 compatibility_flags = ["nodejs_compat"]
 
+# Keep api.sprintdm.site custom domain and bind public Link-in-Bio paths on sprintdm.site
+# so requests hit sprintdm-api instead of falling through to Pages 404.
+routes = [
+  { pattern = "api.sprintdm.site", custom_domain = true },
+  { pattern = "sprintdm.site/@*", zone_name = "sprintdm.site" },
+  { pattern = "sprintdm.site/u/*", zone_name = "sprintdm.site" },
+  { pattern = "sprintdm.site/sitemap-creators.xml", zone_name = "sprintdm.site" },
+]
+
 [vars]
 RUNTIME_TARGET = "cloudflare"
 SITE_URL = "https://sprintdm.site"
@@ -12,13 +21,6 @@ META_OAUTH_REDIRECT_URI = "https://api.sprintdm.site/api/ig/callback"
 META_GRAPH_VERSION = "v21.0"
 R2_BUCKET_NAME = "sprintdm-media"
 R2_PUBLIC_BASE_URL = "https://media.sprintdm.site"
-
-# Cloudflare Worker Route bindings (configure in Cloudflare Dashboard or uncomment with zone_name):
-# - sprintdm.site/@*
-# - sprintdm.site/u/*
-# - sprintdm.site/deletion-status*
-# - sprintdm.site/sitemap-creators.xml
-# - api.sprintdm.site/*
 
 [[d1_databases]]
 binding = "DB"
